@@ -1184,6 +1184,8 @@ EndMacro
 // subdomain (PCGASM), inheriting the overlap of the distributed mesh. Otherwise,
 // partition each local mesh and add OverlapName vertex layers (PCASM).
 // Pass the result to set(A, subdomains = SubdomainsName, sparams = "-pc_type ...").
+// An optional SubdomainsName#ExportMesh(mesh, elementMap, restriction) macro
+// receives each exact submesh; SchwarzNeumannCreateLocal uses this hook.
 macro SchwarzCreate(ThName, SubdomainsName, PkName, CountName, OverlapName)
 {
 IFMACRO(!ThName#Comm)
@@ -1222,6 +1224,11 @@ ENDIFMACRO
         SubdomainsName[privateId].resize(WhSchwarzPrivate.ndof);
         if(WhSchwarzPrivate.ndof)
             SubdomainsName[privateId] = 0:WhSchwarzPrivate.ndof - 1;
+IFMACRO(SubdomainsName#ExportMesh)
+        int[int] privateN2O(ThName.nt);
+        if(ThName.nt) privateN2O = 0:ThName.nt - 1;
+        SubdomainsName#ExportMesh(ThName, privateN2O, SubdomainsName[privateId]);
+ENDIFMACRO
     }
     else if(ThName.nt) {
         int privateFirst = privateRank * privateCount / privateSize;
@@ -1243,6 +1250,9 @@ ENDIFMACRO
             int[int] privateRestriction = restrict(WhSubdomainPrivate, WhSchwarzPrivate, privateN2O);
             SubdomainsName[i].resize(privateRestriction.n);
             SubdomainsName[i] = privateRestriction;
+IFMACRO(SubdomainsName#ExportMesh)
+            SubdomainsName#ExportMesh(privateSubmesh, privateN2O, privateRestriction);
+ENDIFMACRO
         }
     }
 }
@@ -1254,6 +1264,7 @@ EndMacro
 // SubdomainsName uses SchwarzCreate's global IDs, with one active ID per rank.
 // ThNeumannName must be a fresh mesh variable. This macro declares NeumannName
 // after its communicator so the Mat is destroyed before that communicator.
+// Keep this scope open through the PCHPDDM setup and solve on MatName.
 // It defines ThNeumannName#Comm and ThNeumannName#N2O (relative to ThGlobalName).
 // The auxiliary matrix and index set are registered on MatName automatically.
 // Assemble the desired Neumann bilinear form into NeumannName afterwards;
@@ -1331,6 +1342,44 @@ Mat<PetscScalar> NeumannName;
     MatSetNeumann(MatName, NeumannName, NumberingName);
 }
 ENDIFMACRO
+EndMacro
+
+// Create the sequential Neumann meshes for several subdomains on each rank.
+// ThNeumannName is a meshN[int] and NumberingName is an int[int][int]; both
+// arrays are compacted in global-ID order. The decomposition is created by
+// SchwarzCreate in the same pass, preserving its exact meshes and element maps.
+// NumberingName maps each new FE space to the LOCAL FE dofs of ThName.
+// ThNeumannName#N2O contains the corresponding local-to-parent element maps.
+// This macro declares the matrix<PetscScalar>[int] NeumannName. Assemble each
+// bilinear form on its own mesh with natural interface conditions, then call
+// MatSetNeumann(MatName, NeumannName, NumberingName) once to register the values.
+// Subsequent set(MatName, sparams = "-pc_type hpddm ...") uses these matrices.
+macro SchwarzNeumannCreateLocal(ThName, SubdomainsName, ThNeumannName, NeumannName, PkName, CountName, OverlapName, NumberingName)
+IFMACRO(!ThName#Comm)
+NewMacro ThName#Comm()mpiCommWorld EndMacro
+ENDIFMACRO
+int privateSchwarz#ThNeumannName#Total = CountName;
+assert(privateSchwarz#ThNeumannName#Total >= mpiSize(ThName#Comm));
+int privateSchwarz#ThNeumannName#Count = (mpiRank(ThName#Comm) + 1) * privateSchwarz#ThNeumannName#Total / mpiSize(ThName#Comm)
+                                     - mpiRank(ThName#Comm) * privateSchwarz#ThNeumannName#Total / mpiSize(ThName#Comm);
+matrix<PetscScalar>[int] NeumannName(privateSchwarz#ThNeumannName#Count);
+int[int][int] privateSchwarz#ThNeumannName#N2O(privateSchwarz#ThNeumannName#Count);
+NewMacro ThNeumannName#N2O()privateSchwarz#ThNeumannName#N2O EndMacro
+{
+    ThNeumannName.resize(privateSchwarz#ThNeumannName#Count);
+    NumberingName.resize(privateSchwarz#ThNeumannName#Count);
+    int privateLocal = 0;
+    NewMacro SubdomainsName#ExportMesh(MeshArg, ElementMapArg, RestrictionArg)
+        ThNeumannName[privateLocal] = MeshArg;
+        ThNeumannName#N2O[privateLocal].resize(ElementMapArg.n);
+        ThNeumannName#N2O[privateLocal] = ElementMapArg;
+        NumberingName[privateLocal].resize(RestrictionArg.n);
+        NumberingName[privateLocal] = RestrictionArg;
+        ++privateLocal;
+    EndMacro
+    SchwarzCreate(ThName, SubdomainsName, PkName, privateSchwarz#ThNeumannName#Total, OverlapName);
+    assert(privateLocal == privateSchwarz#ThNeumannName#Count);
+}
 EndMacro
 
 macro buildOverlapEdgePeriodicRecursive(Th, ThBorder, fakeInterface, s, overlap, level, prolongation, intersection, DTab, P, comm, excluded, PkPart, defPart, initPart, labPeriodic, userPartitioning, bs) {

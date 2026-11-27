@@ -1062,6 +1062,7 @@ namespace PETSc {
       if (ptA->_petsc) {
         PetscObjectCompose((PetscObject)ptA->_petsc, "_FreeFem_HPDDM_Neumann_Mat", nullptr);
         PetscObjectCompose((PetscObject)ptA->_petsc, "_FreeFem_HPDDM_Neumann_IS", nullptr);
+        PetscObjectCompose((PetscObject)ptA->_petsc, "_FreeFem_HPDDM_Neumann_Mats", nullptr);
       }
       if (ptB->_petsc) {
         MatGetType(ptB->_petsc, &type);
@@ -2588,6 +2589,122 @@ namespace PETSc {
     }
     PetscFunctionReturn(PETSC_SUCCESS);
   }
+  struct LocalNeumannMatrices {
+    std::vector<Mat> matrices;
+    std::vector<IS> outer;
+    explicit LocalNeumannMatrices(PetscInt n) : matrices(n, nullptr), outer(n, nullptr) { }
+    ~LocalNeumannMatrices() {
+      for (size_t i = 0; i < matrices.size(); ++i) {
+        MatDestroy(&matrices[i]);
+        ISDestroy(&outer[i]);
+      }
+    }
+  };
+#if PETSC_VERSION_GE(3, 23, 0)
+  static PetscErrorCode destroyLocalNeumannMatrices(void** ctx) {
+    delete static_cast<LocalNeumannMatrices*>(*ctx);
+#else
+  static PetscErrorCode destroyLocalNeumannMatrices(void* ctx) {
+    delete static_cast<LocalNeumannMatrices*>(ctx);
+#endif
+    return PETSC_SUCCESS;
+  }
+  static PetscErrorCode registerLocalNeumannMatrices(Dmat* A, const KN< Matrice_Creuse< upscaled_type<PetscScalar> > >& matrices, const KN< KN< long > >& subdomains) {
+    PetscErrorCode ierr;
+    MPI_Comm comm = PetscObjectComm((PetscObject)A->_petsc);
+    PetscInt first, last, bs, count = matrices.N();
+    PetscFunctionBeginUser;
+    int valid = A->_A && (A->_num || !A->_A->getDof()) && count > 0 && count == matrices.N() && count == subdomains.N();
+    MPI_Allreduce(MPI_IN_PLACE, &valid, 1, MPI_INT, MPI_MIN, comm);
+    if (!valid) SETERRQ(comm, PETSC_ERR_ARG_INCOMP, "MatSetNeumann requires a positive, matching number of local matrices and local finite-element index lists on every MPI rank");
+    ierr = MatGetOwnershipRange(A->_petsc, &first, &last);CHKERRQ(ierr);
+    ierr = MatGetBlockSize(A->_petsc, &bs);CHKERRQ(ierr);
+    std::vector< std::vector<PetscInt> > indices(count);
+    std::vector<char> covered(last - first, false);
+    valid = 1;
+    for (PetscInt i = 0; valid && i < count; ++i) {
+      if (!matrices[i].A) {
+        valid = 0;
+        break;
+      }
+      MatriceMorse< upscaled_type<PetscScalar> >* matrix =
+        static_cast< MatriceMorse< upscaled_type<PetscScalar> >* >(&(*matrices[i].A));
+      valid = matrix->n == matrix->m && matrix->n == subdomains[i].N() && matrix->n % bs == 0;
+      if (!valid) break;
+      indices[i].reserve(subdomains[i].N());
+      for (long j = 0; j < subdomains[i].N(); ++j) {
+        long local = subdomains[i][j];
+        if (local < 0 || local >= A->_A->getDof()) {
+          valid = 0;
+          break;
+        }
+        PetscInt global = A->_num[local];
+        indices[i].push_back(global);
+        if (j % bs ? global != indices[i][j - j % bs] + j % bs : global % bs != 0) valid = 0;
+        if (global >= first && global < last) covered[global - first] = true;
+      }
+      std::vector<PetscInt> sorted = indices[i];
+      std::sort(sorted.begin(), sorted.end());
+      if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end()) valid = 0;
+    }
+    MPI_Allreduce(MPI_IN_PLACE, &valid, 1, MPI_INT, MPI_MIN, comm);
+    if (!valid) SETERRQ(comm, PETSC_ERR_ARG_INCOMP, "each local Neumann matrix must be assembled and square, with a distinct valid parent finite-element index for each row, in complete parent blocks");
+    valid = std::find(covered.begin(), covered.end(), false) == covered.end();
+    MPI_Allreduce(MPI_IN_PLACE, &valid, 1, MPI_INT, MPI_MIN, comm);
+    if (!valid) SETERRQ(comm, PETSC_ERR_ARG_INCOMP, "the local Neumann subdomains must cover every locally owned parent row");
+
+    std::unique_ptr<LocalNeumannMatrices> local(new LocalNeumannMatrices(count));
+    for (PetscInt i = 0; i < count; ++i) {
+      MatriceMorse< upscaled_type<PetscScalar> >* matrix =
+        static_cast< MatriceMorse< upscaled_type<PetscScalar> >* >(&(*matrices[i].A));
+      std::unique_ptr< MatriceMorse< upscaled_type<PetscScalar> > > full;
+      if (matrix->half) {
+        full.reset(new MatriceMorse< upscaled_type<PetscScalar> >(*matrix));
+        full->UnHalf();
+        matrix = full.get();
+      }
+      matrix->CSR();
+      std::vector<PetscInt> rows(static_cast<size_t>(matrix->n) + 1);
+      std::vector<PetscInt> columns(std::max<size_t>(matrix->nnz, 1));
+      std::vector<PetscScalar> values(std::max<size_t>(matrix->nnz, 1));
+      for (size_t j = 0; j < rows.size(); ++j) rows[j] = matrix->p[j] - matrix->fortran;
+      for (size_t j = 0; j < matrix->nnz; ++j) {
+        columns[j] = matrix->j[j] - matrix->fortran;
+        values[j] = matrix->aij[j];
+      }
+      // The registered matrices own snapshots, independent of FreeFEM arrays.
+      // Re-register after changing the local matrices or their index lists.
+      ierr = MatCreate(PETSC_COMM_SELF, &local->matrices[i]);CHKERRQ(ierr);
+      ierr = MatSetSizes(local->matrices[i], matrix->n, matrix->m, matrix->n, matrix->m);CHKERRQ(ierr);
+      ierr = MatSetType(local->matrices[i], MATSEQAIJ);CHKERRQ(ierr);
+      ierr = MatSeqAIJSetPreallocationCSR(local->matrices[i], rows.data(), columns.data(), values.data());CHKERRQ(ierr);
+      ierr = MatSetBlockSize(local->matrices[i], bs);CHKERRQ(ierr);
+      ierr = ISCreateGeneral(PETSC_COMM_SELF, indices[i].size(), indices[i].data(), PETSC_COPY_VALUES, &local->outer[i]);CHKERRQ(ierr);
+      ierr = ISSetBlockSize(local->outer[i], bs);CHKERRQ(ierr);
+    }
+    PetscContainer container;
+    ierr = PetscContainerCreate(comm, &container);CHKERRQ(ierr);
+    ierr = PetscContainerSetPointer(container, local.get());CHKERRQ(ierr);
+#if PETSC_VERSION_GE(3, 24, 0)
+    ierr = PetscContainerSetCtxDestroy(container, (PetscCtxDestroyFn*)destroyLocalNeumannMatrices);CHKERRQ(ierr);
+#elif PETSC_VERSION_GE(3, 23, 0)
+    ierr = PetscContainerSetCtxDestroy(container, destroyLocalNeumannMatrices);CHKERRQ(ierr);
+#else
+    ierr = PetscContainerSetUserDestroy(container, destroyLocalNeumannMatrices);CHKERRQ(ierr);
+#endif
+    LocalNeumannMatrices* stored = local.release();
+    ierr = PetscObjectCompose((PetscObject)A->_petsc, "_FreeFem_HPDDM_Neumann_Mat", (PetscObject)stored->matrices[0]);CHKERRQ(ierr);
+    ierr = PetscObjectCompose((PetscObject)A->_petsc, "_FreeFem_HPDDM_Neumann_IS", (PetscObject)stored->outer[0]);CHKERRQ(ierr);
+    ierr = PetscObjectCompose((PetscObject)A->_petsc, "_FreeFem_HPDDM_Neumann_Mats", (PetscObject)container);CHKERRQ(ierr);
+    ierr = PetscContainerDestroy(&container);CHKERRQ(ierr);
+    PetscFunctionReturn(PETSC_SUCCESS);
+  }
+  static long MatSetNeumann(Dmat* const& A, KN< Matrice_Creuse< upscaled_type<PetscScalar> > >* const& matrices, KN< KN< long > >* const& subdomains) {
+    if (!A || !A->_petsc) ExecError("MatSetNeumann requires an initialized parent Mat");
+    PetscErrorCode ierr = registerLocalNeumannMatrices(A, *matrices, *subdomains);
+    if (ierr) ExecError("Failed to register the local Neumann matrix snapshots");
+    return 0L;
+  }
   static PetscErrorCode registerDistributedNeumann(Dmat* A, Dmat* N, const KN< long >* numbering) {
     PetscErrorCode ierr;
     MPI_Comm comm = PetscObjectComm((PetscObject)A->_petsc);
@@ -2657,6 +2774,7 @@ namespace PETSc {
     }
     // MatCreate has already fixed the auxiliary layout. Its coefficients can
     // be assembled later: these references follow in-place matrix updates.
+    ierr = PetscObjectCompose((PetscObject)A->_petsc, "_FreeFem_HPDDM_Neumann_Mats", nullptr);CHKERRQ(ierr);
     ierr = PetscObjectCompose((PetscObject)A->_petsc, "_FreeFem_HPDDM_Neumann_Mat", (PetscObject)N->_petsc);CHKERRQ(ierr);
     ierr = PetscObjectCompose((PetscObject)A->_petsc, "_FreeFem_HPDDM_Neumann_IS", (PetscObject)is);CHKERRQ(ierr);
     ierr = ISDestroy(&is);CHKERRQ(ierr);
@@ -2669,6 +2787,21 @@ namespace PETSc {
     return 0L;
   }
 #if defined(PETSC_HAVE_HPDDM) && defined(PETSC_USE_SHARED_LIBRARIES)
+  // Keep builds with older PETSc headers working without referencing a symbol
+  // they do not provide. The array interface requires the public plural API.
+  template< class PCType >
+  static auto setLocalNeumannMatrices(PCType pc, LocalNeumannMatrices* local)
+    -> decltype(PCHPDDMSetAuxiliaryMats(pc, local->matrices.size(), local->outer.data(), nullptr, local->matrices.data(), nullptr, nullptr)) {
+    return PCHPDDMSetAuxiliaryMats(pc, local->matrices.size(), local->outer.data(), nullptr, local->matrices.data(), nullptr, nullptr);
+  }
+  template< class PCType >
+  static auto localNeumannSetter(PCType, int) -> decltype(&setLocalNeumannMatrices<PCType>) {
+    return &setLocalNeumannMatrices<PCType>;
+  }
+  using LocalNeumannSetter = PetscErrorCode (*)(PC, LocalNeumannMatrices*);
+  static LocalNeumannSetter localNeumannSetter(PC, long) {
+    return nullptr;
+  }
   template< class Type >
   static PetscErrorCode setDistributedNeumann(Type* A, PC pc, Mat N) {
     PetscErrorCode ierr;
@@ -2687,7 +2820,17 @@ namespace PETSc {
     valid = rows == columns && localRows == localColumns && rows == size && localRows == localSize;
     MPI_Allreduce(MPI_IN_PLACE, &valid, 1, MPI_INT, MPI_MIN, comm);
     if (!valid) SETERRQ(comm, PETSC_ERR_ARG_INCOMP, "the registered Neumann auxiliary Mat layout must still match its index set");
-    ierr = PCHPDDMSetAuxiliaryMat(pc, is, N, nullptr, nullptr);CHKERRQ(ierr);
+    PetscContainer container = nullptr;
+    ierr = PetscObjectQuery((PetscObject)A->_petsc, "_FreeFem_HPDDM_Neumann_Mats", (PetscObject*)&container);CHKERRQ(ierr);
+    if (container) {
+      LocalNeumannMatrices* local;
+      ierr = PetscContainerGetPointer(container, (void**)&local);CHKERRQ(ierr);
+      auto setter = localNeumannSetter(pc, 0);
+      if (!setter) SETERRQ(comm, PETSC_ERR_SUP, "the MatSetNeumann array interface requires PETSc with PCHPDDMSetAuxiliaryMats(); use the single-matrix interface with older PETSc versions");
+      ierr = setter(pc, local);CHKERRQ(ierr);
+    } else {
+      ierr = PCHPDDMSetAuxiliaryMat(pc, is, N, nullptr, nullptr);CHKERRQ(ierr);
+    }
     ierr = PCSetFromOptions(pc);CHKERRQ(ierr);
     ierr = PCHPDDMHasNeumannMat(pc, PETSC_TRUE);CHKERRQ(ierr);
     ierr = PetscObjectCompose((PetscObject)pc, "_FreeFem_HPDDM_Neumann_Mat", (PetscObject)N);CHKERRQ(ierr);
@@ -3037,9 +3180,18 @@ namespace PETSc {
                 nargs[12] ? GetAny< Matrice_Creuse< upscaled_type<PetscScalar> >* >((*nargs[12])(stack)) : nullptr;
               int auxiliarySize;
               MPI_Comm_size(PetscObjectComm((PetscObject)neumann), &auxiliarySize);
-              valid = !(ptK && ptK->A) || auxiliarySize == 1;
+              PetscContainer container = nullptr;
+              PetscObjectQuery((PetscObject)ptA->_petsc, "_FreeFem_HPDDM_Neumann_Mats", (PetscObject*)&container);
+              int multiple = 0;
+              if (container) {
+                LocalNeumannMatrices* local;
+                PetscContainerGetPointer(container, (void**)&local);
+                multiple = local->matrices.size() > 1;
+              }
+              MPI_Allreduce(MPI_IN_PLACE, &multiple, 1, MPI_INT, MPI_MAX, PetscObjectComm((PetscObject)ptA->_petsc));
+              valid = !(ptK && ptK->A) || (auxiliarySize == 1 && !multiple);
               MPI_Allreduce(MPI_IN_PLACE, &valid, 1, MPI_INT, MPI_MIN, PetscObjectComm((PetscObject)ptA->_petsc));
-              if (!valid) ExecError("a sequential aux matrix cannot be combined with a distributed Neumann matrix");
+              if (!valid) ExecError("a sequential aux matrix cannot be combined with distributed or multiple local Neumann matrices");
               if (ptK && ptK->A) {
                 MatriceMorse< upscaled_type<PetscScalar> >* mA =
                   static_cast< MatriceMorse< upscaled_type<PetscScalar> >* >(&(*ptK->A));
@@ -7142,6 +7294,12 @@ static void Init_PETSc( ) {
   Global.Add("constructor", "(", new PETSc::initCSR< HpSchwarz< PetscScalar >, true >(1, 1, 1));
   Global.Add("MatDestroy", "(", new OneOperator1< long, Dmat* >(PETSc::destroyCSR));
   Global.Add("MatSetNeumann", "(", new OneOperator3_< long, Dmat*, Dmat*, KN< long >* >(PETSc::MatSetNeumann));
+  Global.Add("MatSetNeumann", "(", new OneOperator3_< long, Dmat*, KN< Matrice_Creuse< upscaled_type<PetscScalar> > >*, KN< KN< long > >* >(PETSc::MatSetNeumann));
+#if defined(PETSC_HAVE_HPDDM) && defined(PETSC_USE_SHARED_LIBRARIES)
+  Global.New("PetscHasPCHPDDMSetAuxiliaryMats", CConstant<bool>(PETSc::localNeumannSetter(static_cast<PC>(nullptr), 0) != nullptr));
+#else
+  Global.New("PetscHasPCHPDDMSetAuxiliaryMats", CConstant<bool>(false));
+#endif
   zzzfff->Add("PetscScalar", atype<std::conditional<std::is_same<PetscScalar, PetscReal>::value, double, Complex>::type*>());
   Add< Dmat* >("D", ".", new OneOperator1< KN_<double>, Dmat* >(PETSc::Dmat_D));
   Add< Dmat* >("n", ".", new OneOperator1< long, Dmat* >(PETSc::Dmat_n));

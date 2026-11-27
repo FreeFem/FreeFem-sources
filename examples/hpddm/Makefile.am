@@ -133,7 +133,8 @@ TESTS_PETSC_SLEPC = laplace-2d-SLEPc.edp \
 	stokes-2d-SLEPc.edp \
 	mf-2d-SLEPc.edp
 
-TESTS_PETSC_SLEPC_MUMPS = schwarz-neumann-2d-PETSc.edp
+TESTS_PETSC_SLEPC_MUMPS = schwarz-neumann-2d-PETSc.edp \
+	schwarz-neumann-local-2d-PETSc.edp
 
 TESTS_PETSCCOMPLEX = diffusion-2d-PETSc-complex.edp \
 	helmholtz-2d-PETSc-complex.edp \

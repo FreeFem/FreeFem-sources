@@ -111,21 +111,17 @@ You can find the PETSc and SLEPc documentation [here](https://doc.freefem.org/do
 | [A multilevel Schwarz preconditioner based on a hierarchy of robust coarse spaces](https://hal.archives-ouvertes.fr/hal-02151184/document)                                                          | [GitHub repository](https://github.com/prj-/aldaas2019multi)  |
 | [KSPHPDDM and PCHPDDM: extending PETSc with advanced Krylov methods and robust multilevel overlapping Schwarz preconditioners](https://www.sciencedirect.com/science/article/pii/S0898122121000055) | [GitHub repository](https://github.com/prj-/jolivet2020petsc) |
 
-## PCHPDDM with subdomains shared by MPI processes
+## PCHPDDM with a configurable number of subdomains
 
 [schwarz-2d-PETSc.edp](schwarz-2d-PETSc.edp) exercises PCGASM with shared
 subdomains and PCASM with several subdomains per process.
-[schwarz-neumann-2d-PETSc.edp](schwarz-neumann-2d-PETSc.edp) builds distributed
-Neumann auxiliary matrices, checks them against sequential references, solves
-a manufactured reaction-diffusion problem with PCHPDDM, and plots the solution.
+[schwarz-neumann-2d-PETSc.edp](schwarz-neumann-2d-PETSc.edp) assembles one
+Neumann matrix per overlapping subdomain, solves a manufactured reaction-diffusion
+problem with PCHPDDM, and plots the solution.
 
-The PCHPDDM example requires these matching development branches:
-
-| Project | Repository and branch | Tested commit |
-| --- | --- | --- |
-| FreeFEM | this repository, `jolivet/pchpddm-with-gasm` | this branch |
-| PETSc | [indiano68/petsc](https://gitlab.com/indiano68/petsc), `ci-test` | `99ef6b11cb3cc2132929c8460223fd2384e5b7ba` |
-| HPDDM | [prj-/hpddm-dev](https://github.com/prj-/hpddm-dev), `fabrizzi/multprocpersub` | `4f83feb526fb22484bcbb76cc30765a65e01ff01` |
+Multiple local matrices require a PETSc build providing
+`PCHPDDMSetAuxiliaryMats()`. The reviewed PETSc development revision
+`fcb20d6dd6f` pins HPDDM `5bf78248468` via `--download-hpddm`.
 
 Build PETSc with real, double-precision scalars, shared libraries, SLEPc, MUMPS,
 and the HPDDM revision above. Use the same MPI installation for PETSc, FreeFEM,
@@ -136,7 +132,7 @@ appropriate for the target machine:
 ./configure --with-scalar-type=real --with-precision=double \
   --with-shared-libraries=1 --download-slepc --download-mumps \
   --download-scalapack --download-metis --download-parmetis \
-  --download-hpddm=https://github.com/prj-/hpddm-dev/archive/4f83feb526fb22484bcbb76cc30765a65e01ff01.tar.gz
+  --download-hpddm
 ```
 
 After building PETSc, configure and rebuild FreeFEM against that installation.
@@ -168,12 +164,21 @@ MUMPS Cholesky/LDLT, and `-pc_hpddm_levels_1_st_share_sub_ksp`. There is no fixe
 eigenvector count. The views show the negative-pivot counts, the requested
 numbers of eigenvectors, and whether the subdomain KSP is shared.
 
-Change `-np` and `-subdomains` independently: tested pairs are `8/4`, `4/4`,
-`4/2`, `4/3`, and `1/1`. PCHPDDM infers the grouping from the auxiliary matrices,
-including unequal group sizes; do not also specify
-`-pc_hpddm_total_subdomains`. The Neumann example requires one active subdomain
-per rank, so the subdomain count must not exceed the process count. In serial,
-PETSc uses a single level and does not need the eigensolver options.
+To exercise both layouts on four MPI processes, run
+
+```sh
+ff-mpirun -np 4 -nw schwarz-neumann-2d-PETSc.edp -subdomains 2
+ff-mpirun -np 4 -nw schwarz-neumann-2d-PETSc.edp -subdomains 7
+```
+
+With two subdomains, each pair of ranks assembles one distributed Neumann
+matrix. With seven, each rank assembles one or two sequential matrices and
+registers its array with `MatSetNeumann(A, matrices, parentDofs)`. Entry
+`parentDofs[i][j]` is the rank-local FE index in `A` for row `j` of matrix
+`i`. The usual `set(A, sparams = ...)` attaches the registered matrices to
+PCHPDDM, which infers the total subdomain count. Call `MatSetNeumann` again
+after changing the local matrices or their row maps. For one subdomain per rank,
+add `-local_neumann` to select the array API explicitly.
 
 `-fglut` enables plotting with `-nw` and saves a replayable graphics stream.
 The final plot is also saved as `schwarz-neumann-solution.eps` in the current

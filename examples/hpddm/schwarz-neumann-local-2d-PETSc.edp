@@ -1,0 +1,9 @@
+// NBPROC 4
+// Seven subdomains on four ranks exercise unequal local matrix counts.
+load "PETSc"
+if(!PetscHasPCHPDDMSetAuxiliaryMats) {
+    if(mpirank == 0) cout << "Skipping local Neumann array test: PETSc lacks PCHPDDMSetAuxiliaryMats" << endl;
+    exit(77);
+}
+macro SchwarzNeumannDefaultCount()max(2, 2 * mpisize - 1)//
+include "schwarz-neumann-2d-PETSc.edp"
