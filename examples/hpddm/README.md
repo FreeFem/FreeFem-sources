@@ -171,14 +171,27 @@ ff-mpirun -np 4 -nw schwarz-neumann-2d-PETSc.edp -subdomains 2
 ff-mpirun -np 4 -nw schwarz-neumann-2d-PETSc.edp -subdomains 7
 ```
 
-With two subdomains, each pair of ranks assembles one distributed Neumann
-matrix. With seven, each rank assembles one or two sequential matrices and
-registers its array with `MatSetNeumann(A, matrices, parentDofs)`. Entry
-`parentDofs[i][j]` is the rank-local FE index in `A` for row `j` of matrix
-`i`. The usual `set(A, sparams = ...)` attaches the registered matrices to
-PCHPDDM, which infers the total subdomain count. Call `MatSetNeumann` again
-after changing the local matrices or their row maps. For one subdomain per rank,
-add `-local_neumann` to select the array API explicitly.
+With two subdomains, each pair of ranks assembles a distributed PETSc `Mat`.
+Entry `numbering[j]` is the global PETSc row of `A` for auxiliary finite-element
+DOF `j` on this rank.
+
+```freefem
+set(A, sparams = "-pc_type hpddm", neumann = N, neumannNumbering = numbering);
+```
+
+With seven subdomains, each rank assembles an array of one or two sequential
+FreeFEM matrices. Entry `localNumbering[i][j]` is the rank-local finite-element
+DOF of `A` for row `j` of matrix `NLocal[i]`.
+
+```freefem
+set(A, sparams = "-pc_type hpddm", localNeumann = NLocal, localNeumannNumbering = localNumbering);
+```
+
+Use the same parameter pair on every rank of `A`. With the array form, the
+number of matrices can vary by rank. FreeFEM copies the matrices and row maps,
+so supply both again after changing their contents. A subsequent
+`set(A, setup = true)` reuses the supplied data. For one subdomain per rank,
+add `-local_neumann` to the example command to select the array form.
 
 `-fglut` enables plotting with `-nw` and saves a replayable graphics stream.
 The final plot is also saved as `schwarz-neumann-solution.eps` in the current

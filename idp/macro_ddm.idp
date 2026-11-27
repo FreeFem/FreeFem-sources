@@ -1266,9 +1266,8 @@ EndMacro
 // after its communicator so the Mat is destroyed before that communicator.
 // Keep this scope open through the PCHPDDM setup and solve on MatName.
 // It defines ThNeumannName#Comm and ThNeumannName#N2O (relative to ThGlobalName).
-// The auxiliary matrix and index set are registered on MatName automatically.
-// Assemble the desired Neumann bilinear form into NeumannName afterwards;
-// the usual set(MatName, sparams = "-pc_type hpddm ...") attaches them to PCHPDDM.
+// After assembling the Neumann bilinear form into NeumannName, attach it with
+// set(MatName, neumann = NeumannName, neumannNumbering = NumberingName, sparams = "-pc_type hpddm").
 // NumberingName maps auxiliary local FE dofs to parent PETSc global rows.
 macro SchwarzNeumannCreate(ThName, MatName, ThGlobalName, SubdomainsName, ThNeumannName, NeumannName, PkName, NumberingName)
 IFMACRO(!ThName#Comm)
@@ -1339,7 +1338,6 @@ Mat<PetscScalar> NeumannName;
     int[int] privateRestriction = restrict(WhNeumannPrivate, WhOriginalPrivate, ThNeumannName#N2O);
     NumberingName.resize(WhNeumannPrivate.ndof);
     NumberingName = privateGlobalNumbering(privateRestriction);
-    MatSetNeumann(MatName, NeumannName, NumberingName);
 }
 ENDIFMACRO
 EndMacro
@@ -1351,9 +1349,9 @@ EndMacro
 // NumberingName maps each new FE space to the LOCAL FE dofs of ThName.
 // ThNeumannName#N2O contains the corresponding local-to-parent element maps.
 // This macro declares the matrix<PetscScalar>[int] NeumannName. Assemble each
-// bilinear form on its own mesh with natural interface conditions, then call
-// MatSetNeumann(MatName, NeumannName, NumberingName) once to register the values.
-// Subsequent set(MatName, sparams = "-pc_type hpddm ...") uses these matrices.
+// bilinear form on its own mesh with natural interface conditions, then pass
+// localNeumann = NeumannName, localNeumannNumbering = NumberingName to set().
+// Pass both again after changing the assembled values or their row maps.
 macro SchwarzNeumannCreateLocal(ThName, SubdomainsName, ThNeumannName, NeumannName, PkName, CountName, OverlapName, NumberingName)
 IFMACRO(!ThName#Comm)
 NewMacro ThName#Comm()mpiCommWorld EndMacro

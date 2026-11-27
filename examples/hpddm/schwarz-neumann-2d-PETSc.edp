@@ -5,7 +5,7 @@
 // With N > mpisize, each rank assembles several sequential Neumann matrices.
 // -local_neumann also selects this array interface when N == mpisize.
 // Build and check Neumann subdomains, solve with PCHPDDM, and plot the solution.
-// SchwarzNeumannCreate registers the auxiliary matrix and index set with A.
+// The macros build auxiliary matrices and row maps, passed to set(A, ...).
 // Check pure diffusion first, then attach the reaction-diffusion operator
 // matching A, with natural boundary conditions on each subdomain interface.
 // PCHPDDM infers the grouping from these matrices; no separate
@@ -44,18 +44,17 @@ if(!HasType("PC", "hpddm")) {
 }
 
 int[int][int] subdomains;
+// Inertia selects the eigenvector count; share the MUMPS LDL^T factorization
+// between the eigensolver and the subdomain solver.
+string schwarzNeumannOptions = "-pc_type hpddm -pc_hpddm_has_neumann -pc_hpddm_define_subdomains"
+                            + " -pc_hpddm_levels_1_eps_threshold_absolute 0.1 -pc_hpddm_levels_1_eps_use_inertia"
+                            + " -pc_hpddm_levels_1_st_share_sub_ksp -pc_hpddm_levels_1_sub_pc_type cholesky"
+                            + " -pc_hpddm_levels_1_sub_pc_factor_mat_solver_type mumps"
+                            + " -pc_hpddm_coarse_pc_type lu -pc_hpddm_coarse_pc_factor_mat_solver_type mumps"
+                            + " -ksp_type fgmres -ksp_rtol 1e-10 -ksp_error_if_not_converged";
 // Run inside each branch while its auxiliary matrices and communicators live.
 NewMacro solveSchwarzNeumann()
 {
-    // Inertia selects the eigenvector count; share the MUMPS LDL^T factorization
-    // between the eigensolver and the subdomain solver.
-    set(A, setup = false,
-        sparams = "-pc_type hpddm -pc_hpddm_has_neumann -pc_hpddm_define_subdomains"
-                + " -pc_hpddm_levels_1_eps_threshold_absolute 0.1 -pc_hpddm_levels_1_eps_use_inertia"
-                + " -pc_hpddm_levels_1_st_share_sub_ksp -pc_hpddm_levels_1_sub_pc_type cholesky"
-                + " -pc_hpddm_levels_1_sub_pc_factor_mat_solver_type mumps"
-                + " -pc_hpddm_coarse_pc_type lu -pc_hpddm_coarse_pc_factor_mat_solver_type mumps"
-                + " -ksp_type fgmres -ksp_rtol 1e-10 -ksp_error_if_not_converged");
     if(mpirank == 0)
         cout << "Attached " << count << " Neumann subdomains to PCHPDDM" << endl;
     if(usedARGV("-hpddm_setup") != -1) {
@@ -113,7 +112,7 @@ if(!localNeumann) {
     mesh ThN;
     int[int] numbering;
     // The macro declares N after its subgroup communicator, preserving lifetime,
-    // and registers its matrix and parent numbering with A before assembly.
+    // and constructs the map from auxiliary FE dofs to parent global rows.
     SchwarzNeumannCreate(Th, A, ThGlobal, subdomains, ThN, N, Pk, numbering);
     fespace VhN(ThN, Pk);
     assert(numbering.n == VhN.ndof);
@@ -232,6 +231,8 @@ if(!localNeumann) {
     int expectedRanks = ((mpirank * count / mpisize + 1) * mpisize + count - 1) / count
                       - ((mpirank * count / mpisize) * mpisize + count - 1) / count;
     assert(mpiSize(ThNComm) == expectedRanks);
+    set(A, neumann = N, neumannNumbering = numbering,
+        setup = false, sparams = schwarzNeumannOptions);
     solveSchwarzNeumann;
 }
 else {
@@ -294,8 +295,9 @@ else {
     mpiAllReduce(localArea, areaSum, mpiCommWorld, mpiSUM);
     if(count > 1) assert(areaSum > int2d(ThGlobal)(1.0) + 1e-12);
 
-    // Registration copies these assembled sequential matrices and translates
-    // their parent-local FE row maps. Re-register after changing their values.
-    MatSetNeumann(A, NLocal, localNumbering);
+    // set() copies the assembled sequential matrices and translates their
+    // parent-local FE row maps. Pass both arguments again after changing values.
+    set(A, localNeumann = NLocal, localNeumannNumbering = localNumbering,
+        setup = false, sparams = schwarzNeumannOptions);
     solveSchwarzNeumann;
 }
