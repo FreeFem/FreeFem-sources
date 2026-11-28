@@ -172,26 +172,49 @@ ff-mpirun -np 4 -nw schwarz-neumann-2d-PETSc.edp -subdomains 7
 ```
 
 With two subdomains, each pair of ranks assembles a distributed PETSc `Mat`.
-Entry `numbering[j]` is the global PETSc row of `A` for auxiliary finite-element
-DOF `j` on this rank.
+`SchwarzNeumannCreate` attaches this matrix and its index set to `A` as soon as
+the auxiliary mesh is ready. Assemble the Neumann form into `N` and configure
+PCHPDDM in the scope of the subgroup communicator.
 
 ```freefem
-set(A, sparams = "-pc_type hpddm", neumann = N, neumannNumbering = numbering);
+mesh ThN;
+int[int] numbering;
+SchwarzCreate(Th, subdomains, Pk, count, 1);
+SchwarzNeumannCreate(Th, A, ThGlobal, subdomains, ThN, N, Pk, numbering);
+fespace Wh(ThN, Pk);
+varf aN(u, v) = int2d(ThN)(dx(u)*dx(v) + dy(u)*dy(v) + u*v);
+N = aN(Wh, Wh);
 ```
 
-With seven subdomains, each rank assembles an array of one or two sequential
-FreeFEM matrices. Entry `localNumbering[i][j]` is the rank-local finite-element
-DOF of `A` for row `j` of matrix `NLocal[i]`.
+With seven subdomains, `SchwarzNeumannCreateLocalMat` creates one or two
+sequential PETSc matrices per rank and attaches them and their index sets to
+`A`. Assemble each matrix on its own overlapping mesh.
 
 ```freefem
-set(A, sparams = "-pc_type hpddm", localNeumann = NLocal, localNeumannNumbering = localNumbering);
+mesh[int] ThLocal(0);
+int[int][int] localNumbering;
+SchwarzNeumannCreateLocalMat(Th, A, subdomains, ThLocal, NLocal, Pk, count, 1, localNumbering);
+for (int i = 0; i < localNumbering.n; ++i) {
+    mesh ThN = ThLocal[i];
+    fespace Wh(ThN, Pk);
+    varf aN(u, v) = int2d(ThN)(dx(u)*dx(v) + dy(u)*dy(v) + u*v);
+    NLocal[i] = aN(Wh, Wh);
+}
 ```
 
-Use the same parameter pair on every rank of `A`. With the array form, the
-number of matrices can vary by rank. FreeFEM copies the matrices and row maps,
-so supply both again after changing their contents. A subsequent
-`set(A, setup = true)` reuses the supplied data. For one subdomain per rank,
-add `-local_neumann` to the example command to select the array form.
+Both layouts use the same solver call, `set(A, sparams = "-pc_type hpddm")`.
+You can also select PCHPDDM on the command line and solve directly with
+`A^-1` or `KSPSolve`. PCHPDDM receives the shared matrix and index set through
+`PCHPDDMSetAuxiliaryMat()` or their local arrays through `PCHPDDMSetAuxiliaryMats()`.
+For one subdomain per rank, add `-local_neumann` to exercise the array form.
+
+The explicit interfaces remain available for independently constructed data.
+`neumann` and `neumannNumbering` take a distributed matrix and its mapping
+from local auxiliary finite-element DOFs to global PETSc rows of `A`.
+`localNeumann` and `localNeumannNumbering` take a snapshot of an assembled
+FreeFEM `matrix[int]` array and its maps from matrix rows to rank-local
+finite-element DOFs of `A`. The latter pair accepts the outputs of
+`SchwarzNeumannCreateLocal`.
 
 `-fglut` enables plotting with `-nw` and saves a replayable graphics stream.
 The final plot is also saved as `schwarz-neumann-solution.eps` in the current
