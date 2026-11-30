@@ -234,6 +234,7 @@ struct OnePlotMeshS : public OnePlot
         //Th->BoundingBox(Pmin,Pmax);
     }
     void Draw(OneWindow *win);
+    void Section(R3 N,R c,std::vector<R3> & P) const;// the section by the plane (N,P) = c: segments P[2i],P[2i+1]
 };
 
 struct OnePlotMeshL : public OnePlot
@@ -359,6 +360,8 @@ struct OnePlotFES: public OnePlot
     
     FFGrid grid;
     bool Probe(const R3 & P,R & val,R3 & vec,int & ncomp);
+    // the section by the plane (N,P) = c: segments P[2i],P[2i+1] and the values V (scalar or |vector|) at their ends
+    void Section(R3 N,R c,std::vector<R3> & P,std::vector<R> & V) const;
     OnePlotFES(const MeshS *T,long w,PlotStream & f)
     :OnePlot(w,3,5),Th(T),cas(2)
     {
@@ -713,6 +716,7 @@ public:
     bool Cut3d() const { return cut3d && plotdim==3 && theplot && theplot->datadim==3;}
     int Cut3dPanel() const;// height (pixel) of the panel of the section, 0 without cut plane
     void DrawCut3d();
+    void DrawCut3dSurface(R3 N,R c,int a,int iu,int iv,R rx0,R rw,R xs1,R ry0,R rh,bool withgraph);// key c on a meshS
     //  the 1d cut of the section, beside it in the panel: the horizontal line v = cut3A.y (cut3line 0, the middle
     //  of the section until shift + click) or the segment [cut3A, cut3B] (cut3line 1, shift + drag), in the
     //  coordinates (u,v) of the plane

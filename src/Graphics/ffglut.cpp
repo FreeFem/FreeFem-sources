@@ -45,6 +45,7 @@ using namespace std;
 #include <vector>
 #include <list>
 #include <map>
+#include <set>
 #include <algorithm>
 #include <utility>
 #include <unistd.h>
@@ -2315,6 +2316,78 @@ bool OnePlotFES::Probe(const R3 & P,R & val,R3 & vec,int & ncomp)
     if(nc==1) val=w[0];
     else { vec=R3(w[0],w[1],w[2]); val=vec.norme();}
     return true;
+}
+
+// the intersection of a triangle (P[i], values f[i], signed distances d[i] to the plane) with the plane: a segment
+// (Q[0],g[0])-(Q[1],g[1]); false if the triangle does not cross the plane (a vertex on the plane counts as positive)
+// or only touches it at a vertex (a segment of length 0)
+static bool CutTria(const R3 P[3],const R d[3],const R f[3],R3 Q[2],R g[2])
+{
+    int n=0;
+    R h=max(max((P[1]-P[0]).norme(),(P[2]-P[1]).norme()),(P[0]-P[2]).norme());
+    for(int i=0;i<3 && n<2;++i)
+    {
+        int j=(i+1)%3;
+        bool si=d[i]<0, sj=d[j]<0;
+        if(si==sj) continue;
+        R t=d[i]/(d[i]-d[j]);
+        Q[n]=P[i]+(P[j]-P[i])*t;
+        g[n]=f[i]+(f[j]-f[i])*t;
+        ++n;
+    }
+    return n==2 && (Q[1]-Q[0]).norme() > 1e-12*h;
+}
+
+void OnePlotFES::Section(R3 N,R c,vector<R3> & P,vector<R> & V) const
+{ //  the section of the surface by the plane (N,P) = c (key c): the sub-triangles of the elements crossed by the
+  //  plane, the values interpolated linearly (vector: the norm at the sub-vertices)
+    const MeshS & Th(*this->Th);
+    if(what%10!=8 && what%10!=9) return;
+    int nK=v.N()/Th.nt, nc= what%10==8 ? 1 : 3;
+    int nsubV=Psub.N(), nsubT=Ksub.N()/3;
+    KN<R3> Pn(nsubV);
+    KN<R> dn(nsubV), fn(nsubV);
+    for(int k=0,o=0;k<Th.nt;++k,o+=nK)
+    {
+        const MeshS::Element & K=Th[k];
+        int km=0;
+        for(int i=0;i<3;++i) km += ((N,(R3) K[i])-c < 0);
+        if(km==0 || km==3) continue;// no intersection
+        for(int i=0;i<nsubV;++i)
+        {
+            Pn[i]=K(Psub[i]);
+            dn[i]=(N,Pn[i])-c;
+            if(nc==1) fn[i]=v[o+i];
+            else fn[i]=sqrt(v[o+3*i]*v[o+3*i]+v[o+3*i+1]*v[o+3*i+1]+v[o+3*i+2]*v[o+3*i+2]);
+        }
+        for(int sk=0;sk<nsubT;++sk)
+        {
+            R3 Pt[3],Q[2];
+            R d[3],ff[3],g[2];
+            for(int l=0;l<3;++l)
+            {
+                int iv=Ksub[3*sk+l];
+                Pt[l]=Pn[iv]; d[l]=dn[iv]; ff[l]=fn[iv];
+            }
+            if(!CutTria(Pt,d,ff,Q,g)) continue;
+            P.push_back(Q[0]); P.push_back(Q[1]);
+            V.push_back(g[0]); V.push_back(g[1]);
+        }
+    }
+}
+
+void OnePlotMeshS::Section(R3 N,R c,vector<R3> & P) const
+{ //  the section of the surface mesh by the plane (N,P) = c (key c)
+    const MeshS & Th(*this->Th);
+    for(int k=0;k<Th.nt;++k)
+    {
+        const MeshS::Element & K=Th[k];
+        R3 Pt[3],Q[2];
+        R d[3],ff[3]={0.,0.,0.},g[2];
+        for(int i=0;i<3;++i) { Pt[i]=K[i]; d[i]=(N,Pt[i])-c;}
+        if(!CutTria(Pt,d,ff,Q,g)) continue;
+        P.push_back(Q[0]); P.push_back(Q[1]);
+    }
 }
 
 void OnePlotFE3::DrawBoundaryMesh()
@@ -5478,7 +5551,7 @@ void OneWindow::DrawCutGraph(R x0,R y0,R x1,R y1,const vector< vector<R> > & ts,
   //  abscissa larger than dtmax = outside the domain (the curve is cut)
     int s=GraphScale(), fh=GraphFontHeight();
     int nf=ts.size();
-    char buf[128];
+    char buf[256];
     //  the bounds of all the curves
     R tmn=dinfty, tmx=-dinfty, vmn=dinfty, vmx=-dinfty;
     int ncurves=0;
@@ -5486,10 +5559,12 @@ void OneWindow::DrawCutGraph(R x0,R y0,R x1,R y1,const vector< vector<R> > & ts,
     {
         if(ts[k].size()<2) continue;
         ++ncurves;
-        tmn=min(tmn,min(ts[k].front(),ts[k].back()));
-        tmx=max(tmx,max(ts[k].front(),ts[k].back()));
-        vmn=min(vmn,*min_element(vs[k].begin(),vs[k].end()));
-        vmx=max(vmx,*max_element(vs[k].begin(),vs[k].end()));
+        for(size_t i=0;i<ts[k].size();++i)
+            if(!std::isnan(vs[k][i]))// NaN: a break of the curve (pieces of a section of a surface)
+            {
+                tmn=min(tmn,ts[k][i]); tmx=max(tmx,ts[k][i]);
+                vmn=min(vmn,vs[k][i]); vmx=max(vmx,vs[k][i]);
+            }
     }
     if(!ncurves) { GraphText(x0+10*s,(y0+y1)/2,"the line is outside the domain"); return;}
     //  a constant along the line (ex. the round-off of a zero): the scale of the whole function
@@ -5535,6 +5610,7 @@ void OneWindow::DrawCutGraph(R x0,R y0,R x1,R y1,const vector< vector<R> > & ts,
         glBegin(GL_LINE_STRIP);
         for(size_t i=0;i<ts[k].size();++i)
         {
+            if(std::isnan(vs[k][i])) { glEnd(); glBegin(GL_LINE_STRIP); continue;}
             if(i && fabs(ts[k][i]-ts[k][i-1])>dtmax) { glEnd(); glBegin(GL_LINE_STRIP);}
             glVertex2d(x0+(ts[k][i]-tmn)*ax,y0+(vs[k][i]-vmn)*ay);
         }
@@ -5573,31 +5649,33 @@ void OneWindow::DrawCutGraph(R x0,R y0,R x1,R y1,const vector< vector<R> > & ts,
         for(int k=0;k<nf && l<(int) sizeof(buf)-40;++k)
         {
             if(ts[k].size()<2) continue;
-            bool found=false;
-            R vk=0;
-            for(size_t i=1;i<ts[k].size() && !found;++i)
+            //  the values of the curve at t: one by piece of the curve above t (a section of a surface can have
+            //  several pieces, ex. 2 branches of the section by z = c), a step (2 points at t) counted once
+            vector<R> vks;
+            for(size_t i=1;i<ts[k].size();++i)
             {
                 R ta=ts[k][i-1], tb=ts[k][i];
+                if(std::isnan(vs[k][i-1]) || std::isnan(vs[k][i])) continue;// a break of the curve
                 if(fabs(tb-ta)>dtmax) continue;// a jump: outside the domain
-                if((t-ta)*(t-tb)<=0)
+                if((t-ta)*(t-tb)<=0 && !(t==tb && i+1<ts[k].size() && !std::isnan(vs[k][i+1]) && ts[k][i+1]!=tb))
                 {
                     R w= tb!=ta ? (t-ta)/(tb-ta) : 0;
-                    vk=vs[k][i-1]+w*(vs[k][i]-vs[k][i-1]);
-                    found=true;
+                    vks.push_back(vs[k][i-1]+w*(vs[k][i]-vs[k][i-1]));
                 }
             }
-            if(!found) continue;
+            if(vks.empty()) continue;
             if(ncurves==1) glColor3d(0.1,0.3,0.8);
             else GraphColor(k,theplot->grey);
             glBegin(GL_POINTS);
-            glVertex2d(XM,y0+(vk-vmn)*ay);
+            for(size_t q=0;q<vks.size();++q) glVertex2d(XM,y0+(vks[q]-vmn)*ay);
             glEnd();
             if(ncurves>1)
             {
-                if(k < (int) theplot->glegend.size()) l+=snprintf(buf+l,sizeof(buf)-l,"  %s = %.6g",theplot->glegend[k].c_str(),vk);
-                else l+=snprintf(buf+l,sizeof(buf)-l,"  curve %d = %.6g",k+1,vk);
+                if(k < (int) theplot->glegend.size()) l+=snprintf(buf+l,sizeof(buf)-l,"  %s =",theplot->glegend[k].c_str());
+                else l+=snprintf(buf+l,sizeof(buf)-l,"  curve %d =",k+1);
             }
-            else l+=snprintf(buf+l,sizeof(buf)-l,"  %.6g",vk);
+            for(size_t q=0;q<vks.size() && l<(int) sizeof(buf)-20;++q)
+                l+=snprintf(buf+l,sizeof(buf)-l,q ? ", %.6g" : " %.6g",vks[q]);
             ++nv;
         }
         if(!nv) snprintf(buf+l,sizeof(buf)-l,"  outside the domain");
@@ -5691,7 +5769,7 @@ void OneWindow::DrawCut3d()
         snprintf(buf,sizeof(buf),"%.*g",prec,tics[i]);
         GraphText(rx0-8*s,ry0+(tics[i]-vmn)*sc-fh/2.,buf,2);
     }
-    GraphText(rx0-8*s,ry0+rh+6*s,xyz[iv],2);
+    GraphText(rx0-8*s-4.5*fh,ry0+rh/2-fh/2.,xyz[iv],2);// on the left of the tics (above the box, it hid the title)
     //  the section: (x,y,z) -> (u, v, (N,P)-c) in the box of the plane
     int vx=(int) rx0, vy=(int) ry0, vw=max((int) rw,1), vh=max((int) rh,1);
     glEnable(GL_SCISSOR_TEST);
@@ -5706,6 +5784,15 @@ void OneWindow::DrawCut3d()
     GLdouble m[16]={0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1};// column-major
     m[4*iu+0]=1; m[4*iv+1]=1; m[4*a+2]=1; m[14]=-c;
     glLoadMatrixd(m);
+    {   //  a surface mesh (meshS) without volume: the section is a curve, the graph of the functions along it
+        bool surface=false, volume=false;
+        for (list<OnePlot *>::iterator i= plot.plots.begin();i != plot.plots.end(); ++i)
+        {
+            if(dynamic_cast<OnePlotFES *>(*i) || dynamic_cast<OnePlotMeshS *>(*i)) surface=true;
+            if(dynamic_cast<OnePlotFE3 *>(*i) || dynamic_cast<OnePlotMeshD3 *>(*i) || dynamic_cast<OnePlotMesh3 *>(*i)) volume=true;
+        }
+        if(surface && !volume) { DrawCut3dSurface(N,c,a,iu,iv,rx0,rw,xs1,ry0,rh,withgraph); return;}
+    }
     bool withfunction=false;
     for (list<OnePlot *>::iterator i= plot.plots.begin();i != plot.plots.end(); ++i)
     {
@@ -5783,6 +5870,214 @@ void OneWindow::DrawCut3d()
     else snprintf(buf,sizeof(buf),"1d cut from (%.4g, %.4g) to (%.4g, %.4g)",A.x,A.y,B.x,B.y);
     GraphText(gx0,gy1+6*s,buf);
     DrawCutGraph(gx0,gy0,gx1,gy1,ts,vs,cut3line==0 ? xyz[iu] : "s (length along the segment)",3.5*R2(A,B).norme()/n);
+}
+
+void OneWindow::DrawCut3dSurface(R3 N,R c,int a,int iu,int iv,R rx0,R rw,R xs1,R ry0,R rh,bool withgraph)
+{ //  key c on a surface mesh (meshS): the section of the surface by the plane x, y or z = c is a curve (a meshL);
+  //  on the left of the panel, the curve in the plane (the modelview (x,y,z) -> (u,v,.) is set by DrawCut3d),
+  //  colored by the values of the function; on the right, the graph of the functions along the curve: the
+  //  abscissa is the coordinate u or v of the plane if every piece of the curve is monotone in it, else the length
+  //  along each piece; the pieces of the same function on several meshes (a global plot, comm=) are one curve
+    ThePlot & plot=*theplot;
+    int s=GraphScale(), fh=GraphFontHeight();
+    static const char *xyz[3]={"x","y","z"};
+    char buf[160];
+    //  the sections of the items of the plot: groups of functions (same kind, not twice the same mesh), meshes
+    struct Group { long what; vector<const MeshS *> meshes; vector<R3> P; vector<R> V;};
+    vector<Group> groups;
+    vector<R3> PM;// the meshes alone
+    for (list<OnePlot *>::iterator i= plot.plots.begin();i != plot.plots.end(); ++i)
+    {
+        OnePlotFES *fs=dynamic_cast<OnePlotFES *>(*i);
+        OnePlotMeshS *ms=dynamic_cast<OnePlotMeshS *>(*i);
+        if(ms) ms->Section(N,c,PM);
+        if(!fs || (fs->what%10!=8 && fs->what%10!=9)) continue;
+        size_t g=0;
+        for(;g<groups.size();++g)
+            if(groups[g].what==fs->what%10 && find(groups[g].meshes.begin(),groups[g].meshes.end(),fs->Th)==groups[g].meshes.end()) break;
+        if(g==groups.size()) { groups.push_back(Group()); groups[g].what=fs->what%10;}
+        groups[g].meshes.push_back(fs->Th);
+        fs->Section(N,c,groups[g].P,groups[g].V);
+    }
+    //  the curve in the plane (left of the panel)
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_1D);
+    glDisable(GL_DEPTH_TEST);
+    glLineWidth(3*s);
+    bool pretty=Pretty3d();// the colors of the 3d view: the colormap (pretty rendering) or the colors of the iso values
+    R fmn=0,fmx=1;
+    if(pretty)
+    {
+        DataRange(plot,fmn,fmx);
+        glEnable(GL_TEXTURE_1D);
+        glBindTexture(GL_TEXTURE_1D,cmaptex);
+        glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_REPLACE);
+    }
+    glBegin(GL_LINES);
+    for(size_t g=0;g<groups.size();++g)
+        for(size_t k=0;k<groups[g].P.size();++k)
+        {
+            if(pretty) glTexCoord1d((groups[g].V[k]-fmn)/(fmx-fmn));
+            else plot.color(ColorOfValue(plot,groups[g].V[k]));
+            glVertex3d(groups[g].P[k].x,groups[g].P[k].y,groups[g].P[k].z);
+        }
+    glEnd();
+    glDisable(GL_TEXTURE_1D);
+    glLineWidth(groups.empty() ? 2*s : s);
+    glColor3d(0.,0.,0.);
+    glBegin(GL_LINES);
+    for(size_t k=0;k<PM.size();++k) glVertex3d(PM[k].x,PM[k].y,PM[k].z);
+    glEnd();
+    SetScreenView();
+    glColor3d(0.,0.,0.);
+    glLineWidth(s);
+    glBegin(GL_LINE_LOOP);
+    glVertex2d(rx0,ry0); glVertex2d(rx0+rw,ry0); glVertex2d(rx0+rw,ry0+rh); glVertex2d(rx0,ry0+rh);
+    glEnd();
+    glLineWidth(kscreenscale);
+    if(!withgraph) return;
+    R gx0=xs1+70*s, gx1=width-30*s, gy0=40*s, gy1=Cut3dPanel()-30*s-fh-14*s;
+    bool pi=false,pa=false;
+    if(PrettyOn() && prettybar) plot.PrettyPlots(this,pi,pa);
+    if(pi || pa) gx1=width-135*s;
+    if(gx1-gx0<60*s || gy1-gy0<40*s) return;
+    if(groups.empty())
+    {
+        snprintf(buf,sizeof(buf),"section %s = %.4g of the surface (no function in the plot)",xyz[a],c);
+        glColor3d(0.,0.,0.);
+        GraphText(gx0,(gy0+gy1)/2,buf);
+        return;
+    }
+    //  the pieces of the curve of each group: the segments chained by their common ends
+    R diam=max(max(plot.Pmax.x-plot.Pmin.x,plot.Pmax.y-plot.Pmin.y),plot.Pmax.z-plot.Pmin.z);
+    R eps= diam>0 ? 1e-9*diam : 1e-12;
+    typedef vector< vector<int> > Chains;// a chain: the ends 2*seg+side, in the order of the curve
+    vector<Chains> chains(groups.size());
+    for(size_t g=0;g<groups.size();++g)
+    {
+        {   //  the segments twice in the group removed (a global plot of local meshes with overlap: the elements of
+            //  the overlap are on 2 processes), else the chains would branch there
+            vector<R3> &P=groups[g].P;
+            vector<R> &V=groups[g].V;
+            std::set< vector<long long> > seen;
+            size_t m=0;
+            for(size_t e=0;e+1<P.size();e+=2)
+            {
+                vector<long long> ka(3),kb(3);
+                for(int d=0;d<3;++d) { ka[d]=llround(P[e][d]/eps/100.); kb[d]=llround(P[e+1][d]/eps/100.);}
+                if(kb<ka) swap(ka,kb);
+                ka.insert(ka.end(),kb.begin(),kb.end());
+                if(!seen.insert(ka).second) continue;
+                P[m]=P[e]; P[m+1]=P[e+1]; V[m]=V[e]; V[m+1]=V[e+1];
+                m+=2;
+            }
+            P.resize(m); V.resize(m);
+        }
+        const vector<R3> &P=groups[g].P;
+        int ns=P.size()/2;
+        map< vector<long long>, vector<int> > ends;// the ends of the segments by their rounded coordinates
+        vector<vector<long long> > key(2*ns);
+        for(int e=0;e<2*ns;++e)
+        {
+            key[e].resize(3);
+            for(int d=0;d<3;++d) key[e][d]=llround(P[e][d]/eps/100.);
+            ends[key[e]].push_back(e);
+        }
+        vector<char> used(ns,0);
+        //  the other end of the segment through the end e (not seg)
+        auto next=[&](int e,int seg) -> int {
+            const vector<int> &l=ends[key[e]];
+            for(size_t q=0;q<l.size();++q) if(l[q]/2!=seg && !used[l[q]/2]) return l[q];
+            return -1;
+        };
+        for(int s0=0;s0<ns;++s0)
+        {
+            if(used[s0]) continue;
+            used[s0]=1;
+            //  forward from the end 2*s0+1, then backward from the end 2*s0
+            vector<int> fw, bw;
+            fw.push_back(2*s0); fw.push_back(2*s0+1);
+            for(int e=2*s0+1, seg=s0;;)
+            {
+                int f=next(e,seg);
+                if(f<0) break;
+                seg=f/2; used[seg]=1;
+                int o=2*seg+(1-f%2);
+                fw.push_back(f); fw.push_back(o);
+                e=o;
+            }
+            for(int e=2*s0, seg=s0;;)
+            {
+                int f=next(e,seg);
+                if(f<0) break;
+                seg=f/2; used[seg]=1;
+                int o=2*seg+(1-f%2);
+                bw.push_back(f); bw.push_back(o);
+                e=o;
+            }
+            vector<int> ch(bw.rbegin(),bw.rend());
+            ch.insert(ch.end(),fw.begin(),fw.end());
+            chains[g].push_back(ch);
+        }
+    }
+    //  the abscissa: u or v if every chain is monotone in it (the axis of the largest extent first), else the length
+    int axes[2]={iu,iv};
+    {
+        R eu=plot.Pmax[iu]-plot.Pmin[iu], ev=plot.Pmax[iv]-plot.Pmin[iv];
+        if(ev>eu) swap(axes[0],axes[1]);
+    }
+    int axis=-1;
+    for(int q=0;q<2 && axis<0;++q)
+    {
+        int ax=axes[q];
+        bool mono=true;
+        for(size_t g=0;g<groups.size() && mono;++g)
+            for(size_t h=0;h<chains[g].size() && mono;++h)
+            {
+                const vector<int> &ch=chains[g][h];
+                int sg=0;
+                for(size_t i=1;i<ch.size() && mono;++i)
+                {
+                    R dt=groups[g].P[ch[i]][ax]-groups[g].P[ch[i-1]][ax];
+                    if(fabs(dt)<=eps) continue;
+                    int si= dt>0 ? 1 : -1;
+                    if(sg && si!=sg) mono=false;
+                    sg=si;
+                }
+            }
+        if(mono) axis=ax;
+    }
+    //  the curves of the graph: the chains of each group one after the other, a NaN between them (a break)
+    const R nan=numeric_limits<R>::quiet_NaN();
+    vector< vector<R> > ts(groups.size()),vs(groups.size());
+    for(size_t g=0;g<groups.size();++g)
+        for(size_t h=0;h<chains[g].size();++h)
+        {
+            const vector<int> &ch=chains[g][h];
+            const vector<R3> &P=groups[g].P;
+            vector<R> t(ch.size()), w(ch.size());
+            R len=0;
+            for(size_t i=0;i<ch.size();++i)
+            {
+                if(i) len += (P[ch[i]]-P[ch[i-1]]).norme();
+                t[i]= axis>=0 ? P[ch[i]][axis] : len;
+                w[i]=groups[g].V[ch[i]];
+            }
+            if(axis>=0 && t.size()>1 && t.back()<t.front()) { reverse(t.begin(),t.end()); reverse(w.begin(),w.end());}
+            if(!ts[g].empty()) { ts[g].push_back(nan); vs[g].push_back(nan);}
+            ts[g].insert(ts[g].end(),t.begin(),t.end());
+            vs[g].insert(vs[g].end(),w.begin(),w.end());
+        }
+    glColor3d(0.,0.,0.);
+    glLineWidth(s);
+    glBegin(GL_LINE_LOOP);
+    glVertex2d(gx0,gy0); glVertex2d(gx1,gy0); glVertex2d(gx1,gy1); glVertex2d(gx0,gy1);
+    glEnd();
+    size_t npieces=0;
+    for(size_t g=0;g<groups.size();++g) npieces=max(npieces,chains[g].size());
+    snprintf(buf,sizeof(buf),"the functions along the section %s = %.4g of the surface (%d piece%s)",xyz[a],c,(int) npieces,npieces>1 ? "s" : "");
+    GraphText(gx0,gy1+6*s,buf);
+    DrawCutGraph(gx0,gy0,gx1,gy1,ts,vs,axis>=0 ? xyz[axis] : "s (length along each piece of the section)",1e300);
 }
 
 bool OneWindow::InCut3Box(int x,int y,R2 & uv) const
