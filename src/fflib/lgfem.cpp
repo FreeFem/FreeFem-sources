@@ -123,9 +123,11 @@ extern bool NoGraphicWindow;
 
 extern long verbosity;
 extern FILE *ThePlotStream;    //  Add for new plot. FH oct 2008
-// parallel plot (plot(..., global=true)): MPI functions set by FreeFem++-mpi (parallelempi.cpp), null in FreeFem++
-extern void (*ff_plot_allgather_long)(const long *mine, long n, long *all);
-extern void (*ff_plot_gather_bytes)(const std::string &mine, std::vector< std::string > &all);
+// parallel plot (plot(..., comm=)): MPI functions set by FreeFem++-mpi (parallelempi.cpp), null in FreeFem++;
+// comm: a MPI_Comm* (null: MPI_COMM_WORLD)
+extern void (*ff_plot_comm_rank_size)(void *comm, int &rank, int &size);
+extern void (*ff_plot_allgather_long)(const long *mine, long n, long *all, void *comm);
+extern void (*ff_plot_gather_bytes)(const std::string &mine, std::vector< std::string > &all, void *comm);
 extern long mpisize;
 // the bytes written in a temporary file (a block of the plot stream of a process), the file closed
 static std::string PlotTmpBytes(FILE *f) {
@@ -3093,7 +3095,7 @@ class Plot : public E_F0mps /* [[file:AFunction.hpp::E_F0mps]] */ {
   /// <<number_of_distinct_named_parameters_for_plot>> FFCS: added new parameters for VTK graphics.
   /// See
   /// [[Plot_name_param]] for new parameter names
-  static const int n_name_param = 47; // modified by fujiwara; 46: global (parallel plot)
+  static const int n_name_param = 48; // modified by fujiwara; 46: global, 47: comm (parallel plot)
 
   Expression bb[4];
 
@@ -3377,9 +3379,11 @@ basicAC_F0::name_and_type Plot::name_param[Plot::n_name_param] = {
   {"pNormalT", &typeid(bool)} ,                        //43
   {"pdf", &typeid(string*)}, // 44, add by fujiwara modif FH 09/01/23
   {"svg", &typeid(string*)}, // 45, add by fujiwara
-  {"global", &typeid(bool)} // 46: FreeFem++-mpi, several processes: true (default) the local pieces of all the processes
-                            // gathered and plotted together on process 0 (as plotD, plotDP0, plotDmesh of macro_ddm.idp),
-                            // false the old plot (local piece of process 0; a plot called by process 0 only)
+  {"global", &typeid(bool)}, // 46: FreeFem++-mpi, several processes: true the local pieces of all the processes of comm
+                            // (default mpiCommWorld) gathered and plotted together (as plotD, plotDP0, plotDmesh of
+                            // macro_ddm.idp); false (default without comm=) the usual plot (the local piece)
+  {"comm", &typeid(void *)}      // 47: FreeFem++-mpi: the global plot on the processes of this communicator (they all
+                                 // call the plot); default mpiCommSelf: the usual plot (the local piece)
 
 };
 
@@ -4546,14 +4550,18 @@ AnyType Plot::operator( )(Stack s) const {
     }
   }
 
-  // global plot (the default with FreeFem++-mpi on several processes, global=false: the old plot, the local piece of
-  // process 0 only): each process writes its local piece (meshes and items, the mesh numbers shifted by the ones of
-  // the previous processes) in temporary blocks, process 0 gathers them and sends one plot to ffglut (the same as
-  // plot(uTab) of plotD/plotDP0/plotDmesh). Collective: all the processes must call plot (a plot called by process 0
-  // only, ex. in if(mpirank == 0), needs global=false). FreeFem++ (sequential) or one process: the usual plot.
-  bool gplot = true;
+  // global plot (FreeFem++-mpi, with comm=c or global=true (c = mpiCommWorld)): each process of the communicator c
+  // writes its local piece (meshes and items, the mesh numbers shifted by the ones of the previous processes) in
+  // temporary blocks, the process with the stream of ffglut (process 0 of mpiCommWorld) gathers them and sends one
+  // plot to ffglut (the same as plot(uTab) of plotD/plotDP0/plotDmesh); collective on c: all its processes must call
+  // plot. Default (no comm=, as comm=mpiCommSelf, for compatibility), global=false, FreeFem++ (sequential) or a
+  // communicator of one process: the usual plot (the local piece; a plot called by process 0 only is possible).
+  bool gplot = nargs[47] != 0;
   if (nargs[46]) gplot = GetAny< bool >((*nargs[46])(s));
-  gplot = gplot && mpisize > 1 && ff_plot_allgather_long && ff_plot_gather_bytes;
+  void *pcomm = nargs[47] ? GetAny< void * >((*nargs[47])(s)) : 0;
+  int prank = 0, psize = 1;    // the rank and the size in the communicator of the plot
+  if (gplot && ff_plot_comm_rank_size && mpisize > 1) ff_plot_comm_rank_size(pcomm, prank, psize);
+  gplot = gplot && psize > 1 && ff_plot_allgather_long && ff_plot_gather_bytes;
   if (ThePlotStream || gplot) {
     /*
      les different item of the plot are given by the number what:
@@ -4756,7 +4764,7 @@ AnyType Plot::operator( )(Stack s) const {
           empty = empty || !feS[0]->x( ) || !feS[0]->x( )->N( );
         else if (what == 14 || what == 15 || what == 20 || what == 21)
           empty = empty || !feL[0]->x( ) || !feL[0]->x( )->N( );
-        if (empty || ((what == 3 || what == 4 || what == 13) && mpirank)) {
+        if (empty || ((what == 3 || what == 4 || what == 13) && prank)) {
           skip[ii] = 1;
           continue;
         }
@@ -4798,7 +4806,7 @@ AnyType Plot::operator( )(Stack s) const {
           KN< int > Ksub(3);
           Ksub[0] = 0, Ksub[1] = 1, Ksub[2] = 2;
           KN< double > V((long)pm->nt * 3);
-          V = (double)mpirank;
+          V = (double)prank;
           theplot << 1L << mapth[pm] << Psub << Ksub << V;
         } else if (w == 5) {
           const Mesh3 *pm = ll[ii].th3( );
@@ -4807,7 +4815,7 @@ AnyType Plot::operator( )(Stack s) const {
           KN< int > Ksub(4);
           Ksub[0] = 0, Ksub[1] = 1, Ksub[2] = 2, Ksub[3] = 3;
           KN< double > V((long)pm->nt * 4);
-          V = (double)mpirank;
+          V = (double)prank;
           theplot << 6L << mapth3[pm] << Psub << Ksub << V;
         } else {
           const MeshS *pm = ll[ii].thS( );
@@ -4816,7 +4824,7 @@ AnyType Plot::operator( )(Stack s) const {
           KN< int > Ksub(3);
           Ksub[0] = 0, Ksub[1] = 1, Ksub[2] = 2;
           KN< double > V((long)pm->nt * 3);
-          V = (double)mpirank;
+          V = (double)prank;
           theplot << 8L << mapthS[pm] << Psub << Ksub << V;
         }
         continue;
@@ -4978,12 +4986,12 @@ AnyType Plot::operator( )(Stack s) const {
       for (size_t ii = 0; ii < ll.size( ); ii++) nitems += !skip[ii];
       const int nb = 5;    // blocks: meshes 2d, 3d, surface, curve, items
       long loc[nb] = {kth, kth3, kthS, kthL, nitems};
-      KN< long > all(nb * mpisize);
-      ff_plot_allgather_long(loc, nb, (long *)all);
+      KN< long > all(nb * psize);
+      ff_plot_allgather_long(loc, nb, (long *)all, pcomm);
       long off[nb] = {0, 0, 0, 0, 0}, tot[nb] = {0, 0, 0, 0, 0};
-      for (int r = 0; r < mpisize; r++)
+      for (int r = 0; r < psize; r++)
         for (int b = 0; b < nb; b++) {
-          if (r < mpirank) off[b] += all[nb * r + b];
+          if (r < prank) off[b] += all[nb * r + b];
           tot[b] += all[nb * r + b];
         }
       // the numbers of the meshes of this process after the ones of the previous processes
@@ -5011,11 +5019,11 @@ AnyType Plot::operator( )(Stack s) const {
       }
       for (int b = 0; b < nb; b++) mine += block[b];
       std::vector< std::string > allb;
-      ff_plot_gather_bytes(mine, allb);
+      ff_plot_gather_bytes(mine, allb, pcomm);
       if (ThePlotStream) {
         // the blocks b of the processes r, in the order of the processes
         auto writeBlocks = [&](int b) {
-          for (int r = 0; r < mpisize; r++) {
+          for (int r = 0; r < psize; r++) {
             const std::string &m = allb[r];
             const long long *len = (const long long *)m.data( );
             size_t pos = nb * sizeof(long long);

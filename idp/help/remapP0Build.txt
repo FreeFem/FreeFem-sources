@@ -1,0 +1,27 @@
+remapP0Build(Tho, Th, R), remapP0Apply(R, uo[], u[] [, groups]), remapP0Free(R) :
+  remapP0 split in 2 parts, to transfer several fields between the same
+  meshes (meshL, mesh, mesh3) at the cost of one:
+  remapP0Build(Tho, Th, R): the geometry, computed once (the exact
+    intersections of the elements of Th and Tho, the coefficients of the
+    slopes); R: an int, the number of the operator (a new remapP0Build on
+    the same R frees the former one).
+  remapP0Apply(R, uo[], u[]): the transfer of uo (P0 on Tho, or m components
+    [P0,...,P0]): the limited slopes, then the products; the same result as
+    remapP0(Tho, uo[], Th, u[]). u[] is resized.
+  remapP0Apply(R, uo[], u[], groups): groups = the numbers of consecutive
+    components sharing a limiter (int[int]; default: all the m components
+    together, as remapP0). Ex. [H,Hu,Hv,zb,c]: groups = [4, 1] keeps the
+    lake at rest H + zb (one limiter for the 4) and limits c alone.
+  remapP0Free(R): frees the operator R.
+  Why R is an int: the operator (intersections, slope coefficients) is a
+    C++ object kept by FreeFEM in a table; R is only its number in that
+    table, so no new type is needed in the language. Consequences: free it
+    with remapP0Free(R) (else it stays in memory until the end; a new
+    remapP0Build on the same R frees the former one, so a loop of
+    adaptations does not accumulate operators); an unknown number gives
+    the error "unknown operator" at run time.
+  Example: mesh Tho = Th; fespace Pho(Tho, P0); Pho uo = u, V1o = V1;
+           Th = adaptmesh(Th, u, err=0.01); u = 0; V1 = 0;
+           int R = 0; remapP0Build(Tho, Th, R);
+           remapP0Apply(R, uo[], u[]); remapP0Apply(R, V1o[], V1[]);
+           remapP0Free(R);

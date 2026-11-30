@@ -2217,25 +2217,33 @@ static double TriInter(const R2 *A, const R2 *B, R2 &C) {
 }
 }// namespace RemapDDM
 
-static double RemapP0DDM(const pmesh &pTho, KN_< double > const &uo, KN_< double > const &Do, const pmesh &pTh, KN< double > *const &pu) {
-  using namespace RemapDDM;
-  if (!pTho || !pTh) ExecError("remapP0ddm: a mesh is not defined");
-  const Mesh &Tho = *pTho, &Th = *pTh;
-  int mpirank = 0, mpisize = 1;
+// ---- the transfer operator of remapP0ddm in 2d (as RemapDDM3::Op: built once, applied to several vectors)
+namespace RemapDDM2 {
+using namespace RemapDDM;
+struct Op {
+  int nto, ntn;// the numbers of cells of the old and new local meshes
+  std::vector< int > own;// the owned old cells
+  std::vector< int > nbBeg, nbIdx;// per owned cell: its neighbours (the cells which share a vertex) and
+  std::vector< R2 > nbC;// the coefficients of the slope: g = sum_j nbC_j (u_j - u_k)
+  std::vector< R2 > vOff;// per owned cell: its 3 vertices minus its barycentre (the limiter)
+  std::vector< int > scnt, sdsp, sendCells;// per process: the owned cells sent (indices in own)
+  std::vector< int > rcnt, rdsp;// per process: the number of the received cells
+  std::vector< int > rowBeg, colQ;// per new cell: the received cells which meet it,
+  std::vector< double > wgt;// the weights |K n T|/|K n Tho| and
+  std::vector< R2 > dKT;// the vectors C_KT - G_T
+};
+
+static Op *Build(const Mesh &Tho, const KN_< double > &Do, const Mesh &Th) {
+  int mpisize = 1;
   MPI_Comm comm = MPI_COMM_WORLD;
-  MPI_Comm_rank(comm, &mpirank);
   MPI_Comm_size(comm, &mpisize);
   const int nto = Tho.nt, nvo = Tho.nv;
-  int m = nto ? uo.N( )/nto : 1;
-  {// the number of components: the same on all the processes (a process without old cell)
-    int mg = 0, ml = nto ? m : 0;
-    MPI_Allreduce(&ml, &mg, 1, MPI_INT, MPI_MAX, comm);
-    m = max(mg, 1);
-  }
-  int lerr = (nto && uo.N( ) != m*nto) || Do.N( ) != nto, gerr = 0;
+  int lerr = Do.N( ) != nto, gerr = 0;
   MPI_Allreduce(&lerr, &gerr, 1, MPI_INT, MPI_MAX, comm);
-  if (gerr) ExecError("remapP0ddm(Tho, uo[], Do[], Th, u[]): uo must be P0 on Tho (or [P0,...,P0]), Do P0 on Tho");
-  // the limited slopes of the owned old cells (the cells which share a vertex: the overlap gives them)
+  if (gerr) ExecError("remapP0ddm: Do must be P0 on Tho");
+  Op *op = new Op;
+  op->nto = nto; op->ntn = Th.nt;
+  // the triangles around each vertex (CSR) and the barycentres
   KN< int > vbeg(nvo + 1), vtri(3*nto);
   vbeg = 0;
   for (int k = 0; k < nto; ++k) for (int l = 0; l < 3; ++l) vbeg[Tho(k, l) + 1]++;
@@ -2247,17 +2255,17 @@ static double RemapP0DDM(const pmesh &pTho, KN_< double > const &uo, KN_< double
   }
   KN< R2 > G(nto);
   for (int k = 0; k < nto; ++k) G[k] = (R2(Tho[k][0]) + R2(Tho[k][1]) + R2(Tho[k][2]))/3.;
-  // the records sent: the 3 vertices (counterclockwise), then for each component its value and its slope
-  const int rs = 6 + 3*m;
-  vector< double > own;// the records of the owned old cells
-  vector< double > obox;// their bounding boxes
+  // the owned old cells: the coefficients of their slopes, their geometry records (3 vertices counterclockwise) and
+  // their bounding boxes
+  std::vector< double > geo, obox;
   {
     KN< int > mark(nto);
     mark = -1;
-    vector< int > nb;
-    vector< double > r1(m), r2(m), umin(m), umax(m), gx(m), gy(m);
+    std::vector< int > nb;
+    op->nbBeg.push_back(0);
     for (int k = 0; k < nto; ++k) {
       if (Do[k] < 0.5) continue;
+      op->own.push_back(k);
       nb.clear( );
       mark[k] = k;
       for (int l = 0; l < 3; ++l) {
@@ -2265,37 +2273,24 @@ static double RemapP0DDM(const pmesh &pTho, KN_< double > const &uo, KN_< double
         for (int p = vbeg[i]; p < vbeg[i + 1]; ++p) if (mark[vtri[p]] != k) { mark[vtri[p]] = k; nb.push_back(vtri[p]); }
       }
       double m11 = 0, m12 = 0, m22 = 0;
-      for (int c = 0; c < m; ++c) { r1[c] = r2[c] = 0; umin[c] = umax[c] = uo[m*k + c]; gx[c] = gy[c] = 0; }
       for (size_t q = 0; q < nb.size( ); ++q) {
-        int j = nb[q];
-        R2 d = G[j] - G[k];
+        R2 d = G[nb[q]] - G[k];
         double w = 1./(d.x*d.x + d.y*d.y);
         m11 += w*d.x*d.x; m12 += w*d.x*d.y; m22 += w*d.y*d.y;
-        for (int c = 0; c < m; ++c) {
-          double du = uo[m*j + c] - uo[m*k + c];
-          r1[c] += w*d.x*du; r2[c] += w*d.y*du;
-          umin[c] = min(umin[c], uo[m*j + c]); umax[c] = max(umax[c], uo[m*j + c]);
-        }
       }
       double dt = m11*m22 - m12*m12;
-      if (nb.size( ) >= 2 && dt > 1e-12*(m11 + m22)*(m11 + m22)) {
-        double a = 1.;// the limiter, the same for all the components
-        for (int c = 0; c < m; ++c) {
-          gx[c] = (m22*r1[c] - m12*r2[c])/dt; gy[c] = (m11*r2[c] - m12*r1[c])/dt;
-          for (int l = 0; l < 3; ++l) {
-            R2 P(Tho[k][l]);
-            double dv = gx[c]*(P.x - G[k].x) + gy[c]*(P.y - G[k].y), uk = uo[m*k + c];
-            if (dv > 1e-300) a = min(a, (umax[c] - uk)/dv);
-            else if (dv < -1e-300) a = min(a, (umin[c] - uk)/dv);
-          }
+      if (nb.size( ) >= 2 && dt > 1e-12*(m11 + m22)*(m11 + m22))// otherwise no slope (no neighbour stored)
+        for (size_t q = 0; q < nb.size( ); ++q) {
+          R2 d = G[nb[q]] - G[k];
+          double w = 1./(d.x*d.x + d.y*d.y);
+          op->nbIdx.push_back(nb[q]);
+          op->nbC.push_back(R2((m22*d.x - m12*d.y)*w/dt, (m11*d.y - m12*d.x)*w/dt));
         }
-        a = max(0., a);
-        for (int c = 0; c < m; ++c) { gx[c] *= a; gy[c] *= a; }
-      }
+      op->nbBeg.push_back(op->nbIdx.size( ));
       R2 P[3] = {Tho[k][0], Tho[k][1], Tho[k][2]};
+      for (int l = 0; l < 3; ++l) op->vOff.push_back(P[l] - G[k]);
       if (Det(P[0], P[1], P[2]) < 0) swap(P[1], P[2]);
-      for (int l = 0; l < 3; ++l) { own.push_back(P[l].x); own.push_back(P[l].y); }
-      for (int c = 0; c < m; ++c) { own.push_back(uo[m*k + c]); own.push_back(gx[c]); own.push_back(gy[c]); }
+      for (int l = 0; l < 3; ++l) { geo.push_back(P[l].x); geo.push_back(P[l].y); }
       obox.push_back(min(P[0].x, min(P[1].x, P[2].x))); obox.push_back(max(P[0].x, max(P[1].x, P[2].x)));
       obox.push_back(min(P[0].y, min(P[1].y, P[2].y))); obox.push_back(max(P[0].y, max(P[1].y, P[2].y)));
     }
@@ -2308,83 +2303,877 @@ static double RemapP0DDM(const pmesh &pTho, KN_< double > const &uo, KN_< double
   }
   double eps = 1e-9*max(1., max(bb[1] - bb[0], bb[3] - bb[2]));
   if (Th.nv) { bb[0] -= eps; bb[1] += eps; bb[2] -= eps; bb[3] += eps; }
-  vector< double > abb(4*mpisize);
+  std::vector< double > abb(4*mpisize);
   MPI_Allgather(bb, 4, MPI_DOUBLE, abb.data( ), 4, MPI_DOUBLE, comm);
-  // the records sent to each process: the owned old cells which meet its box
-  const int no = obox.size( )/4;
-  vector< int > scnt(mpisize, 0), sdsp(mpisize, 0), rcnt(mpisize, 0), rdsp(mpisize, 0);
-  vector< double > sbuf;
+  // the lists of the exchanges: the owned old cells which meet the box of each process
+  const int no = op->own.size( );
+  op->scnt.assign(mpisize, 0); op->sdsp.assign(mpisize + 1, 0);
   for (int r = 0; r < mpisize; ++r) {
     const double *B = &abb[4*r];
-    sdsp[r] = sbuf.size( );
+    op->sdsp[r] = op->sendCells.size( );
     for (int q = 0; q < no; ++q) {
       const double *b = &obox[4*q];
       if (b[1] < B[0] || b[0] > B[1] || b[3] < B[2] || b[2] > B[3]) continue;
-      sbuf.insert(sbuf.end( ), own.begin( ) + q*rs, own.begin( ) + (q + 1)*rs);
+      op->sendCells.push_back(q);
     }
-    scnt[r] = sbuf.size( ) - sdsp[r];
+    op->scnt[r] = op->sendCells.size( ) - op->sdsp[r];
   }
-  MPI_Alltoall(scnt.data( ), 1, MPI_INT, rcnt.data( ), 1, MPI_INT, comm);
-  long rtot = 0;
-  for (int r = 0; r < mpisize; ++r) { rdsp[r] = rtot; rtot += rcnt[r]; }
-  vector< double > rbuf(max(rtot, 1L));
-  MPI_Alltoallv(sbuf.data( ), scnt.data( ), sdsp.data( ), MPI_DOUBLE, rbuf.data( ), rcnt.data( ), rdsp.data( ), MPI_DOUBLE, comm);
-  const int nr = rtot/rs;
+  op->sdsp[mpisize] = op->sendCells.size( );
+  op->rcnt.assign(mpisize, 0); op->rdsp.assign(mpisize + 1, 0);
+  MPI_Alltoall(op->scnt.data( ), 1, MPI_INT, op->rcnt.data( ), 1, MPI_INT, comm);
+  for (int r = 0; r < mpisize; ++r) op->rdsp[r + 1] = op->rdsp[r] + op->rcnt[r];
+  const int nr = op->rdsp[mpisize];
+  // the geometry of the cells sent (6 coordinates per cell)
+  std::vector< double > sbuf;
+  for (int q : op->sendCells) sbuf.insert(sbuf.end( ), geo.begin( ) + 6*q, geo.begin( ) + 6*q + 6);
+  std::vector< int > sc(mpisize), sd(mpisize), rc(mpisize), rd(mpisize);
+  for (int r = 0; r < mpisize; ++r) { sc[r] = 6*op->scnt[r]; sd[r] = 6*op->sdsp[r]; rc[r] = 6*op->rcnt[r]; rd[r] = 6*op->rdsp[r]; }
+  std::vector< double > rbuf(max(6*nr, 1));
+  MPI_Alltoallv(sbuf.data( ), sc.data( ), sd.data( ), MPI_DOUBLE, rbuf.data( ), rc.data( ), rd.data( ), MPI_DOUBLE, comm);
   // a grid of buckets on the box of the new local mesh: the received cells in each bucket
   const int ng = max(1, int(sqrt(double(max(nr, 1)))/2) + 1);
   const double gx0 = bb[0], gy0 = bb[2], hx = max(bb[1] - bb[0], 1e-300)/ng, hy = max(bb[3] - bb[2], 1e-300)/ng;
   auto cellx = [&](double x) { return min(ng - 1, max(0, int((x - gx0)/hx))); };
   auto celly = [&](double y) { return min(ng - 1, max(0, int((y - gy0)/hy))); };
-  vector< vector< int > > bucket(ng*ng);
-  vector< R2 > rG(nr);
+  std::vector< std::vector< int > > bucket(ng*ng);
+  std::vector< R2 > rG(nr);
+  std::vector< double > rbox(4*max(nr, 1));// the bounding boxes of the received cells (the quick rejection)
   for (int q = 0; q < nr; ++q) {
-    const double *p = &rbuf[q*rs];
+    const double *p = &rbuf[6*q];
     rG[q] = R2((p[0] + p[2] + p[4])/3., (p[1] + p[3] + p[5])/3.);
-    int i0 = cellx(min(p[0], min(p[2], p[4]))), i1 = cellx(max(p[0], max(p[2], p[4])));
-    int j0 = celly(min(p[1], min(p[3], p[5]))), j1 = celly(max(p[1], max(p[3], p[5])));
+    rbox[4*q] = min(p[0], min(p[2], p[4])); rbox[4*q + 1] = max(p[0], max(p[2], p[4]));
+    rbox[4*q + 2] = min(p[1], min(p[3], p[5])); rbox[4*q + 3] = max(p[1], max(p[3], p[5]));
+    int i0 = cellx(rbox[4*q]), i1 = cellx(rbox[4*q + 1]), j0 = celly(rbox[4*q + 2]), j1 = celly(rbox[4*q + 3]);
     for (int i = i0; i <= i1; ++i) for (int j = j0; j <= j1; ++j) bucket[i + ng*j].push_back(q);
   }
-  // the exact means on the new cells
-  KN< double > &u = *pu;
-  u.resize(m*Th.nt);
-  vector< int > seen(nr, -1);
-  vector< double > su(m);
+  // the intersections: per new cell, the received cells which meet it, the weights and the vectors C - G
+  std::vector< int > seen(nr, -1);
+  op->rowBeg.assign(1, 0);
   for (int kn = 0; kn < Th.nt; ++kn) {
     R2 A[3] = {Th[kn][0], Th[kn][1], Th[kn][2]};
     if (Det(A[0], A[1], A[2]) < 0) swap(A[1], A[2]);
-    int i0 = cellx(min(A[0].x, min(A[1].x, A[2].x))), i1 = cellx(max(A[0].x, max(A[1].x, A[2].x)));
-    int j0 = celly(min(A[0].y, min(A[1].y, A[2].y))), j1 = celly(max(A[0].y, max(A[1].y, A[2].y)));
+    double Abox[4] = {min(A[0].x, min(A[1].x, A[2].x)) - eps, max(A[0].x, max(A[1].x, A[2].x)) + eps,
+                      min(A[0].y, min(A[1].y, A[2].y)) - eps, max(A[0].y, max(A[1].y, A[2].y)) + eps};
+    int i0 = cellx(Abox[0]), i1 = cellx(Abox[1]), j0 = celly(Abox[2]), j1 = celly(Abox[3]);
+    size_t row0 = op->colQ.size( );
     double sa = 0;
-    for (int c = 0; c < m; ++c) su[c] = 0;
     for (int i = i0; i <= i1; ++i)
       for (int j = j0; j <= j1; ++j)
         for (int q : bucket[i + ng*j]) {
           if (seen[q] == kn) continue;
           seen[q] = kn;
-          const double *p = &rbuf[q*rs];
+          const double *bq = &rbox[4*q];// the quick rejection: the bounding boxes do not meet
+          if (bq[1] < Abox[0] || bq[0] > Abox[1] || bq[3] < Abox[2] || bq[2] > Abox[3]) continue;
+          const double *p = &rbuf[6*q];
           R2 B[3] = {R2(p[0], p[1]), R2(p[2], p[3]), R2(p[4], p[5])}, C;
           double a = TriInter(A, B, C);
           if (a <= 0) continue;
           sa += a;
-          for (int c = 0; c < m; ++c) {
-            const double *v = p + 6 + 3*c;
-            su[c] += a*(v[0] + v[1]*(C.x - rG[q].x) + v[2]*(C.y - rG[q].y));
-          }
+          op->colQ.push_back(q); op->wgt.push_back(a); op->dKT.push_back(C - rG[q]);
         }
-    if (sa > 0) { for (int c = 0; c < m; ++c) u[m*kn + c] = su[c]/sa; continue; }
-    // not covered by the old cells (a new border): the nearest received cell
-    R2 Gk = (A[0] + A[1] + A[2])/3.;
-    int qb = -1;
-    double db = 1e300;
-    for (int q = 0; q < nr; ++q) { double d = (rG[q].x - Gk.x)*(rG[q].x - Gk.x) + (rG[q].y - Gk.y)*(rG[q].y - Gk.y); if (d < db) { db = d; qb = q; } }
-    for (int c = 0; c < m; ++c) u[m*kn + c] = qb >= 0 ? rbuf[qb*rs + 6 + 3*c] : 0.;
+    if (sa > 0)
+      for (size_t e = row0; e < op->colQ.size( ); ++e) op->wgt[e] /= sa;
+    else {// not covered by the old cells (a new border): the nearest received cell
+      R2 Gk = (A[0] + A[1] + A[2])/3.;
+      int qb = -1;
+      double db = 1e300;
+      for (int q = 0; q < nr; ++q) { double d = (rG[q].x - Gk.x)*(rG[q].x - Gk.x) + (rG[q].y - Gk.y)*(rG[q].y - Gk.y); if (d < db) { db = d; qb = q; } }
+      if (qb >= 0) { op->colQ.push_back(qb); op->wgt.push_back(1.); op->dKT.push_back(R2(0., 0.)); }
+    }
+    op->rowBeg.push_back(op->colQ.size( ));
   }
+  return op;
+}
+
+// the transfer of uo (m components, groups of components sharing a limiter) with the operator op
+static void Apply(const Op &op, const KN_< double > &uo, KN< double > &u, const std::vector< int > &groups0) {
+  int mpisize = 1;
+  MPI_Comm comm = MPI_COMM_WORLD;
+  MPI_Comm_size(comm, &mpisize);
+  const int nto = op.nto;
+  int m = nto ? uo.N( )/nto : 1;
+  {// the number of components: the same on all the processes (a process without old cell)
+    int mg = 0, ml = nto ? m : 0;
+    MPI_Allreduce(&ml, &mg, 1, MPI_INT, MPI_MAX, comm);
+    m = max(mg, 1);
+  }
+  int lerr = nto && uo.N( ) != m*nto, gerr = 0;
+  MPI_Allreduce(&lerr, &gerr, 1, MPI_INT, MPI_MAX, comm);
+  if (gerr) ExecError("remapP0ddmApply: uo must be P0 on the old mesh of the operator (or [P0,...,P0])");
+  std::vector< int > groups(groups0);
+  if (groups.empty( )) groups.assign(1, m);
+  {
+    int s = 0;
+    for (int g : groups) { if (g < 1) ExecError("remapP0ddmApply: groups must be positive"); s += g; }
+    if (s != m) ExecError("remapP0ddmApply: the sum of groups must be the number of components");
+  }
+  // the values and the limited slopes of the owned old cells (3 m numbers per cell)
+  const int no = op.own.size( ), rs = 3*m;
+  std::vector< double > vs(no*rs);
+  std::vector< R2 > g(m);
+  std::vector< double > umin(m), umax(m);
+  for (int q = 0; q < no; ++q) {
+    const int k = op.own[q];
+    for (int c = 0; c < m; ++c) { g[c] = R2(0., 0.); umin[c] = umax[c] = uo[m*k + c]; }
+    for (int e = op.nbBeg[q]; e < op.nbBeg[q + 1]; ++e) {
+      const int j = op.nbIdx[e];
+      for (int c = 0; c < m; ++c) {
+        double du = uo[m*j + c] - uo[m*k + c];
+        g[c] += du*op.nbC[e];
+        umin[c] = min(umin[c], uo[m*j + c]); umax[c] = max(umax[c], uo[m*j + c]);
+      }
+    }
+    for (int c0 = 0, ig = 0; ig < (int)groups.size( ); c0 += groups[ig], ++ig) {// the limiter of each group
+      double a = 1.;
+      for (int c = c0; c < c0 + groups[ig]; ++c)
+        for (int l = 0; l < 3; ++l) {
+          double dv = g[c].x*op.vOff[3*q + l].x + g[c].y*op.vOff[3*q + l].y, uk = uo[m*k + c];
+          if (dv > 1e-300) a = min(a, (umax[c] - uk)/dv);
+          else if (dv < -1e-300) a = min(a, (umin[c] - uk)/dv);
+        }
+      a = max(0., a);
+      for (int c = c0; c < c0 + groups[ig]; ++c) g[c] *= a;
+    }
+    double *w = &vs[q*rs];
+    for (int c = 0; c < m; ++c) { w[3*c] = uo[m*k + c]; w[3*c + 1] = g[c].x; w[3*c + 2] = g[c].y; }
+  }
+  // the exchange with the fixed lists
+  std::vector< double > sbuf(max((size_t)op.sendCells.size( )*rs, (size_t)1));
+  for (size_t i = 0; i < op.sendCells.size( ); ++i) std::copy(&vs[op.sendCells[i]*rs], &vs[op.sendCells[i]*rs] + rs, &sbuf[i*rs]);
+  std::vector< int > sc(mpisize), sd(mpisize), rc(mpisize), rd(mpisize);
+  for (int r = 0; r < mpisize; ++r) { sc[r] = rs*op.scnt[r]; sd[r] = rs*op.sdsp[r]; rc[r] = rs*op.rcnt[r]; rd[r] = rs*op.rdsp[r]; }
+  std::vector< double > rbuf(max((size_t)op.rdsp[mpisize]*rs, (size_t)1));
+  MPI_Alltoallv(sbuf.data( ), sc.data( ), sd.data( ), MPI_DOUBLE, rbuf.data( ), rc.data( ), rd.data( ), MPI_DOUBLE, comm);
+  // the products: the exact means of the affine reconstructions on the new cells
+  u.resize(m*op.ntn);
+  for (int kn = 0; kn < op.ntn; ++kn)
+    for (int c = 0; c < m; ++c) {
+      double s = 0;
+      for (int e = op.rowBeg[kn]; e < op.rowBeg[kn + 1]; ++e) {
+        const double *w = &rbuf[op.colQ[e]*rs + 3*c];
+        const R2 &d = op.dKT[e];
+        s += op.wgt[e]*(w[0] + w[1]*d.x + w[2]*d.y);
+      }
+      u[m*kn + c] = s;
+    }
+}
+}// namespace RemapDDM2
+
+// remapP0ddm(Tho, uo[], Do[], Th, u[]) for 2d meshes: the operator built, applied once (all the components together)
+static double RemapP0DDM(const pmesh &pTho, KN_< double > const &uo, KN_< double > const &Do, const pmesh &pTh, KN< double > *const &pu) {
+  if (!pTho || !pTh) ExecError("remapP0ddm: a mesh is not defined");
+  RemapDDM2::Op *op = RemapDDM2::Build(*pTho, Do, *pTh);
+  RemapDDM2::Apply(*op, uo, *pu, std::vector< int >( ));
+  delete op;
   return 0.;
+}
+
+// ---- remapP0ddm for 3d meshes (mesh3): the same method with tetrahedra (the exact intersections of 2 tetrahedra:
+// a new tetrahedron clipped by the 4 half-spaces of an old one, as remapP0 of msh3.cpp)
+namespace RemapDDM3 {
+using Fem2D::R3;
+// a convex polyhedron with fixed arrays (no allocation): the intersection of 2 tetrahedra has at most 8 faces (4 + 4
+// planes), each face at most 7 vertices (3, plus at most 1 per cut)
+struct Poly {
+  int nf;
+  int nv[8];
+  R3 p[8][12];
+};
+// the part of the convex polyhedron P where (n, x - p0) >= 0 (in place); eps: the tolerance on the distances
+static void PolyClip(Poly &P, const R3 &n, const R3 &p0, double eps) {
+  bool cut = false;// a vertex removed: otherwise P is unchanged (a face of P on the plane is not added twice)
+  for (int f = 0; f < P.nf && !cut; ++f)
+    for (int i = 0; i < P.nv[f] && !cut; ++i) cut = (n, P.p[f][i] - p0) < -eps;
+  if (!cut) return;
+  Poly Q;
+  Q.nf = 0;
+  R3 cap[96];// the points of the cut, on the plane
+  int nc = 0;
+  for (int f = 0; f < P.nf; ++f) {
+    const int nvf = P.nv[f];
+    R3 *G = Q.p[Q.nf];
+    int m = 0;
+    for (int i = 0; i < nvf; ++i) {
+      const R3 &p = P.p[f][i], &q = P.p[f][(i + 1)%nvf];
+      double dp = (n, p - p0), dq = (n, q - p0);
+      if (dp >= -eps) {
+        if (m < 12) G[m++] = p;
+        if (dp <= eps && nc < 96) cap[nc++] = p;
+      }
+      if ((dp > eps && dq < -eps) || (dp < -eps && dq > eps)) {
+        R3 r = p + (dp/(dp - dq))*(q - p);
+        if (m < 12) G[m++] = r;
+        if (nc < 96) cap[nc++] = r;
+      }
+    }
+    if (m >= 3 && Q.nf < 8) Q.nv[Q.nf++] = m;
+  }
+  // the face of the cut: its points without the duplicates, ordered by their angle around their centre
+  R3 C[96];
+  int ncc = 0;
+  for (int i = 0; i < nc; ++i) {
+    bool dup = false;
+    for (int j = 0; j < ncc && !dup; ++j) dup = (cap[i] - C[j]).norme2( ) <= eps*eps;
+    if (!dup) C[ncc++] = cap[i];
+  }
+  if (ncc >= 3 && ncc <= 12 && Q.nf < 8) {
+    R3 c(0., 0., 0.);
+    for (int i = 0; i < ncc; ++i) c += C[i];
+    c /= ncc;
+    R3 e1 = C[0] - c;
+    e1 /= max(e1.norme( ), 1e-300);
+    R3 e2 = n ^ e1;
+    e2 /= max(e2.norme( ), 1e-300);
+    pair< double, int > ang[12];
+    for (int i = 0; i < ncc; ++i) ang[i] = make_pair(atan2((C[i] - c, e2), (C[i] - c, e1)), i);
+    sort(ang, ang + ncc);
+    for (int i = 0; i < ncc; ++i) Q.p[Q.nf][i] = C[ang[i].second];
+    Q.nv[Q.nf++] = ncc;
+  }
+  P = Q;
+}
+// the volume and the centroid C of the intersection of two tetrahedra A and B
+static double TetInter(const R3 *A, const R3 *B, R3 &C) {
+  static const int fv[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};// the face opposite to each vertex
+  Poly P;
+  P.nf = 4;
+  for (int f = 0; f < 4; ++f) {
+    P.nv[f] = 3;
+    for (int j = 0; j < 3; ++j) P.p[f][j] = A[fv[f][j]];
+  }
+  double h = 0;
+  for (int i = 0; i < 4; ++i)
+    for (int j = i + 1; j < 4; ++j) h = max(h, (A[i] - A[j]).norme( ));
+  const double eps = 1e-12*h;
+  for (int f = 0; f < 4 && P.nf >= 4; ++f) {
+    const R3 &a = B[fv[f][0]], &b = B[fv[f][1]], &c = B[fv[f][2]];
+    R3 n = (b - a) ^ (c - a);
+    if ((n, B[f] - a) < 0) n = -n;// inward: towards the opposite vertex
+    n /= max(n.norme( ), 1e-300);
+    PolyClip(P, n, a, eps);
+  }
+  C = A[0];
+  if (P.nf < 4) return 0.;
+  R3 O(0., 0., 0.);
+  int no = 0;
+  for (int f = 0; f < P.nf; ++f)
+    for (int i = 0; i < P.nv[f]; ++i) O += P.p[f][i], no++;
+  O /= no;// inside the convex polyhedron: the tetrahedra (O, face triangle) have positive volumes
+  double v = 0;
+  R3 c(0., 0., 0.);
+  for (int f = 0; f < P.nf; ++f)
+    for (int i = 1; i + 1 < P.nv[f]; ++i) {
+      const R3 &p0 = P.p[f][0], &p1 = P.p[f][i], &p2 = P.p[f][i + 1];
+      double vt = fabs(((p1 - p0) ^ (p2 - p0), O - p0))/6.;
+      v += vt;
+      c += (O + p0 + p1 + p2)*(vt/4.);
+    }
+  if (v > 0) C = c/v;
+  return v;
+}
+}// namespace RemapDDM3
+
+// ---- the transfer operator of remapP0ddm in 3d, built once and applied to several vectors
+//   u_new(K) = sum_T w_KT (u_T + alpha_T g_T . d_KT), w_KT = |K n T|/|K n Tho|, d_KT = C_KT - G_T: the geometry (the
+//   expensive part: the intersections of the tetrahedra) does not depend on u; g_T = sum_j c_Tj (u_j - u_T) (least
+//   squares, linear in u), alpha_T the limiter (Barth-Jespersen, the same for the components of a group): local, cheap
+//   remapP0ddmBuild(Tho, Do[], Th, R): the geometry, the coefficients of the slopes and the lists of the exchanges
+//   (R: an integer, the number of the operator; a new build on the same R frees the old one)
+//   remapP0ddmApply(R, uo[], u[] [, groups]): the slopes, the limiter, the exchange of the values and slopes of the owned
+//   old cells (fixed lists), the products; uo: m components [P0,...,P0] (uo[m*k+c]); groups: the numbers of
+//   consecutive components which share a limiter (default: all the m components together, as remapP0ddm)
+//   remapP0ddmFree(R): frees the operator
+namespace RemapDDM3 {
+struct Op {
+  int nto, ntn;// the numbers of cells of the old and new local meshes
+  int nvk = 4;// the number of vertices of a cell (4: mesh3, 3: meshS)
+  std::vector< int > own;// the owned old cells
+  std::vector< int > nbBeg, nbIdx;// per owned cell: its neighbours (the cells which share a vertex) and
+  std::vector< R3 > nbC;// the coefficients of the slope: g = sum_j nbC_j (u_j - u_k)
+  std::vector< R3 > vOff;// per owned cell: its nvk vertices minus its barycentre (the limiter)
+  std::vector< int > scnt, sdsp, sendCells;// per process: the owned cells sent (indices in own)
+  std::vector< int > rcnt, rdsp;// per process: the number of the received cells
+  std::vector< int > rowBeg, colQ;// per new cell: the received cells which meet it,
+  std::vector< double > wgt;// the weights |K n T|/|K n Tho| and
+  std::vector< R3 > dKT;// the vectors C_KT - G_T
+};
+
+static Op *Build(const Fem2D::Mesh3 &Tho, const KN_< double > &Do, const Fem2D::Mesh3 &Th) {
+  int mpirank = 0, mpisize = 1;
+  MPI_Comm comm = MPI_COMM_WORLD;
+  MPI_Comm_rank(comm, &mpirank);
+  MPI_Comm_size(comm, &mpisize);
+  const int nto = Tho.nt, nvo = Tho.nv;
+  int lerr = Do.N( ) != nto, gerr = 0;
+  MPI_Allreduce(&lerr, &gerr, 1, MPI_INT, MPI_MAX, comm);
+  if (gerr) ExecError("remapP0ddm: Do must be P0 on Tho");
+  Op *op = new Op;
+  op->nto = nto; op->ntn = Th.nt;
+  // the tetrahedra around each vertex (CSR) and the barycentres
+  KN< int > vbeg(nvo + 1), vtet(4*nto);
+  vbeg = 0;
+  for (int k = 0; k < nto; ++k) for (int l = 0; l < 4; ++l) vbeg[Tho(k, l) + 1]++;
+  for (int i = 0; i < nvo; ++i) vbeg[i + 1] += vbeg[i];
+  {
+    KN< int > fill(nvo);
+    fill = 0;
+    for (int k = 0; k < nto; ++k) for (int l = 0; l < 4; ++l) { int i = Tho(k, l); vtet[vbeg[i] + fill[i]++] = k; }
+  }
+  KN< R3 > G(nto);
+  for (int k = 0; k < nto; ++k) G[k] = (R3(Tho[k][0]) + R3(Tho[k][1]) + R3(Tho[k][2]) + R3(Tho[k][3]))/4.;
+  // the owned old cells: the coefficients of their slopes, their geometry records (4 vertices) and bounding boxes
+  std::vector< double > geo, obox;
+  {
+    KN< int > mark(nto);
+    mark = -1;
+    std::vector< int > nb;
+    op->nbBeg.push_back(0);
+    for (int k = 0; k < nto; ++k) {
+      if (Do[k] < 0.5) continue;
+      op->own.push_back(k);
+      nb.clear( );
+      mark[k] = k;
+      for (int l = 0; l < 4; ++l) {
+        int i = Tho(k, l);
+        for (int p = vbeg[i]; p < vbeg[i + 1]; ++p) if (mark[vtet[p]] != k) { mark[vtet[p]] = k; nb.push_back(vtet[p]); }
+      }
+      double M[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+      for (size_t q = 0; q < nb.size( ); ++q) {
+        R3 d = G[nb[q]] - G[k];
+        double w = 1./(d, d), dd[3] = {d.x, d.y, d.z};
+        for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b) M[a][b] += w*dd[a]*dd[b];
+      }
+      double I[3][3];// the inverse of M (cofactors)
+      I[0][0] = M[1][1]*M[2][2] - M[1][2]*M[2][1]; I[0][1] = M[0][2]*M[2][1] - M[0][1]*M[2][2]; I[0][2] = M[0][1]*M[1][2] - M[0][2]*M[1][1];
+      I[1][0] = M[1][2]*M[2][0] - M[1][0]*M[2][2]; I[1][1] = M[0][0]*M[2][2] - M[0][2]*M[2][0]; I[1][2] = M[0][2]*M[1][0] - M[0][0]*M[1][2];
+      I[2][0] = M[1][0]*M[2][1] - M[1][1]*M[2][0]; I[2][1] = M[0][1]*M[2][0] - M[0][0]*M[2][1]; I[2][2] = M[0][0]*M[1][1] - M[0][1]*M[1][0];
+      double dt = M[0][0]*I[0][0] + M[0][1]*I[1][0] + M[0][2]*I[2][0], tr = M[0][0] + M[1][1] + M[2][2];
+      if (nb.size( ) >= 3 && dt > 1e-12*tr*tr*tr)// otherwise no slope (no neighbour stored)
+        for (size_t q = 0; q < nb.size( ); ++q) {
+          R3 d = G[nb[q]] - G[k];
+          double w = 1./(d, d);
+          op->nbIdx.push_back(nb[q]);
+          op->nbC.push_back(R3((I[0][0]*d.x + I[0][1]*d.y + I[0][2]*d.z)*w/dt, (I[1][0]*d.x + I[1][1]*d.y + I[1][2]*d.z)*w/dt,
+                               (I[2][0]*d.x + I[2][1]*d.y + I[2][2]*d.z)*w/dt));
+        }
+      op->nbBeg.push_back(op->nbIdx.size( ));
+      double b[6] = {1e300, -1e300, 1e300, -1e300, 1e300, -1e300};
+      for (int l = 0; l < 4; ++l) {
+        R3 P(Tho[k][l]);
+        op->vOff.push_back(P - G[k]);
+        geo.push_back(P.x); geo.push_back(P.y); geo.push_back(P.z);
+        b[0] = min(b[0], P.x); b[1] = max(b[1], P.x); b[2] = min(b[2], P.y); b[3] = max(b[3], P.y);
+        b[4] = min(b[4], P.z); b[5] = max(b[5], P.z);
+      }
+      obox.insert(obox.end( ), b, b + 6);
+    }
+  }
+  // the bounding boxes of the new local meshes (all the processes)
+  double bb[6] = {1e300, -1e300, 1e300, -1e300, 1e300, -1e300};
+  for (int i = 0; i < Th.nv; ++i) {
+    bb[0] = min(bb[0], Th(i).x); bb[1] = max(bb[1], Th(i).x);
+    bb[2] = min(bb[2], Th(i).y); bb[3] = max(bb[3], Th(i).y);
+    bb[4] = min(bb[4], Th(i).z); bb[5] = max(bb[5], Th(i).z);
+  }
+  double eps = 1e-9*max(1., max(bb[1] - bb[0], max(bb[3] - bb[2], bb[5] - bb[4])));
+  if (Th.nv) for (int d = 0; d < 3; ++d) { bb[2*d] -= eps; bb[2*d + 1] += eps; }
+  std::vector< double > abb(6*mpisize);
+  MPI_Allgather(bb, 6, MPI_DOUBLE, abb.data( ), 6, MPI_DOUBLE, comm);
+  // the lists of the exchanges: the owned old cells which meet the box of each process
+  const int no = op->own.size( );
+  op->scnt.assign(mpisize, 0); op->sdsp.assign(mpisize + 1, 0);
+  for (int r = 0; r < mpisize; ++r) {
+    const double *B = &abb[6*r];
+    op->sdsp[r] = op->sendCells.size( );
+    for (int q = 0; q < no; ++q) {
+      const double *b = &obox[6*q];
+      if (b[1] < B[0] || b[0] > B[1] || b[3] < B[2] || b[2] > B[3] || b[5] < B[4] || b[4] > B[5]) continue;
+      op->sendCells.push_back(q);
+    }
+    op->scnt[r] = op->sendCells.size( ) - op->sdsp[r];
+  }
+  op->sdsp[mpisize] = op->sendCells.size( );
+  op->rcnt.assign(mpisize, 0); op->rdsp.assign(mpisize + 1, 0);
+  MPI_Alltoall(op->scnt.data( ), 1, MPI_INT, op->rcnt.data( ), 1, MPI_INT, comm);
+  for (int r = 0; r < mpisize; ++r) op->rdsp[r + 1] = op->rdsp[r] + op->rcnt[r];
+  const int nr = op->rdsp[mpisize];
+  // the geometry of the cells sent (12 coordinates per cell)
+  std::vector< double > sbuf;
+  for (int q : op->sendCells) sbuf.insert(sbuf.end( ), geo.begin( ) + 12*q, geo.begin( ) + 12*q + 12);
+  std::vector< int > sc(mpisize), sd(mpisize), rc(mpisize), rd(mpisize);
+  for (int r = 0; r < mpisize; ++r) { sc[r] = 12*op->scnt[r]; sd[r] = 12*op->sdsp[r]; rc[r] = 12*op->rcnt[r]; rd[r] = 12*op->rdsp[r]; }
+  std::vector< double > rbuf(max(12*nr, 1));
+  MPI_Alltoallv(sbuf.data( ), sc.data( ), sd.data( ), MPI_DOUBLE, rbuf.data( ), rc.data( ), rd.data( ), MPI_DOUBLE, comm);
+  // a grid of buckets on the box of the new local mesh: the received cells in each bucket
+  const int ng = max(1, int(cbrt(double(max(nr, 1)))/2) + 1);
+  double h[3];
+  for (int d = 0; d < 3; ++d) h[d] = max(bb[2*d + 1] - bb[2*d], 1e-300)/ng;
+  auto cell = [&](double x, int d) { return min(ng - 1, max(0, int((x - bb[2*d])/h[d]))); };
+  std::vector< std::vector< int > > bucket(ng*ng*ng);
+  std::vector< R3 > rG(nr);
+  std::vector< double > rbox(6*max(nr, 1));// the bounding boxes of the received cells (the quick rejection)
+  for (int q = 0; q < nr; ++q) {
+    const double *p = &rbuf[12*q];
+    rG[q] = R3((p[0] + p[3] + p[6] + p[9])/4., (p[1] + p[4] + p[7] + p[10])/4., (p[2] + p[5] + p[8] + p[11])/4.);
+    int i0[3], i1[3];
+    for (int d = 0; d < 3; ++d) {
+      double lo = min(min(p[d], p[3 + d]), min(p[6 + d], p[9 + d])), hi = max(max(p[d], p[3 + d]), max(p[6 + d], p[9 + d]));
+      rbox[6*q + 2*d] = lo; rbox[6*q + 2*d + 1] = hi;
+      i0[d] = cell(lo, d); i1[d] = cell(hi, d);
+    }
+    for (int i = i0[0]; i <= i1[0]; ++i) for (int j = i0[1]; j <= i1[1]; ++j) for (int l = i0[2]; l <= i1[2]; ++l)
+      bucket[i + ng*(j + ng*l)].push_back(q);
+  }
+  // the intersections: per new cell, the received cells which meet it, the weights and the vectors C - G
+  std::vector< int > seen(nr, -1);
+  op->rowBeg.assign(1, 0);
+  for (int kn = 0; kn < Th.nt; ++kn) {
+    R3 A[4] = {Th[kn][0], Th[kn][1], Th[kn][2], Th[kn][3]};
+    const double vK = Th[kn].mesure( );
+    int i0[3], i1[3];
+    double Abox[6];
+    for (int d = 0; d < 3; ++d) {
+      double c0 = d == 0 ? A[0].x : d == 1 ? A[0].y : A[0].z, lo = c0, hi = c0;
+      for (int l = 1; l < 4; ++l) { double c = d == 0 ? A[l].x : d == 1 ? A[l].y : A[l].z; lo = min(lo, c); hi = max(hi, c); }
+      Abox[2*d] = lo - eps; Abox[2*d + 1] = hi + eps;
+      i0[d] = cell(lo, d); i1[d] = cell(hi, d);
+    }
+    size_t row0 = op->colQ.size( );
+    double sv = 0;
+    for (int i = i0[0]; i <= i1[0]; ++i)
+      for (int j = i0[1]; j <= i1[1]; ++j)
+        for (int l = i0[2]; l <= i1[2]; ++l)
+          for (int q : bucket[i + ng*(j + ng*l)]) {
+            if (seen[q] == kn) continue;
+            seen[q] = kn;
+            const double *bq = &rbox[6*q];// the quick rejection: the bounding boxes do not meet
+            if (bq[1] < Abox[0] || bq[0] > Abox[1] || bq[3] < Abox[2] || bq[2] > Abox[3] || bq[5] < Abox[4] || bq[4] > Abox[5]) continue;
+            const double *p = &rbuf[12*q];
+            R3 B[4] = {R3(p[0], p[1], p[2]), R3(p[3], p[4], p[5]), R3(p[6], p[7], p[8]), R3(p[9], p[10], p[11])}, C;
+            double v = TetInter(A, B, C);
+            if (v <= 1e-14*vK) continue;
+            sv += v;
+            op->colQ.push_back(q); op->wgt.push_back(v); op->dKT.push_back(C - rG[q]);
+          }
+    if (sv > 0)
+      for (size_t e = row0; e < op->colQ.size( ); ++e) op->wgt[e] /= sv;
+    else {// not covered by the old cells (a new border): the nearest received cell
+      R3 Gk = (A[0] + A[1] + A[2] + A[3])/4.;
+      int qb = -1;
+      double db = 1e300;
+      for (int q = 0; q < nr; ++q) { double d = (rG[q] - Gk).norme2( ); if (d < db) { db = d; qb = q; } }
+      if (qb >= 0) { op->colQ.push_back(qb); op->wgt.push_back(1.); op->dKT.push_back(R3(0., 0., 0.)); }
+    }
+    op->rowBeg.push_back(op->colQ.size( ));
+  }
+  return op;
+}
+
+// the transfer of uo (m components, groups of components sharing a limiter) with the operator op
+static void Apply(const Op &op, const KN_< double > &uo, KN< double > &u, const std::vector< int > &groups0) {
+  int mpisize = 1;
+  MPI_Comm comm = MPI_COMM_WORLD;
+  MPI_Comm_size(comm, &mpisize);
+  const int nto = op.nto;
+  int m = nto ? uo.N( )/nto : 1;
+  {// the number of components: the same on all the processes (a process without old cell)
+    int mg = 0, ml = nto ? m : 0;
+    MPI_Allreduce(&ml, &mg, 1, MPI_INT, MPI_MAX, comm);
+    m = max(mg, 1);
+  }
+  int lerr = nto && uo.N( ) != m*nto, gerr = 0;
+  MPI_Allreduce(&lerr, &gerr, 1, MPI_INT, MPI_MAX, comm);
+  if (gerr) ExecError("remapP0ddmApply: uo must be P0 on the old mesh of the operator (or [P0,...,P0])");
+  std::vector< int > groups(groups0);
+  if (groups.empty( )) groups.assign(1, m);
+  {
+    int s = 0;
+    for (int g : groups) { if (g < 1) ExecError("remapP0ddmApply: groups must be positive"); s += g; }
+    if (s != m) ExecError("remapP0ddmApply: the sum of groups must be the number of components");
+  }
+  // the values and the limited slopes of the owned old cells (4 m numbers per cell)
+  const int no = op.own.size( ), rs = 4*m;
+  std::vector< double > vs(no*rs);
+  std::vector< R3 > g(m);
+  std::vector< double > umin(m), umax(m);
+  for (int q = 0; q < no; ++q) {
+    const int k = op.own[q];
+    for (int c = 0; c < m; ++c) { g[c] = R3(0., 0., 0.); umin[c] = umax[c] = uo[m*k + c]; }
+    for (int e = op.nbBeg[q]; e < op.nbBeg[q + 1]; ++e) {
+      const int j = op.nbIdx[e];
+      for (int c = 0; c < m; ++c) {
+        double du = uo[m*j + c] - uo[m*k + c];
+        g[c] += du*op.nbC[e];
+        umin[c] = min(umin[c], uo[m*j + c]); umax[c] = max(umax[c], uo[m*j + c]);
+      }
+    }
+    for (int c0 = 0, ig = 0; ig < (int)groups.size( ); c0 += groups[ig], ++ig) {// the limiter of each group
+      double a = 1.;
+      for (int c = c0; c < c0 + groups[ig]; ++c)
+        for (int l = 0; l < op.nvk; ++l) {
+          double dv = (g[c], op.vOff[op.nvk*q + l]), uk = uo[m*k + c];
+          if (dv > 1e-300) a = min(a, (umax[c] - uk)/dv);
+          else if (dv < -1e-300) a = min(a, (umin[c] - uk)/dv);
+        }
+      a = max(0., a);
+      for (int c = c0; c < c0 + groups[ig]; ++c) g[c] *= a;
+    }
+    double *w = &vs[q*rs];
+    for (int c = 0; c < m; ++c) { w[4*c] = uo[m*k + c]; w[4*c + 1] = g[c].x; w[4*c + 2] = g[c].y; w[4*c + 3] = g[c].z; }
+  }
+  // the exchange with the fixed lists
+  std::vector< double > sbuf(max((size_t)op.sendCells.size( )*rs, (size_t)1));
+  for (size_t i = 0; i < op.sendCells.size( ); ++i) std::copy(&vs[op.sendCells[i]*rs], &vs[op.sendCells[i]*rs] + rs, &sbuf[i*rs]);
+  std::vector< int > sc(mpisize), sd(mpisize), rc(mpisize), rd(mpisize);
+  for (int r = 0; r < mpisize; ++r) { sc[r] = rs*op.scnt[r]; sd[r] = rs*op.sdsp[r]; rc[r] = rs*op.rcnt[r]; rd[r] = rs*op.rdsp[r]; }
+  std::vector< double > rbuf(max((size_t)op.rdsp[mpisize]*rs, (size_t)1));
+  MPI_Alltoallv(sbuf.data( ), sc.data( ), sd.data( ), MPI_DOUBLE, rbuf.data( ), rc.data( ), rd.data( ), MPI_DOUBLE, comm);
+  // the products: the exact means of the affine reconstructions on the new cells
+  u.resize(m*op.ntn);
+  for (int kn = 0; kn < op.ntn; ++kn)
+    for (int c = 0; c < m; ++c) {
+      double s = 0;
+      for (int e = op.rowBeg[kn]; e < op.rowBeg[kn + 1]; ++e) {
+        const double *w = &rbuf[op.colQ[e]*rs + 4*c];
+        const R3 &d = op.dKT[e];
+        s += op.wgt[e]*(w[0] + w[1]*d.x + w[2]*d.y + w[3]*d.z);
+      }
+      u[m*kn + c] = s;
+    }
+}
+}// namespace RemapDDM3
+
+// ---- the transfer operator of remapP0ddm for surface meshes (meshS): the parallel version of remapP0 on a meshS
+//   (msh3.cpp, RemapP0BuildS) with the operator and the Apply of the 3d version (nvk = 3)
+//   the slopes in the tangent plane of each owned old triangle (least squares on the barycentres of the triangles which
+//   share a vertex, projected on its plane); each owned old triangle is sent to the processes whose new local mesh
+//   meets its box widened by a margin (the 2 discrete surfaces differ); a new triangle K and an old triangle T (normals
+//   at less than 60 degrees): T projected on the plane of K and clipped by K (TriInter)
+//   the exact mass: each old triangle T gives all its mass |T| u_T to the new triangles in proportion of the areas of
+//   its pieces; the total area of its pieces is summed over the OWNED new cells (Dn, the partition of unity of the new
+//   mesh) of all the processes (sent back to the owner of T, then to all the processes which received T); the slope
+//   term is centred on T (its weighted sum is 0)
+namespace RemapDDMS {
+using Fem2D::R2;
+using Fem2D::R3;
+static RemapDDM3::Op *Build(const Fem2D::MeshS &Tho, const KN_< double > &Do, const Fem2D::MeshS &Th, const KN_< double > &Dn) {
+  int mpisize = 1;
+  MPI_Comm comm = MPI_COMM_WORLD;
+  MPI_Comm_size(comm, &mpisize);
+  const int nto = Tho.nt, nvo = Tho.nv;
+  int lerr = Do.N( ) != nto || Dn.N( ) != Th.nt, gerr = 0;
+  MPI_Allreduce(&lerr, &gerr, 1, MPI_INT, MPI_MAX, comm);
+  if (gerr) ExecError("remapP0ddm (meshS): Do must be P0 on Tho and Dn P0 on Th");
+  RemapDDM3::Op *op = new RemapDDM3::Op;
+  op->nto = nto; op->ntn = Th.nt; op->nvk = 3;
+  // the triangles around each vertex (CSR), the barycentres, the normals and the bases of the planes
+  KN< int > vbeg(nvo + 1), vtri(3*nto);
+  vbeg = 0;
+  for (int k = 0; k < nto; ++k) for (int l = 0; l < 3; ++l) vbeg[Tho(k, l) + 1]++;
+  for (int i = 0; i < nvo; ++i) vbeg[i + 1] += vbeg[i];
+  {
+    KN< int > fill(nvo);
+    fill = 0;
+    for (int k = 0; k < nto; ++k) for (int l = 0; l < 3; ++l) { int i = Tho(k, l); vtri[vbeg[i] + fill[i]++] = k; }
+  }
+  KN< R3 > G(nto), E1(nto), E2(nto);
+  for (int k = 0; k < nto; ++k) {
+    R3 P0(Tho[k][0]), P1(Tho[k][1]), P2(Tho[k][2]);
+    G[k] = (P0 + P1 + P2)/3.;
+    R3 n = (P1 - P0) ^ (P2 - P0);
+    n = n/max(n.norme( ), 1e-300);
+    R3 e1 = P1 - P0;
+    E1[k] = e1/max(e1.norme( ), 1e-300);
+    E2[k] = n ^ E1[k];
+  }
+  // the owned old cells: the coefficients of their slopes, the vertices minus the barycentre, the geometry (9 numbers)
+  std::vector< double > geo, obox;
+  double hmaxo = 0;
+  {
+    KN< int > mark(nto);
+    mark = -1;
+    std::vector< int > nb;
+    op->nbBeg.push_back(0);
+    for (int k = 0; k < nto; ++k) {
+      if (Do[k] < 0.5) continue;
+      op->own.push_back(k);
+      nb.clear( );
+      mark[k] = k;
+      for (int l = 0; l < 3; ++l) {
+        int i = Tho(k, l);
+        for (int p = vbeg[i]; p < vbeg[i + 1]; ++p) if (mark[vtri[p]] != k) { mark[vtri[p]] = k; nb.push_back(vtri[p]); }
+      }
+      double m11 = 0, m12 = 0, m22 = 0;
+      for (size_t q = 0; q < nb.size( ); ++q) {
+        R3 d3 = G[nb[q]] - G[k];
+        double dx = (d3, E1[k]), dy = (d3, E2[k]), w = 1./max(dx*dx + dy*dy, 1e-300);
+        m11 += w*dx*dx; m12 += w*dx*dy; m22 += w*dy*dy;
+      }
+      double dt = m11*m22 - m12*m12;
+      if (nb.size( ) >= 2 && dt > 1e-12*(m11 + m22)*(m11 + m22))// otherwise no slope
+        for (size_t q = 0; q < nb.size( ); ++q) {
+          R3 d3 = G[nb[q]] - G[k];
+          double dx = (d3, E1[k]), dy = (d3, E2[k]), w = 1./max(dx*dx + dy*dy, 1e-300);
+          op->nbIdx.push_back(nb[q]);
+          op->nbC.push_back(((m22*dx - m12*dy)*w/dt)*E1[k] + ((m11*dy - m12*dx)*w/dt)*E2[k]);
+        }
+      op->nbBeg.push_back(op->nbIdx.size( ));
+      double b[6] = {1e300, -1e300, 1e300, -1e300, 1e300, -1e300};
+      for (int l = 0; l < 3; ++l) {
+        R3 P(Tho[k][l]);
+        op->vOff.push_back(P - G[k]);
+        geo.push_back(P.x); geo.push_back(P.y); geo.push_back(P.z);
+        b[0] = min(b[0], P.x); b[1] = max(b[1], P.x); b[2] = min(b[2], P.y); b[3] = max(b[3], P.y);
+        b[4] = min(b[4], P.z); b[5] = max(b[5], P.z);
+        hmaxo = max(hmaxo, (R3(Tho[k][(l + 1)%3]) - P).norme( ));
+      }
+      obox.insert(obox.end( ), b, b + 6);
+    }
+  }
+  double hg;
+  MPI_Allreduce(&hmaxo, &hg, 1, MPI_DOUBLE, MPI_MAX, comm);
+  const double margin = 0.25*hg;// the distance between the 2 discrete surfaces is much smaller than the triangles
+  // the bounding boxes of the new local meshes, widened by the margin (all the processes)
+  double bb[6] = {1e300, -1e300, 1e300, -1e300, 1e300, -1e300};
+  for (int i = 0; i < Th.nv; ++i) {
+    bb[0] = min(bb[0], Th(i).x); bb[1] = max(bb[1], Th(i).x);
+    bb[2] = min(bb[2], Th(i).y); bb[3] = max(bb[3], Th(i).y);
+    bb[4] = min(bb[4], Th(i).z); bb[5] = max(bb[5], Th(i).z);
+  }
+  if (Th.nv) for (int d = 0; d < 3; ++d) { bb[2*d] -= margin; bb[2*d + 1] += margin; }
+  std::vector< double > abb(6*mpisize);
+  MPI_Allgather(bb, 6, MPI_DOUBLE, abb.data( ), 6, MPI_DOUBLE, comm);
+  // the lists of the exchanges: the owned old cells which meet the box of each process
+  const int no = op->own.size( );
+  op->scnt.assign(mpisize, 0); op->sdsp.assign(mpisize + 1, 0);
+  for (int r = 0; r < mpisize; ++r) {
+    const double *B = &abb[6*r];
+    op->sdsp[r] = op->sendCells.size( );
+    for (int q = 0; q < no; ++q) {
+      const double *b = &obox[6*q];
+      if (b[1] < B[0] || b[0] > B[1] || b[3] < B[2] || b[2] > B[3] || b[5] < B[4] || b[4] > B[5]) continue;
+      op->sendCells.push_back(q);
+    }
+    op->scnt[r] = op->sendCells.size( ) - op->sdsp[r];
+  }
+  op->sdsp[mpisize] = op->sendCells.size( );
+  op->rcnt.assign(mpisize, 0); op->rdsp.assign(mpisize + 1, 0);
+  MPI_Alltoall(op->scnt.data( ), 1, MPI_INT, op->rcnt.data( ), 1, MPI_INT, comm);
+  for (int r = 0; r < mpisize; ++r) op->rdsp[r + 1] = op->rdsp[r] + op->rcnt[r];
+  const int nr = op->rdsp[mpisize];
+  // the geometry of the cells sent (9 coordinates per cell)
+  std::vector< double > sbuf;
+  for (int q : op->sendCells) sbuf.insert(sbuf.end( ), geo.begin( ) + 9*q, geo.begin( ) + 9*q + 9);
+  std::vector< int > sc(mpisize), sd(mpisize), rc(mpisize), rd(mpisize);
+  for (int r = 0; r < mpisize; ++r) { sc[r] = 9*op->scnt[r]; sd[r] = 9*op->sdsp[r]; rc[r] = 9*op->rcnt[r]; rd[r] = 9*op->rdsp[r]; }
+  std::vector< double > rbuf(max(9*nr, 1));
+  MPI_Alltoallv(sbuf.data( ), sc.data( ), sd.data( ), MPI_DOUBLE, rbuf.data( ), rc.data( ), rd.data( ), MPI_DOUBLE, comm);
+  // the received cells: barycentres, normals, areas, boxes (widened by the margin), in a grid of buckets on the box of
+  // the new local mesh
+  std::vector< R3 > rG(nr), rN(nr);
+  std::vector< double > rA(nr), rbox(6*max(nr, 1));
+  const int ng = max(1, int(cbrt(double(max(nr, 1)))/2) + 1);
+  double h[3];
+  for (int d = 0; d < 3; ++d) h[d] = max(bb[2*d + 1] - bb[2*d], 1e-300)/ng;
+  auto cell = [&](double x, int d) { return min(ng - 1, max(0, int((x - bb[2*d])/h[d]))); };
+  std::vector< std::vector< int > > bucket(ng*ng*ng);
+  for (int q = 0; q < nr; ++q) {
+    const double *p = &rbuf[9*q];
+    R3 P0(p[0], p[1], p[2]), P1(p[3], p[4], p[5]), P2(p[6], p[7], p[8]);
+    rG[q] = (P0 + P1 + P2)/3.;
+    R3 n = (P1 - P0) ^ (P2 - P0);
+    rA[q] = 0.5*n.norme( );
+    rN[q] = n/max(n.norme( ), 1e-300);
+    int i0[3], i1[3];
+    for (int d = 0; d < 3; ++d) {
+      double lo = min(p[d], min(p[3 + d], p[6 + d])) - margin, hi = max(p[d], max(p[3 + d], p[6 + d])) + margin;
+      rbox[6*q + 2*d] = lo; rbox[6*q + 2*d + 1] = hi;
+      i0[d] = cell(lo, d); i1[d] = cell(hi, d);
+    }
+    for (int i = i0[0]; i <= i1[0]; ++i) for (int j = i0[1]; j <= i1[1]; ++j) for (int l = i0[2]; l <= i1[2]; ++l)
+      bucket[i + ng*(j + ng*l)].push_back(q);
+  }
+  // the pieces: per new triangle, the received triangles met, the areas of the pieces and their centroids minus G_T
+  std::vector< int > seen(nr, -1);
+  std::vector< double > area;// the area of each piece (< 0: the nearest received triangle, K not covered)
+  std::vector< double > sA(nr, 0.);// per received triangle: the areas and moments of its pieces on the owned new cells
+  std::vector< R3 > sD(nr, R3(0., 0., 0.));
+  op->rowBeg.assign(1, 0);
+  for (int kn = 0; kn < Th.nt; ++kn) {
+    R3 A0(Th[kn][0]), A1(Th[kn][1]), A2(Th[kn][2]);
+    R3 nK = (A1 - A0) ^ (A2 - A0);
+    nK = nK/max(nK.norme( ), 1e-300);
+    R3 f1 = A1 - A0;
+    f1 = f1/max(f1.norme( ), 1e-300);
+    R3 f2 = nK ^ f1;
+    R2 A[3] = {R2(0., 0.), R2((A1 - A0, f1), (A1 - A0, f2)), R2((A2 - A0, f1), (A2 - A0, f2))};// counterclockwise
+    double lo[3], hi[3];
+    for (int d = 0; d < 3; ++d) { lo[d] = min(A0[d], min(A1[d], A2[d])); hi[d] = max(A0[d], max(A1[d], A2[d])); }
+    int i0[3], i1[3];
+    for (int d = 0; d < 3; ++d) { i0[d] = cell(lo[d], d); i1[d] = cell(hi[d], d); }
+    const bool owned = Dn[kn] > 0.5;
+    size_t row0 = op->colQ.size( );
+    for (int i = i0[0]; i <= i1[0]; ++i)
+      for (int j = i0[1]; j <= i1[1]; ++j)
+        for (int l = i0[2]; l <= i1[2]; ++l)
+          for (int q : bucket[i + ng*(j + ng*l)]) {
+            if (seen[q] == kn) continue;
+            seen[q] = kn;
+            const double *b = &rbox[6*q];
+            if (b[1] < lo[0] || b[0] > hi[0] || b[3] < lo[1] || b[2] > hi[1] || b[5] < lo[2] || b[4] > hi[2]) continue;
+            if ((nK, rN[q]) < 0.5) continue;// not the same part of the surface
+            const double *p = &rbuf[9*q];
+            R2 B[3];
+            for (int m = 0; m < 3; ++m) { R3 P = R3(p[3*m], p[3*m + 1], p[3*m + 2]) - A0; B[m] = R2((P, f1), (P, f2)); }
+            if (RemapDDM::Det(B[0], B[1], B[2]) < 0) std::swap(B[1], B[2]);
+            R2 C;
+            double a = RemapDDM::TriInter(A, B, C);
+            if (a <= 0) continue;
+            R3 d = A0 + C.x*f1 + C.y*f2 - rG[q];
+            op->colQ.push_back(q); area.push_back(a); op->dKT.push_back(d);
+            if (owned) { sA[q] += a; sD[q] += a*d; }
+          }
+    if (op->colQ.size( ) == row0 && nr) {// K not covered: the nearest received triangle
+      R3 Gk = (A0 + A1 + A2)/3.;
+      int qb = 0;
+      double db = 1e300;
+      for (int q = 0; q < nr; ++q) { double dd = (rG[q] - Gk).norme2( ); if (dd < db) { db = dd; qb = q; } }
+      op->colQ.push_back(qb); area.push_back(-1.); op->dKT.push_back(R3(0., 0., 0.));
+    }
+    op->rowBeg.push_back(op->colQ.size( ));
+  }
+  // the totals over all the processes of the areas and moments of the pieces of each owned old triangle: sent back to
+  // its owner (the received lists in the reverse direction), summed, then sent again to the processes which received it
+  std::vector< double > back(4*max(nr, 1));
+  for (int q = 0; q < nr; ++q) { back[4*q] = sA[q]; back[4*q + 1] = sD[q].x; back[4*q + 2] = sD[q].y; back[4*q + 3] = sD[q].z; }
+  std::vector< int > bsc(mpisize), bsd(mpisize), brc(mpisize), brd(mpisize);
+  for (int r = 0; r < mpisize; ++r) { bsc[r] = 4*op->rcnt[r]; bsd[r] = 4*op->rdsp[r]; brc[r] = 4*op->scnt[r]; brd[r] = 4*op->sdsp[r]; }
+  std::vector< double > got(4*max((int)op->sendCells.size( ), 1));
+  MPI_Alltoallv(back.data( ), bsc.data( ), bsd.data( ), MPI_DOUBLE, got.data( ), brc.data( ), brd.data( ), MPI_DOUBLE, comm);
+  std::vector< double > tot(4*max(no, 1), 0.);
+  for (size_t i = 0; i < op->sendCells.size( ); ++i) for (int c = 0; c < 4; ++c) tot[4*op->sendCells[i] + c] += got[4*i + c];
+  std::vector< double > fw(4*max((int)op->sendCells.size( ), 1));
+  for (size_t i = 0; i < op->sendCells.size( ); ++i) for (int c = 0; c < 4; ++c) fw[4*i + c] = tot[4*op->sendCells[i] + c];
+  std::vector< double > T(4*max(nr, 1));
+  MPI_Alltoallv(fw.data( ), brc.data( ), brd.data( ), MPI_DOUBLE, T.data( ), bsc.data( ), bsd.data( ), MPI_DOUBLE, comm);
+  // the weights: frac_KT |T|/|K| (frac_KT = the area of the piece / the total area of the pieces of T), the slope terms
+  // centred on T
+  op->wgt.resize(area.size( ));
+  for (int kn = 0; kn < Th.nt; ++kn) {
+    const double vK = Th[kn].mesure( );
+    double sK = 0;
+    for (int e = op->rowBeg[kn]; e < op->rowBeg[kn + 1]; ++e) if (area[e] > 0) sK += area[e];
+    for (int e = op->rowBeg[kn]; e < op->rowBeg[kn + 1]; ++e) {
+      const int q = op->colQ[e];
+      if (area[e] < 0) { op->wgt[e] = 1.; continue; }
+      const double tA = T[4*q];
+      if (tA > 0) {
+        op->wgt[e] = area[e]/tA*rA[q]/vK;
+        op->dKT[e] = op->dKT[e] - R3(T[4*q + 1], T[4*q + 2], T[4*q + 3])/tA;
+      }
+      else op->wgt[e] = area[e]/sK;// T meets no owned new cell (only overlap cells here): the mean over K
+    }
+  }
+  return op;
+}
+}// namespace RemapDDMS
+
+// remapP0ddm(Tho, uo[], Do[], Th, u[]) for 3d meshes: the operator built, applied once (all the components together)
+static double RemapP0DDM3(const Fem2D::Mesh3 *const &pTho, KN_< double > const &uo, KN_< double > const &Do,
+                          const Fem2D::Mesh3 *const &pTh, KN< double > *const &pu) {
+  if (!pTho || !pTh) ExecError("remapP0ddm: a mesh3 is not defined");
+  RemapDDM3::Op *op = RemapDDM3::Build(*pTho, Do, *pTh);
+  RemapDDM3::Apply(*op, uo, *pu, std::vector< int >( ));
+  delete op;
+  return 0.;
+}
+// the operators of remapP0ddmBuild (2d or 3d), by their number
+struct RemapOp {
+  RemapDDM2::Op *o2;
+  RemapDDM3::Op *o3;
+};
+static std::map< long, RemapOp > remapOps;
+static long remapOpCount = 0;
+static void RemapOpFree(long R) {
+  auto it = remapOps.find(R);
+  if (it == remapOps.end( )) return;
+  delete it->second.o2;
+  delete it->second.o3;
+  remapOps.erase(it);
+}
+// remapP0ddmBuild(Tho, Do[], Th, R): the operator number R (a former operator R is freed)
+static long RemapP0DDMBuild2(const pmesh &pTho, KN_< double > const &Do, const pmesh &pTh, long *const &pR) {
+  if (!pTho || !pTh) ExecError("remapP0ddmBuild: a mesh is not defined");
+  RemapOpFree(*pR);
+  long R = ++remapOpCount;
+  remapOps[R] = RemapOp{RemapDDM2::Build(*pTho, Do, *pTh), nullptr};
+  *pR = R;
+  return R;
+}
+static long RemapP0DDMBuild3(const Fem2D::Mesh3 *const &pTho, KN_< double > const &Do, const Fem2D::Mesh3 *const &pTh,
+                             long *const &pR) {
+  if (!pTho || !pTh) ExecError("remapP0ddmBuild: a mesh3 is not defined");
+  RemapOpFree(*pR);
+  long R = ++remapOpCount;
+  remapOps[R] = RemapOp{nullptr, RemapDDM3::Build(*pTho, Do, *pTh)};
+  *pR = R;
+  return R;
+}
+static void RemapOpApply(long R, KN_< double > const &uo, KN< double > &u, const std::vector< int > &groups) {
+  auto it = remapOps.find(R);
+  if (it == remapOps.end( )) ExecError("remapP0ddmApply: unknown operator (remapP0ddmBuild first)");
+  if (it->second.o2) RemapDDM2::Apply(*it->second.o2, uo, u, groups);
+  else RemapDDM3::Apply(*it->second.o3, uo, u, groups);
+}
+// remapP0ddmApply(R, uo[], u[]): all the components share the limiter
+static long RemapP0DDMApply(long const &R, KN_< double > const &uo, KN< double > *const &pu) {
+  RemapOpApply(R, uo, *pu, std::vector< int >( ));
+  return 0;
+}
+// remapP0ddmApply(R, uo[], u[], groups): groups of consecutive components sharing a limiter
+static long RemapP0DDMApplyG(long const &R, KN_< double > const &uo, KN< double > *const &pu, KN_< long > const &groups) {
+  std::vector< int > g(groups.N( ));
+  for (int i = 0; i < groups.N( ); ++i) g[i] = groups[i];
+  RemapOpApply(R, uo, *pu, g);
+  return 0;
+}
+// remapP0ddmFree(R)
+static long RemapP0DDMFree(long *const &pR) {
+  RemapOpFree(*pR);
+  *pR = 0;
+  return 0;
+}
+
+// remapP0ddm(Tho, uo[], Do[], Th, Dn[], u[]) for surface meshes (meshS): Dn the partition of unity of the new mesh
+static double RemapP0DDMS(const Fem2D::MeshS *const &pTho, KN_< double > const &uo, KN_< double > const &Do,
+                          const Fem2D::MeshS *const &pTh, KN_< double > const &Dn, KN< double > *const &pu) {
+  if (!pTho || !pTh) ExecError("remapP0ddm: a meshS is not defined");
+  RemapDDM3::Op *op = RemapDDMS::Build(*pTho, Do, *pTh, Dn);
+  RemapDDM3::Apply(*op, uo, *pu, std::vector< int >( ));
+  delete op;
+  return 0.;
+}
+static long RemapP0DDMBuildS(const Fem2D::MeshS *const &pTho, KN_< double > const &Do, const Fem2D::MeshS *const &pTh,
+                             KN_< double > const &Dn, long *const &pR) {
+  if (!pTho || !pTh) ExecError("remapP0ddmBuild: a meshS is not defined");
+  RemapOpFree(*pR);
+  long R = ++remapOpCount;
+  remapOps[R] = RemapOp{nullptr, RemapDDMS::Build(*pTho, Do, *pTh, Dn)};
+  *pR = R;
+  return R;
 }
 
 static void Load_Init() {
   Global.Add("adaptmeshddm", "(", new OneOperatorCode<AdaptationDDM>);
   Global.Add("remapP0ddm", "(", new OneOperator5_< double, pmesh, KN_< double >, KN_< double >, pmesh, KN< double > * >(RemapP0DDM));
+  Global.Add("remapP0ddm", "(", new OneOperator5_< double, const Fem2D::Mesh3 *, KN_< double >, KN_< double >, const Fem2D::Mesh3 *, KN< double > * >(RemapP0DDM3));// 3d meshes
+  Global.Add("remapP0ddmBuild", "(", new OneOperator4_< long, pmesh, KN_< double >, pmesh, long * >(RemapP0DDMBuild2));
+  Global.Add("remapP0ddmBuild", "(", new OneOperator4_< long, const Fem2D::Mesh3 *, KN_< double >, const Fem2D::Mesh3 *, long * >(RemapP0DDMBuild3));
+  Global.Add("remapP0ddm", "(", new OneOperator6_< double, const Fem2D::MeshS *, KN_< double >, KN_< double >, const Fem2D::MeshS *, KN_< double >, KN< double > * >(RemapP0DDMS));// meshS
+  Global.Add("remapP0ddmBuild", "(", new OneOperator5_< long, const Fem2D::MeshS *, KN_< double >, const Fem2D::MeshS *, KN_< double >, long * >(RemapP0DDMBuildS));// meshS
+  Global.Add("remapP0ddmApply", "(", new OneOperator3_< long, long, KN_< double >, KN< double > * >(RemapP0DDMApply));
+  Global.Add("remapP0ddmApply", "(", new OneOperator4_< long, long, KN_< double >, KN< double > *, KN_< long > >(RemapP0DDMApplyG));
+  Global.Add("remapP0ddmFree", "(", new OneOperator1_< long, long * >(RemapP0DDMFree));
   if (verbosity > 1 && !mpirank) cout << " load: adaptmesh_ddm (adaptmeshddm)" << endl;
 }
 

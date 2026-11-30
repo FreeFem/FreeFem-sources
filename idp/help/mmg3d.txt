@@ -1,0 +1,39 @@
+mmg3d(Th, ...) : remeshing of a mesh3 by the mmg3d library (load "mmg"):
+  Th = mmg3d(Th, metric=m, hmin=, hmax=, requiredTriangle=, ...).
+  metric=: a size (Th.nv values) or a tensor (6 values per vertex: m11,
+  m21, m22, m31, m32, m33) at the vertices.
+mmg3d(Th, u [, v, ...], err=, hmin=, hmax=, ...) : as adaptmesh, the mesh
+  adapted to the solution(s) u, v, ...: expressions or functions of any
+  finite element space (P0, P1, P2, ...), evaluated at the vertices (a P0
+  function: the value of a tetrahedron of the vertex); [ux, uy, uz]: as
+  adaptmesh, the hessian of each component, with one scale for the vector
+  (the max of its norm; a scalar: max|u|; each solution its own scale);
+  the metric is the one of mshmet(Th, u, v, ..., hmin=, hmax=, err=,
+  aniso=, normalization=)
+  (the mshmet library, see help("mshmet")).
+    err= (0.01): the error; normalization= (1): relative to max|u|;
+    hmin= (no bound), hmax= (the diameter of Th): the sizes (also given
+      to mmg3d);
+    aniso= (0): 1: an anisotropic metric;
+    the other options of mmg3d (requiredTriangle=, hgrad=, hausd=,
+    verbose=, ...) as above; metric=, iso=1 (level set) and lag= can not
+    be given with solutions.
+periodic=[A1, B1, A2, B2, ...] : pairs of labels of periodic faces (B the
+  translation of A); they are remeshed too, the 2 faces of a pair
+  discretized in the same way (B: the exact translation of A): mmg3d on the
+  whole mesh with the periodic faces required, then for each pair the band
+  of nblayer= (2) layers of tetrahedra around A and B unfolded (the part
+  near B translated onto A), remeshed by mmg3d with A as an inner surface
+  (not required), folded back (the vertices of A doubled). Each result of
+  mmg3d is checked (tetrahedra of volume <= 0, vertices too close): if not
+  valid, mmg3d again with nomove, else the piece kept. An isotropic metric
+  only (solutions with aniso=0, or metric= a size per vertex); not with
+  iso=1 or lag=; angle= (0 here). A wider band (nblayer=4) may touch
+  itself on a coarse mesh: the pair is then left as after the first pass.
+  periodic= and requiredTriangle= can be the same array (not reordered).
+  Example: load "mmg"
+           mesh3 Th = cube(8, 8, 8); fespace Ph(Th, P0); Ph u = f;
+           Th = mmg3d(Th, u, err=0.05, hmin=0.04, hmax=0.2);
+           int[int] labPeriodic = [1, 3, 2, 4, 5, 6];
+           Th = mmg3d(Th, u, err=0.05, hmin=0.04, hmax=0.2,
+                      periodic=labPeriodic);

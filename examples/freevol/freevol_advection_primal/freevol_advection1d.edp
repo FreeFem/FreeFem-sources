@@ -1,6 +1,6 @@
-// advection in 1D (meshL) by finite volumes: u_t + (V u)_x = 0 on [0,4], V = 1
-//   a gaussian exp(-((x-1)/0.3)^2), P0 unknown, u = 0 at the inflow (Dirichlet), Neumann at the outflow,
-//   MUSCL scheme (order 2) and Heun in time
+// advection in 1D (meshL) by finite volumes: u_t + (V u)_x = 0 on [0,4], V = 1, up to t = 2
+//   data: a gaussian exp(-((x-1)/0.3)^2); u = 0 at the inflow x = 0 (Dirichlet), Neumann at the outflow x = 4
+//   scheme: fvscheme(..., eq="advection"), P0 unknown, MUSCL (order 2) and Heun in time
 //   at the end: the mass and the L2 error with respect to the exact solution
 // options: -n (segments, 200), -ordre (2 or 1), -nw: no plot
 include "getARGV.idp"

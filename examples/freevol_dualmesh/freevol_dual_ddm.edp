@@ -39,11 +39,12 @@ Vh V1 = -y, V2 = x;
 int[int] labBC = [1, 1];                  // the disk boundary: Neumann; the interfaces (-111111): Neumann
 fvscheme FV([V1, V2], eq="advectiondm", labelBC=labBC, numflux=2, order=2);
 
-// 5) the scheme mass in parallel: sum over the processes of int2d(Thstar)(D u), D the partition of unity
+// 5) the integral over the global domain in parallel (the scheme mass): sum over the processes of int2d(Thstar)(D u),
+//    D the partition of unity
 fespace Phstar(Thstar, P0);                // the P0 of the local dual
 Vh Dunity;
 Dunity[] = dA0.D;
-func real massddm(real[int] &uu) {
+func real intddm(real[int] &uu) {
   Vh uD;
   uD[] = uu .* Dunity[];
   Phstar w;
@@ -52,7 +53,7 @@ func real massddm(real[int] &uu) {
   mpiAllReduce(ml, m, mpiCommWorld, mpiSUM);
   return m;
 }
-real mass0 = massddm(u[]);
+real mass0 = intddm(u[]);
 
 real t = 0, dt, dtl, dtsub, CFL = .9, Tf = 4.;
 int iter;
@@ -68,7 +69,7 @@ for (iter = 0; t < Tf - 1.e-10; iter++) {
     if (l == 2) { u[] += up[]; u[] *= .5; }
   }
 }
-real mass1 = massddm(u[]);
+real mass1 = intddm(u[]);
 
 // the solution gathered on the whole mesh ThG (each vertex once: the partition of unity)
 fespace VhG(ThG, P1);

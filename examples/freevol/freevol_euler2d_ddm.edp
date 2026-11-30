@@ -31,7 +31,7 @@ load "iovtk"
 load "adaptmesh_ddm"// adaptmeshddm, remapP0ddm
 int iscos=0;// with or without viscosity
 
-macro TESTCASE()5// 1: 2d Riemann problem
+macro TESTCASE()6// 1: 2d Riemann problem
                  // 2: doublemach reflexion
                  // 3: traveling vortex
                  // 4: 1d rarefaction wave with vanishing temperature and density

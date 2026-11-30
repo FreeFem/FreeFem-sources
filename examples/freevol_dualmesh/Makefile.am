@@ -25,14 +25,13 @@ TESTS_ENVIRONMENT = TEST_FFPP=$(TEST_FFPP) FLAGS_FFPP=-nw LIST_CONDITIONAL="$(LI
 
 all-local: all.edp freefem++.pref
 
-# the sequential examples of FreeVol on the dual mesh (make check); the parallel examples *_ddm.edp are run with
-# ff-mpirun -np 4 (not in make check); the long ones are shortened by a line // PARAM -Tf ... (bin/test-driver-ff)
-TESTS = freevol_advectiondm.edp \
-	freevol_advectiondm2d_periodic.edp \
-	freevol_advectiondm1d.edp \
-	freevol_advectiondm1d_periodic.edp \
-	freevol_advectiondm1d_adapt.edp \
-	freevol_advectiondm2d_adapt.edp \
+# the sequential examples of FreeVol on the dual mesh (make check), the advection ones in freevol_advection_dual/;
+# the parallel examples *_ddm.edp are run with ff-mpirun (not in make check); the long ones are shortened by a line
+# // PARAM -Tf ... (bin/test-driver-ff)
+TESTS = freevol_advection_dual/freevol_advectiondm1d.edp \
+	freevol_advection_dual/freevol_advectiondm1d_periodic_adapt.edp \
+	freevol_advection_dual/freevol_advectiondm2d.edp \
+	freevol_advection_dual/freevol_advectiondm2d_periodic_adapt.edp \
 	freevol_advectiondm3d.edp \
 	freevol_advectiondm3d_periodic.edp \
 	freevol_advectiondmS.edp \
@@ -69,7 +68,7 @@ TESTS = freevol_advectiondm.edp \
 
 LIST_CONDITIONAL = $(TESTS)
 
-EXTRA_DIST = *.edp all.edp
+EXTRA_DIST = *.edp freevol_advection_dual/*.edp all.edp
 
 all.edp: Makefile
 	(echo "NoGraphicWindow=true;NoUseOfWait=true;int verbosityy=verbosity;int MEM1234=storageused();"; \

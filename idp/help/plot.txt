@@ -21,6 +21,13 @@ plot(obj1, obj2, ..., parameters) : draws in the ffglut window.
     ps="f.eps", pdf="f.pdf", svg="f.svg"   saves to a file
     prev=true          keeps the view point of the previous plot
 
+  In parallel (FreeFem++-mpi, several processes): by default each process
+  plots its local piece (only process 0 draws in ffglut).
+    comm=c             global plot: the local pieces of all the processes of
+                       the communicator c (they all call plot) are gathered
+                       and drawn together, e.g. comm=mpiCommWorld
+    global=true        the same as comm=mpiCommWorld (global=false: local)
+
   1D graph (curves [x,y] or a function on a meshL): options in cmm,
   separated by | :
     cmm="title | xlabel=... | ylabel=... | legend=a,b | logx | logy | loglog

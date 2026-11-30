@@ -284,11 +284,15 @@ for(t=0.; t<Tf-1.e-10; iter++){// TIME LOOP
     Ho[] = H[]; Hpo[] = Hr[]; HBCo[] = HBC[];   // the old values (same mesh: copy of the arrays)
     //Pho uo = u, V1o = V1, V2o = V2, uBCo = uBC;
     Th = adaptmesh(Th, H, err=1.e-2, hmin=10., hmax=100., nbvx=100000);
-    // remapP0 of the vector functions [P0,P0,P0,P0]: the 4 components together (limited affine reconstruction,
-    // the same limiter for the 4: the mass of each component is conserved, and so is the lake at rest H+zb)
-    [H,Hu,Hv,zb]=[0,0,0,0]; remapP0(Tho, Ho[], Th, H[]);
-    [Hr,Hur,Hvr,zbr]=[0,0,0,0]; remapP0(Tho, Hpo[], Th, Hr[]);
-    [HBC,HuBC,HvBC,zbBC]=[0,0,0,0]; remapP0(Tho, HBCo[], Th, HBC[]);
+    // the transfer of the vector functions [P0,P0,P0,P0]: the geometry once (remapP0Build), then each of them with
+    // its 4 components together (limited affine reconstruction, the same limiter for the 4: the mass of each
+    // component is conserved, and so is the lake at rest H+zb)
+    int Rmap = 0;
+    remapP0Build(Tho, Th, Rmap);
+    [H,Hu,Hv,zb]=[0,0,0,0]; remapP0Apply(Rmap, Ho[], H[]);
+    [Hr,Hur,Hvr,zbr]=[0,0,0,0]; remapP0Apply(Rmap, Hpo[], Hr[]);
+    [HBC,HuBC,HvBC,zbBC]=[0,0,0,0]; remapP0Apply(Rmap, HBCo[], HBC[]);
+    remapP0Free(Rmap);
     [Hp,Hup,Hvp,zbp]=[0,0,0,0];
     [H,Hu,Hv,zb]=[H,Hu,Hv,z0];
     [Hr,Hur,Hvr,zbr]=[Hr,Hur,Hvr,z0];

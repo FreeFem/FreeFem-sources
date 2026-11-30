@@ -401,7 +401,8 @@ int mshme1(pMesh mesh,pSol sol) {
       }
     }
 
-    /* compute hessian */
+    /* compute hessian (the flags of the hessians computed: reset for each solution) */
+    for (k=1; k<=mesh->np; k++)  mesh->point[k].h = 0;
     for (k=1; k<=mesh->np; k++) {
       ier = hessLS(mesh,sol,k,j);
       if ( !ier )  return(0);

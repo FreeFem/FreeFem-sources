@@ -1,0 +1,45 @@
+// advection of a scalar by a given vector field, by the finite volume method
+// using control volumes of dualmesh (P1 functions)
+// plots on the dual mesh (plugin fvdualmesh, as test_meshD.edp): one value by control volume, with the modified
+// ffglut:  FreeFem++ -glut ../../../../FreeFem_test/ffglut_1D freevol_advectiondm.edp
+//   plot(Thstar, u[]) the control volumes colored by u, plot(Th, Thstar, u[]) with the primal mesh
+//   keys: m) edges of the polygons  3) relief in steps  v) palette  P) value under the mouse  c) cut
+// the dual mesh of F. Bouchut (the centers of the inscribed circles of the triangles), the 2D dual mesh
+include "getARGV.idp"
+int n = getARGV("-n", 100), ordre = getARGV("-ordre", 2);
+real xc=.5, yc = .5, R=.5;
+border C(t=0,2.*pi) { x=xc+R*cos(t); y=yc+R*sin(t); label = 1;}
+mesh Th = buildmesh(C(n));
+meshdual Thstar = builddualmesh(Th);// the control volumes of the scheme
+fespace Vh(Th,P1);
+fespace Phstar(Thstar,P0);
+Phstar ustar;
+func u0 = exp(-((x-0.3)^2+(y-0.5)^2)/0.01);
+Vh u = u0, up, ur = 0, uBC = 0;
+Vh V1 = -(y-0.5), V2 = x-0.5;              // rotation around the center (2 components in 2D)
+int[int] labBC = [1,1];               // 1: Neumann
+fvscheme FV([V1,V2], eq="advectiondm", labelBC=labBC, numflux=2, order=ordre);// the scheme on the dual mesh Thstar of Th (found by fvscheme)
+ustar=u;
+real mass0 = int2d(Thstar)(ustar);
+real t = 0, dt, dtsub, CFL = 0.9, Tf = 1.;
+real dtplot = .1, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(ustar,value=true,cmm="initial data",wait=1);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  up[] = u[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [u], [ur], [uBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    u[] -= dt*ur[];
+    if (l == 1) t += dt;
+    if (l == 2) { u[] += up[]; u[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {ustar=u; plot(ustar, cmm="2D dual: solution at t = " + t + " (" + Thstar.ncv + " control volumes)", fill=1, value=1, wait=0); tplot = min(tplot + dtplot, Tf);}
+}
+// the exact solution: u0 rotated by the angle t
+func uex = exp(-(((x-0.5)*cos(t)+(y-0.5)*sin(t)+0.2)^2+(-(x-0.5)*sin(t)+(y-0.5)*cos(t))^2)/0.01);
+ustar=u;
+real err = sqrt(int2d(Thstar)((ustar-uex)^2));
+cout << "2D dual: t = " << t << " , " << it << " steps , " << Thstar.ncv + " control volumes , mass = " << int2d(Th)(u)
+     << " (initial " << mass0 << ") , max u = " << u[].max << " , L2 error = " << err << endl;
+plot(ustar, cmm="2D dual: solution at t = " + t + " (" + Thstar.ncv + " control volumes)", fill=1, value=1, wait=1);

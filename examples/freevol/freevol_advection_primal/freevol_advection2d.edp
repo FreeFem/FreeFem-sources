@@ -1,7 +1,10 @@
-// advection in 2D (mesh) by finite volumes: the same fvscheme command as in 1D and 3D,
-// the dimension is given by the mesh of the velocity
-// a gaussian rotated around the center of the square (rotation at angular velocity 1), P0 unknown and velocity
-// options: -n (segments per side, 100), -nw: no plot
+// advection in 2D (mesh) by finite volumes: u_t + div(V u) = 0 on the unit square, V = (-(y-0.5), x-0.5), up to t = 1
+//   data: a gaussian centered at (0.3, 0.5), rotated around the center of the square (angular velocity 1); Neumann
+//   on the boundary
+//   scheme: fvscheme(..., eq="advection") (the same command in 1D, 2D, 3D and on a surface: the dimension is given by
+//   the mesh of the velocity), P0 unknown, MUSCL (order 2) and Heun in time
+//   at the end: the mass and the L2 error with respect to the exact solution
+// options: -n (segments per side, 100), -ordre (2 or 1), -nw: no plot
 include "getARGV.idp"
 int n = getARGV("-n", 100), ordre = getARGV("-ordre", 2);
 mesh Th = square(n, n);                    // labels 1 to 4 on the sides of the square
@@ -29,7 +32,7 @@ for (it = 0; t < Tf - 1e-10; it++) {
 }
 // the exact solution: u0 rotated by the angle t
 func uex = exp(-(((x-0.5)*cos(t)+(y-0.5)*sin(t)+0.2)^2+(-(x-0.5)*sin(t)+(y-0.5)*cos(t))^2)/0.01);
-real err = sqrt(int2d(Th, qforder=5)((u-uex)^2));
+real err = sqrt(int2d(Th)((u-uex)^2));
 cout << "2D: t = " << t << " , " << it << " steps , " << Th.nt << " triangles , mass = " << int2d(Th)(u)
      << " (initial " << mass0 << ") , max u = " << u[].max << " , L2 error = " << err << endl;
 plot(u, cmm="2D: solution at t = " + t + " (" + Th.nt + " triangles)", fill=1, value=1, wait=1);

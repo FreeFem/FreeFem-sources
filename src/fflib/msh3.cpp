@@ -10063,12 +10063,22 @@ AnyType AdaptationL::operator( )(Stack stack) const {
 // segment of Tho is kept); each end of a segment of Th is located on Tho (its segment and its position), the mean is
 // taken on the segments of Tho between them (the shortest path in the segments of Tho); an end outside Tho: the value
 // of the nearest segment
-static double RemapP0LK(const MeshL &Tho, const KN_< double > &uo, const MeshL &Th, KN< double > &u) {
-  const int m = Tho.nt ? uo.N( )/Tho.nt : 0;// the number of components (a vector FE function [P0,...,P0])
-  if (m < 1 || uo.N( ) != m*Tho.nt) ExecError("remapP0(Tho, uo[], Th, u[]): uo must be P0 on Tho (one value by segment, or by component and segment: [P0,...,P0])");
-  u.resize(m*Th.nt);
-  // the segments of Tho around each vertex
+// ---- remapP0 for meshL: the transfer operator, built once and applied to several vectors (as RemapP0Op in 2d, 3d)
+//   u_new(K) = sum_k w_Kk (uo[k] + alpha_k g_k s_Kk): the segments k of Tho between the ends of K, their weights (their
+//   part of the length) and s_Kk (the mean position on k minus its middle, times its length: 0 for a whole segment);
+//   g_k the mean of the slopes to the middles of the 2 neighbours, alpha_k the limiter of the group
+struct RemapP0OpL {
+  int nto, ntn;
+  std::vector< int > jn;// per old segment: its 2 neighbours (-1: none)
+  std::vector< double > dn, len;// the distances from its middle to the middles of its neighbours (signed), its length
+  std::vector< int > rowBeg, colK;// per new segment: the old segments, the weights, the coefficients of the slope
+  std::vector< double > wgt, sKk;
+};
+static RemapP0OpL *RemapP0BuildL(const MeshL &Tho, const MeshL &Th) {
+  RemapP0OpL *op = new RemapP0OpL;
   const int nvo = Tho.nv, nto = Tho.nt;
+  op->nto = nto; op->ntn = Th.nt;
+  // the segments of Tho around each vertex
   KN< int > head(nvo + 1), adj(2*nto);
   head = 0;
   for (int k = 0; k < nto; ++k) { head[Tho(k, 0) + 1]++; head[Tho(k, 1) + 1]++; }
@@ -10079,51 +10089,37 @@ static double RemapP0LK(const MeshL &Tho, const KN_< double > &uo, const MeshL &
     for (int k = 0; k < nto; ++k)
       for (int l = 0; l < 2; ++l) { int i = Tho(k, l); adj[head[i] + c[i]++] = k; }
   }
-  // the limited slopes g[m*k+c], along each segment from its vertex 0 to its vertex 1; the same limiter for all the
-  // components of a segment (the min of their coefficients): a linear relation between the components which is
-  // constant stays constant (the lake at rest H + zb of [H,Hu,zb])
-  KN< double > g(m*nto);
-  g = 0.;
+  op->jn.assign(2*nto, -1); op->dn.assign(2*nto, 0.); op->len.resize(nto);
   for (int k = 0; k < nto; ++k) {
-    double lk = Tho[k].mesure( ), a = 1.;
-    int jn[2] = {-1, -1};
+    double lk = Tho[k].mesure( );
+    op->len[k] = lk;
     for (int l = 0; l < 2; ++l) {// the neighbour by the vertex l (a vertex of 2 segments)
       int iv = Tho(k, l);
-      if (head[iv + 1] - head[iv] == 2) jn[l] = adj[head[iv]] == k ? adj[head[iv] + 1] : adj[head[iv]];
+      if (head[iv + 1] - head[iv] != 2) continue;
+      int j = adj[head[iv]] == k ? adj[head[iv] + 1] : adj[head[iv]];
+      double D = 0.5*(lk + Tho[j].mesure( ));// from the middle of k to the middle of j
+      op->jn[2*k + l] = j; op->dn[2*k + l] = l == 1 ? D : -D;
     }
-    for (int c = 0; c < m; ++c) {
-      double uk = uo[m*k + c], sg = 0, umin = uk, umax = uk;
-      int nb = 0;
-      for (int l = 0; l < 2; ++l) {
-        int j = jn[l];
-        if (j < 0) continue;
-        double D = 0.5*(lk + Tho[j].mesure( ));// from the middle of k to the middle of j
-        sg += (uo[m*j + c] - uk)/(l == 1 ? D : -D);
-        nb++;
-        umin = min(umin, uo[m*j + c]); umax = max(umax, uo[m*j + c]);
-      }
-      double gc = nb ? sg/nb : 0.;
-      g[m*k + c] = gc;
-      if (gc != 0.) a = min(a, min(umax - uk, uk - umin)/(fabs(gc)*0.5*lk));// the ends uk +- gc lk/2 in [umin, umax]
-    }
-    for (int c = 0; c < m; ++c) g[m*k + c] *= max(0., a);
   }
-  // the mean of the affine function of the component c of the segment k between the local coordinates l0 and l1
-  auto mean = [&](int k, int c, double l0, double l1) { return uo[m*k + c] + g[m*k + c]*(0.5*(l0 + l1) - 0.5)*Tho[k].mesure( ); };
+  auto add = [&](int k, double w, double s) { op->colK.push_back(k); op->wgt.push_back(w); op->sKk.push_back(s); };
   KN< int > prev(nto), mark(nto);
   mark = -1;
   vector< int > queue;
-  vector< double > su(m);
+  op->rowBeg.push_back(0);
   for (int kn = 0; kn < Th.nt; ++kn) {
     // the ends of the segment on Tho: segment ka, kb, local coordinate la, lb (0 at the vertex 0 of the segment)
     R3 A(Th[kn][0]), B(Th[kn][1]);
     R1 PA, PB;
     bool oa, ob;
     const EdgeL *Ka = Tho.Find(A, PA, oa), *Kb = Tho.Find(B, PB, ob);
-    if (!Ka || !Kb) { for (int c = 0; c < m; ++c) u[m*kn + c] = Ka ? uo[m*Tho(*Ka) + c] : (Kb ? uo[m*Tho(*Kb) + c] : 0.); continue; }
+    if (!Ka || !Kb) {// an end outside Tho: the nearest segment
+      if (Ka || Kb) add(Ka ? Tho(*Ka) : Tho(*Kb), 1., 0.);
+      op->rowBeg.push_back(op->colK.size( ));
+      continue;
+    }
     int ka = Tho(*Ka), kb = Tho(*Kb);
     double la = min(1., max(0., PA.x)), lb = min(1., max(0., PB.x));
-    if (ka == kb) { for (int c = 0; c < m; ++c) u[m*kn + c] = mean(ka, c, la, lb); continue; }
+    if (ka == kb) { add(ka, 1., (0.5*(la + lb) - 0.5)*Tho[ka].mesure( )); op->rowBeg.push_back(op->colK.size( )); continue; }
     // the shortest path of segments from ka to kb (breadth first search, marked by kn)
     queue.clear( );
     queue.push_back(ka);
@@ -10140,35 +10136,88 @@ static double RemapP0LK(const MeshL &Tho, const KN_< double > &uo, const MeshL &
         }
       }
     }
-    if (mark[kb] != kn) { for (int c = 0; c < m; ++c) u[m*kn + c] = 0.5*(uo[m*ka + c] + uo[m*kb + c]); continue; }// not connected
+    if (mark[kb] != kn) { add(ka, 0.5, 0.); add(kb, 0.5, 0.); op->rowBeg.push_back(op->colK.size( )); continue; }// not connected
     vector< int > path;
     for (int k = kb; k >= 0; k = prev[k]) path.push_back(k);
     std::reverse(path.begin( ), path.end( ));
     // the length of each segment of the path between A and B: the first one from A to the vertex shared with the
     // next one, the last one from the vertex shared with the previous one to B, the others entirely
+    size_t row0 = op->colK.size( );
     double sl = 0;
-    for (int c = 0; c < m; ++c) su[c] = 0;
     int np = path.size( );
     for (int q = 0; q < np; ++q) {
       int k = path[q];
-      double len = Tho[k].mesure( ), part = 1.;
+      double len = Tho[k].mesure( );
       if (q == 0 || q == np - 1) {
         int other = q == 0 ? path[1] : path[np - 2];
-        // the local coordinate of the vertex shared with the other segment (0 or 1)
-        double ls = (Tho(k, 0) == Tho(other, 0) || Tho(k, 0) == Tho(other, 1)) ? 0. : 1.;
-        part = fabs((q == 0 ? la : lb) - ls);
-        for (int c = 0; c < m; ++c) su[c] += part*len*mean(k, c, q == 0 ? la : lb, ls);
+        double ls = (Tho(k, 0) == Tho(other, 0) || Tho(k, 0) == Tho(other, 1)) ? 0. : 1.;// the shared vertex
+        double l0 = q == 0 ? la : lb, part = fabs(l0 - ls);
+        add(k, part*len, (0.5*(l0 + ls) - 0.5)*len);
+        sl += part*len;
       }
-      else for (int c = 0; c < m; ++c) su[c] += part*len*uo[m*k + c];
-      sl += part*len;
+      else { add(k, len, 0.); sl += len; }
     }
-    for (int c = 0; c < m; ++c) u[m*kn + c] = sl > 0 ? su[c]/sl : uo[m*ka + c];
+    if (sl > 0) for (size_t e = row0; e < op->colK.size( ); ++e) op->wgt[e] /= sl;
+    else { op->colK.resize(row0); op->wgt.resize(row0); op->sKk.resize(row0); add(ka, 1., 0.); }
+    op->rowBeg.push_back(op->colK.size( ));
   }
-  return 0.;
+  return op;
+}
+static void RemapP0ApplyOpL(const RemapP0OpL &op, const KN_< double > &uo, KN< double > &u, const vector< int > &groups0) {
+  const int nto = op.nto;
+  const int m = nto ? uo.N( )/nto : 0;
+  if (m < 1 || uo.N( ) != m*nto) ExecError("remapP0Apply: uo must be P0 on the old mesh of the operator (or [P0,...,P0])");
+  vector< int > groups(groups0);
+  if (groups.empty( )) groups.assign(1, m);
+  {
+    int s = 0;
+    for (int g : groups) { if (g < 1) ExecError("remapP0Apply: groups must be positive"); s += g; }
+    if (s != m) ExecError("remapP0Apply: the sum of groups must be the number of components");
+  }
+  // the limited slopes g[m*k+c] along each segment, from its vertex 0 to its vertex 1
+  vector< double > g(m*nto, 0.);
+  for (int k = 0; k < nto; ++k) {
+    const double lk = op.len[k];
+    double *gk = &g[m*k];
+    vector< double > umin(m), umax(m);
+    for (int c = 0; c < m; ++c) {
+      double uk = uo[m*k + c], sg = 0;
+      int nb = 0;
+      umin[c] = umax[c] = uk;
+      for (int l = 0; l < 2; ++l) {
+        int j = op.jn[2*k + l];
+        if (j < 0) continue;
+        sg += (uo[m*j + c] - uk)/op.dn[2*k + l];
+        nb++;
+        umin[c] = min(umin[c], uo[m*j + c]); umax[c] = max(umax[c], uo[m*j + c]);
+      }
+      gk[c] = nb ? sg/nb : 0.;
+    }
+    for (int c0 = 0, ig = 0; ig < (int)groups.size( ); c0 += groups[ig], ++ig) {// the limiter of each group
+      double a = 1.;
+      for (int c = c0; c < c0 + groups[ig]; ++c)
+        if (gk[c] != 0.) a = min(a, min(umax[c] - uo[m*k + c], uo[m*k + c] - umin[c])/(fabs(gk[c])*0.5*lk));// the ends in [umin, umax]
+      a = max(0., a);
+      for (int c = c0; c < c0 + groups[ig]; ++c) gk[c] *= a;
+    }
+  }
+  u.resize(m*op.ntn);
+  for (int kn = 0; kn < op.ntn; ++kn)
+    for (int c = 0; c < m; ++c) {
+      double s = 0;
+      for (int e = op.rowBeg[kn]; e < op.rowBeg[kn + 1]; ++e) {
+        const int k = op.colK[e];
+        s += op.wgt[e]*(uo[m*k + c] + g[m*k + c]*op.sKk[e]);
+      }
+      u[m*kn + c] = s;
+    }
 }
 static double RemapP0L(const MeshL *const &pTho, KN_< double > const &uo, const MeshL *const &pTh, KN< double > *const &pu) {
   if (!pTho || !pTh) ExecError("remapP0: a meshL is not defined");
-  return RemapP0LK(*pTho, uo, *pTh, *pu);
+  RemapP0OpL *op = RemapP0BuildL(*pTho, *pTh);
+  RemapP0ApplyOpL(*op, uo, *pu, vector< int >( ));
+  delete op;
+  return 0.;
 }
 
 // the part of the convex polygon P (n points, counterclockwise) on the left of the line a -> b (Sutherland-Hodgman)
@@ -10203,105 +10252,207 @@ static double RemapTriInter(const R2 *A, const R2 *B, R2 &C) {
   return n > 2 ? max(0., s/2) : 0.;
 }
 
-// the slopes g of the affine reconstruction of u (P0 on Th) in each triangle k: u[k] + (g[k], x - G_k), by least
-// squares on the barycentres of the triangles which share a vertex with k (exact for an affine function), limited:
-// Barth-Jespersen, the values at the vertices of k between the min and the max of u on these triangles (no new
-// extremum: the remapped means stay between the min and the max of u)
-// m components (a vector FE function [P0,...,P0]: u[m*k+c]): the slopes g[m*k+c] of each component, the same limiter
-// for all the components of a triangle (the min of their coefficients): a linear relation between the components
-// which is constant stays constant (the lake at rest H + zb of [H,Hu,Hv,zb])
-static void RemapP0Slopes(const Mesh &Th, const KN_< double > &u, int m, KN< R2 > &g) {
-  const int nt = Th.nt, nv = Th.nv;
-  KN< int > vbeg(nv + 1), vtri(3*nt);// the triangles around each vertex (CSR)
-  vbeg = 0;
-  for (int k = 0; k < nt; ++k) for (int l = 0; l < 3; ++l) vbeg[Th(k, l) + 1]++;
-  for (int i = 0; i < nv; ++i) vbeg[i + 1] += vbeg[i];
-  {
-    KN< int > fill(nv);
-    fill = 0;
-    for (int k = 0; k < nt; ++k) for (int l = 0; l < 3; ++l) { int i = Th(k, l); vtri[vbeg[i] + fill[i]++] = k; }
+// ---- remapP0 for 3d meshes (mesh3): the same method as in 2d, with tetrahedra
+// a convex polyhedron with fixed arrays (no allocation): the intersection of 2 tetrahedra has at most 8 faces (4 + 4
+// planes), each face at most 7 vertices (3, plus at most 1 per cut)
+struct RemapPoly {
+  int nf;
+  int nv[8];
+  R3 p[8][12];
+};
+// the part of the convex polyhedron P where (n, x - p0) >= 0 (in place); eps: the tolerance on the distances
+static void RemapPolyClip(RemapPoly &P, const R3 &n, const R3 &p0, double eps) {
+  bool cut = false;// a vertex removed: otherwise P is unchanged (a face of P on the plane is not added twice)
+  for (int f = 0; f < P.nf && !cut; ++f)
+    for (int i = 0; i < P.nv[f] && !cut; ++i) cut = (n, P.p[f][i] - p0) < -eps;
+  if (!cut) return;
+  RemapPoly Q;
+  Q.nf = 0;
+  R3 cap[96];// the points of the cut, on the plane
+  int nc = 0;
+  for (int f = 0; f < P.nf; ++f) {
+    const int nvf = P.nv[f];
+    R3 *G = Q.p[Q.nf];
+    int m = 0;
+    for (int i = 0; i < nvf; ++i) {
+      const R3 &p = P.p[f][i], &q = P.p[f][(i + 1)%nvf];
+      double dp = (n, p - p0), dq = (n, q - p0);
+      if (dp >= -eps) {
+        if (m < 12) G[m++] = p;
+        if (dp <= eps && nc < 96) cap[nc++] = p;
+      }
+      if ((dp > eps && dq < -eps) || (dp < -eps && dq > eps)) {
+        R3 r = p + (dp/(dp - dq))*(q - p);
+        if (m < 12) G[m++] = r;
+        if (nc < 96) cap[nc++] = r;
+      }
+    }
+    if (m >= 3 && Q.nf < 8) Q.nv[Q.nf++] = m;
   }
-  KN< R2 > G(nt);
-  for (int k = 0; k < nt; ++k) G[k] = (R2(Th[k][0]) + R2(Th[k][1]) + R2(Th[k][2]))/3.;
-  g.resize(m*nt);
-  KN< int > mark(nt);
+  // the face of the cut: its points without the duplicates, ordered by their angle around their centre
+  R3 C[96];
+  int ncc = 0;
+  for (int i = 0; i < nc; ++i) {
+    bool dup = false;
+    for (int j = 0; j < ncc && !dup; ++j) dup = (cap[i] - C[j]).norme2( ) <= eps*eps;
+    if (!dup) C[ncc++] = cap[i];
+  }
+  if (ncc >= 3 && ncc <= 12 && Q.nf < 8) {
+    R3 c(0., 0., 0.);
+    for (int i = 0; i < ncc; ++i) c += C[i];
+    c /= ncc;
+    R3 e1 = C[0] - c;
+    e1 /= max(e1.norme( ), 1e-300);
+    R3 e2 = n ^ e1;
+    e2 /= max(e2.norme( ), 1e-300);
+    pair< double, int > ang[12];
+    for (int i = 0; i < ncc; ++i) ang[i] = make_pair(atan2((C[i] - c, e2), (C[i] - c, e1)), i);
+    sort(ang, ang + ncc);
+    for (int i = 0; i < ncc; ++i) Q.p[Q.nf][i] = C[ang[i].second];
+    Q.nv[Q.nf++] = ncc;
+  }
+  P = Q;
+}
+// the volume and the centroid C of the intersection of two tetrahedra A and B
+static double RemapTetInter(const R3 *A, const R3 *B, R3 &C) {
+  static const int fv[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};// the face opposite to each vertex
+  RemapPoly P;
+  P.nf = 4;
+  for (int f = 0; f < 4; ++f) {
+    P.nv[f] = 3;
+    for (int j = 0; j < 3; ++j) P.p[f][j] = A[fv[f][j]];
+  }
+  double h = 0;
+  for (int i = 0; i < 4; ++i)
+    for (int j = i + 1; j < 4; ++j) h = max(h, (A[i] - A[j]).norme( ));
+  const double eps = 1e-12*h;
+  for (int f = 0; f < 4 && P.nf >= 4; ++f) {
+    const R3 &a = B[fv[f][0]], &b = B[fv[f][1]], &c = B[fv[f][2]];
+    R3 n = (b - a) ^ (c - a);
+    if ((n, B[f] - a) < 0) n = -n;// inward: towards the opposite vertex
+    n /= max(n.norme( ), 1e-300);
+    RemapPolyClip(P, n, a, eps);
+  }
+  C = A[0];
+  if (P.nf < 4) return 0.;
+  R3 O(0., 0., 0.);
+  int no = 0;
+  for (int f = 0; f < P.nf; ++f)
+    for (int i = 0; i < P.nv[f]; ++i) O += P.p[f][i], no++;
+  O /= no;// inside the convex polyhedron: the tetrahedra (O, face triangle) have positive volumes
+  double v = 0;
+  R3 c(0., 0., 0.);
+  for (int f = 0; f < P.nf; ++f)
+    for (int i = 1; i + 1 < P.nv[f]; ++i) {
+      const R3 &p0 = P.p[f][0], &p1 = P.p[f][i], &p2 = P.p[f][i + 1];
+      double vt = fabs(((p1 - p0) ^ (p2 - p0), O - p0))/6.;
+      v += vt;
+      c += (O + p0 + p1 + p2)*(vt/4.);
+    }
+  if (v > 0) C = c/v;
+  return v;
+}
+
+// ---- remapP0 (2d, 3d): the transfer operator, built once and applied to several vectors
+//   u_new(K) = sum_T w_KT (u_T + alpha_T g_T . d_KT), w_KT = |K n T|/|K n Tho|, d_KT = C_KT - G_T: the geometry (the
+//   expensive part: the exact intersections of the cells, RemapTriInter, RemapTetInter) does not depend on u;
+//   g_T = sum_j c_Tj (u_j - u_T): the slope of the affine reconstruction of u in T, by least squares on the barycentres
+//   of the cells which share a vertex with T (exact for an affine function, linear in u); alpha_T: the limiter
+//   (Barth-Jespersen: the values at the vertices of T between the min and the max of u on these cells, no new
+//   extremum), the same for the components of a group (a linear relation between the components which is constant
+//   stays constant: the lake at rest H + zb of [H,Hu,Hv,zb])
+//   the cells of Tho met by a cell K of Th: from the one containing the barycentre of K, through the adjacencies (the
+//   cells met by the convex K are connected by their faces); a part of K outside Tho is not counted (the mean on the
+//   covered part), K entirely outside: the nearest cell; the mass is conserved when the 2 meshes cover the same domain
+//   remapP0Build(Tho, Th, R): the operator number R (a former operator R is freed);
+//   remapP0Apply(R, uo[], u[] [, groups]): uo P0 on Tho, m components [P0,...,P0] (uo[m*k+c]), groups: the numbers of
+//   consecutive components sharing a limiter (default: all the m components together); remapP0Free(R);
+//   remapP0(Tho, uo[], Th, u[]): built, applied once (all the components together), freed
+template< class Rd >
+struct RemapP0Op {
+  int nto, ntn, nvk;// the numbers of cells of Tho and Th, the number of vertices of a cell
+  std::vector< int > nbBeg, nbIdx;// per old cell: its neighbours and the coefficients of its slope
+  std::vector< Rd > nbC;
+  std::vector< Rd > vOff;// per old cell: its vertices minus its barycentre (the limiter)
+  std::vector< int > rowBeg, colK;// per new cell: the old cells which meet it, the weights and the vectors C - G
+  std::vector< double > wgt;
+  std::vector< Rd > dKT;
+};
+typedef RemapP0Op< R2 > RemapP0Op2;
+typedef RemapP0Op< R3 > RemapP0Op3;
+
+// the old cells around each vertex (CSR)
+template< class M >
+static void RemapCellsAroundVertices(const M &Th, int nvk, KN< int > &vbeg, KN< int > &vcell) {
+  const int nt = Th.nt, nv = Th.nv;
+  vbeg.resize(nv + 1); vcell.resize(nvk*nt);
+  vbeg = 0;
+  for (int k = 0; k < nt; ++k) for (int l = 0; l < nvk; ++l) vbeg[Th(k, l) + 1]++;
+  for (int i = 0; i < nv; ++i) vbeg[i + 1] += vbeg[i];
+  KN< int > fill(nv);
+  fill = 0;
+  for (int k = 0; k < nt; ++k) for (int l = 0; l < nvk; ++l) { int i = Th(k, l); vcell[vbeg[i] + fill[i]++] = k; }
+}
+
+static RemapP0Op2 *RemapP0Build2(const Mesh &Tho, const Mesh &Th) {
+  RemapP0Op2 *op = new RemapP0Op2;
+  const int nto = Tho.nt;
+  op->nto = nto; op->ntn = Th.nt; op->nvk = 3;
+  KN< int > vbeg, vtri;
+  RemapCellsAroundVertices(Tho, 3, vbeg, vtri);
+  KN< R2 > G(nto);
+  for (int k = 0; k < nto; ++k) G[k] = (R2(Tho[k][0]) + R2(Tho[k][1]) + R2(Tho[k][2]))/3.;
+  // the coefficients of the slopes (2x2 least squares) and the vertices minus the barycentre
+  KN< int > mark(nto);
   mark = -1;
   vector< int > nb;
-  vector< double > r1(m), r2(m), umin(m), umax(m);
-  for (int k = 0; k < nt; ++k) {
+  op->nbBeg.push_back(0);
+  for (int k = 0; k < nto; ++k) {
     nb.clear( );
     mark[k] = k;
     for (int l = 0; l < 3; ++l) {
-      int i = Th(k, l);
+      int i = Tho(k, l);
       for (int p = vbeg[i]; p < vbeg[i + 1]; ++p) if (mark[vtri[p]] != k) { mark[vtri[p]] = k; nb.push_back(vtri[p]); }
     }
     double m11 = 0, m12 = 0, m22 = 0;
-    for (int c = 0; c < m; ++c) { r1[c] = r2[c] = 0; umin[c] = umax[c] = u[m*k + c]; }
     for (size_t q = 0; q < nb.size( ); ++q) {
-      int j = nb[q];
-      R2 d = G[j] - G[k];
+      R2 d = G[nb[q]] - G[k];
       double w = 1./(d, d);
       m11 += w*d.x*d.x; m12 += w*d.x*d.y; m22 += w*d.y*d.y;
-      for (int c = 0; c < m; ++c) {
-        double du = u[m*j + c] - u[m*k + c];
-        r1[c] += w*d.x*du; r2[c] += w*d.y*du;
-        umin[c] = min(umin[c], u[m*j + c]); umax[c] = max(umax[c], u[m*j + c]);
-      }
     }
     double dt = m11*m22 - m12*m12;
-    if (nb.size( ) < 2 || !(dt > 1e-12*(m11 + m22)*(m11 + m22))) { for (int c = 0; c < m; ++c) g[m*k + c] = R2(0., 0.); continue; }
-    double a = 1.;// the limiter, the same for all the components
-    for (int c = 0; c < m; ++c) {
-      R2 gc((m22*r1[c] - m12*r2[c])/dt, (m11*r2[c] - m12*r1[c])/dt);
-      g[m*k + c] = gc;
-      for (int l = 0; l < 3; ++l) {
-        double dv = (gc, R2(Th[k][l]) - G[k]), uk = u[m*k + c];
-        if (dv > 1e-300) a = min(a, (umax[c] - uk)/dv);
-        else if (dv < -1e-300) a = min(a, (umin[c] - uk)/dv);
+    if (nb.size( ) >= 2 && dt > 1e-12*(m11 + m22)*(m11 + m22))// otherwise no slope
+      for (size_t q = 0; q < nb.size( ); ++q) {
+        R2 d = G[nb[q]] - G[k];
+        double w = 1./(d, d);
+        op->nbIdx.push_back(nb[q]);
+        op->nbC.push_back(R2((m22*d.x - m12*d.y)*w/dt, (m11*d.y - m12*d.x)*w/dt));
       }
-    }
-    for (int c = 0; c < m; ++c) g[m*k + c] *= max(0., a);
+    op->nbBeg.push_back(op->nbIdx.size( ));
+    for (int l = 0; l < 3; ++l) op->vOff.push_back(R2(Tho[k][l]) - G[k]);
   }
-}
-
-// remapP0(Tho, uo[], Th, u[]) for 2d meshes: u (P0 on Th) from uo (P0 on Tho): uo is reconstructed affine in each
-// triangle of Tho (RemapP0Slopes: least squares on the triangles which share a vertex, exact for an affine function,
-// limited: no new extremum), u = the exact mean of this affine function on each triangle of Th, with the exact areas
-// and centroids of the intersections of the triangles of Th and Tho (the mass is conserved when the 2 meshes cover
-// the same domain: the mean of each triangle of Tho is kept); the triangles of Tho met by a triangle K of Th are found
-// from the one containing the barycentre of K, through the adjacencies (the triangles of Tho met by the convex K are
-// connected by their edges); a part of K outside Tho is not counted (the mean on the covered part), K entirely
-// outside: the nearest triangle
-// a vector FE function [P0,...,P0] of m components (uo[m*k+c], ex. [H,Hu,Hv,zb]: H[]): the m components remapped
-// together (u gets m*Th.nt values), with the same limiter for the components of a triangle (RemapP0Slopes)
-static double RemapP02dK(const Mesh &Tho, const KN_< double > &uo, const Mesh &Th, KN< double > &u) {
-  const int m = Tho.nt ? uo.N( )/Tho.nt : 0;
-  if (m < 1 || uo.N( ) != m*Tho.nt) ExecError("remapP0(Tho, uo[], Th, u[]): uo must be P0 on Tho (one value by triangle, or by component and triangle: [P0,...,P0])");
-  KN< R2 > go;
-  RemapP0Slopes(Tho, uo, m, go);
-  u.resize(m*Th.nt);
-  vector< double > su(m);
-  const int nto = Tho.nt;
-  KN< int > mark(nto);
-  mark = -1;
+  // the intersections: from the old triangle containing the barycentre of K, through the adjacencies
+  KN< int > markn(nto);
+  markn = -1;
   vector< int > queue;
   const Triangle *tstart = 0;
+  op->rowBeg.push_back(0);
   for (int kn = 0; kn < Th.nt; ++kn) {
     const Triangle &K = Th[kn];
     R2 A[3] = {K[0], K[1], K[2]};
     if (det(A[0], A[1], A[2]) < 0) swap(A[1], A[2]);
-    R2 G = (A[0] + A[1] + A[2])/3., Phat;
+    R2 Gk = (A[0] + A[1] + A[2])/3., Phat;
     bool outside;
-    const Triangle *T0 = Tho.Find(G, Phat, outside, tstart);
-    if (!T0) T0 = Tho.Find(G, Phat, outside);
+    const Triangle *T0 = Tho.Find(Gk, Phat, outside, tstart);
+    if (!T0) T0 = Tho.Find(Gk, Phat, outside);
     if (!T0) ExecError("remapP0: a triangle of Th is not found in Tho");
     tstart = T0;
     int k0 = Tho(T0);
+    size_t row0 = op->colK.size( );
     double sa = 0;
-    for (int c = 0; c < m; ++c) su[c] = 0;
     queue.clear( );
     queue.push_back(k0);
-    mark[k0] = kn;
+    markn[k0] = kn;
     for (size_t q = 0; q < queue.size( ); ++q) {
       int k = queue[q];
       const Triangle &T = Tho[k];
@@ -10310,23 +10461,414 @@ static double RemapP02dK(const Mesh &Tho, const KN_< double > &uo, const Mesh &T
       R2 C;
       double a = RemapTriInter(A, B, C);
       if (a <= 0 && k != k0) continue;// no overlap: not a way to the other triangles met by K
-      sa += a;
-      R2 GC = C - (B[0] + B[1] + B[2])/3.;
-      for (int c = 0; c < m; ++c) su[c] += a*(uo[m*k + c] + (go[m*k + c], GC));// the mean of the affine function on K n T
+      if (a > 0) {
+        sa += a;
+        op->colK.push_back(k); op->wgt.push_back(a); op->dKT.push_back(C - G[k]);
+      }
       for (int e = 0; e < 3; ++e) {
         int j = e, k2 = Tho.ElementAdj(k, j);
-        if (k2 < 0 || k2 == k || mark[k2] == kn) continue;
-        mark[k2] = kn;
+        if (k2 < 0 || k2 == k || markn[k2] == kn) continue;
+        markn[k2] = kn;
         queue.push_back(k2);
       }
     }
-    for (int c = 0; c < m; ++c) u[m*kn + c] = sa > 0 ? su[c]/sa : uo[m*k0 + c];
+    if (sa > 0)
+      for (size_t e = row0; e < op->colK.size( ); ++e) op->wgt[e] /= sa;
+    else { op->colK.push_back(k0); op->wgt.push_back(1.); op->dKT.push_back(R2(0., 0.)); }// K outside: the nearest
+    op->rowBeg.push_back(op->colK.size( ));
   }
+  return op;
+}
+
+static RemapP0Op3 *RemapP0Build3(const Mesh3 &Tho, const Mesh3 &Th) {
+  RemapP0Op3 *op = new RemapP0Op3;
+  const int nto = Tho.nt;
+  op->nto = nto; op->ntn = Th.nt; op->nvk = 4;
+  KN< int > vbeg, vtet;
+  RemapCellsAroundVertices(Tho, 4, vbeg, vtet);
+  KN< R3 > G(nto);
+  for (int k = 0; k < nto; ++k) G[k] = (R3(Tho[k][0]) + R3(Tho[k][1]) + R3(Tho[k][2]) + R3(Tho[k][3]))/4.;
+  // the coefficients of the slopes (3x3 least squares) and the vertices minus the barycentre
+  KN< int > mark(nto);
+  mark = -1;
+  vector< int > nb;
+  op->nbBeg.push_back(0);
+  for (int k = 0; k < nto; ++k) {
+    nb.clear( );
+    mark[k] = k;
+    for (int l = 0; l < 4; ++l) {
+      int i = Tho(k, l);
+      for (int p = vbeg[i]; p < vbeg[i + 1]; ++p) if (mark[vtet[p]] != k) { mark[vtet[p]] = k; nb.push_back(vtet[p]); }
+    }
+    double M[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+    for (size_t q = 0; q < nb.size( ); ++q) {
+      R3 d = G[nb[q]] - G[k];
+      double w = 1./(d, d), dd[3] = {d.x, d.y, d.z};
+      for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b) M[a][b] += w*dd[a]*dd[b];
+    }
+    double I[3][3];// the inverse of M (cofactors)
+    I[0][0] = M[1][1]*M[2][2] - M[1][2]*M[2][1]; I[0][1] = M[0][2]*M[2][1] - M[0][1]*M[2][2]; I[0][2] = M[0][1]*M[1][2] - M[0][2]*M[1][1];
+    I[1][0] = M[1][2]*M[2][0] - M[1][0]*M[2][2]; I[1][1] = M[0][0]*M[2][2] - M[0][2]*M[2][0]; I[1][2] = M[0][2]*M[1][0] - M[0][0]*M[1][2];
+    I[2][0] = M[1][0]*M[2][1] - M[1][1]*M[2][0]; I[2][1] = M[0][1]*M[2][0] - M[0][0]*M[2][1]; I[2][2] = M[0][0]*M[1][1] - M[0][1]*M[1][0];
+    double dt = M[0][0]*I[0][0] + M[0][1]*I[1][0] + M[0][2]*I[2][0], tr = M[0][0] + M[1][1] + M[2][2];
+    if (nb.size( ) >= 3 && dt > 1e-12*tr*tr*tr)// otherwise no slope
+      for (size_t q = 0; q < nb.size( ); ++q) {
+        R3 d = G[nb[q]] - G[k];
+        double w = 1./(d, d);
+        op->nbIdx.push_back(nb[q]);
+        op->nbC.push_back(R3((I[0][0]*d.x + I[0][1]*d.y + I[0][2]*d.z)*w/dt, (I[1][0]*d.x + I[1][1]*d.y + I[1][2]*d.z)*w/dt,
+                             (I[2][0]*d.x + I[2][1]*d.y + I[2][2]*d.z)*w/dt));
+      }
+    op->nbBeg.push_back(op->nbIdx.size( ));
+    for (int l = 0; l < 4; ++l) op->vOff.push_back(R3(Tho[k][l]) - G[k]);
+  }
+  // the intersections: from the old tetrahedron containing the barycentre of K, through the adjacencies
+  KN< int > markn(nto);
+  markn = -1;
+  vector< int > queue;
+  const Tet *tstart = 0;
+  op->rowBeg.push_back(0);
+  for (int kn = 0; kn < Th.nt; ++kn) {
+    const Tet &K = Th[kn];
+    R3 A[4] = {K[0], K[1], K[2], K[3]};
+    R3 Gk = (A[0] + A[1] + A[2] + A[3])/4., Phat;
+    const double vK = K.mesure( );
+    double Amin[3], Amax[3];// the bounding box of K, widened by a tolerance
+    for (int d = 0; d < 3; ++d) {
+      Amin[d] = Amax[d] = A[0][d];
+      for (int l = 1; l < 4; ++l) { Amin[d] = min(Amin[d], A[l][d]); Amax[d] = max(Amax[d], A[l][d]); }
+    }
+    {
+      double w = 1e-9*max(Amax[0] - Amin[0], max(Amax[1] - Amin[1], Amax[2] - Amin[2]));
+      for (int d = 0; d < 3; ++d) { Amin[d] -= w; Amax[d] += w; }
+    }
+    bool outside;
+    const Tet *T0 = Tho.Find(Gk, Phat, outside, tstart);
+    if (!T0) T0 = Tho.Find(Gk, Phat, outside);
+    if (!T0) ExecError("remapP0: a tetrahedron of Th is not found in Tho");
+    tstart = T0;
+    int k0 = Tho(T0);
+    size_t row0 = op->colK.size( );
+    double sv = 0;
+    queue.clear( );
+    queue.push_back(k0);
+    markn[k0] = kn;
+    for (size_t q = 0; q < queue.size( ); ++q) {
+      int k = queue[q];
+      const Tet &T = Tho[k];
+      R3 B[4] = {T[0], T[1], T[2], T[3]};
+      R3 C;
+      bool apart = false;// the bounding boxes do not meet: no intersection (the quick rejection)
+      for (int d = 0; d < 3 && !apart; ++d) {
+        double bmin = B[0][d], bmax = B[0][d];
+        for (int l = 1; l < 4; ++l) { bmin = min(bmin, B[l][d]); bmax = max(bmax, B[l][d]); }
+        apart = bmax < Amin[d] || bmin > Amax[d];
+      }
+      double v = apart ? 0. : RemapTetInter(A, B, C);
+      if (v <= 1e-14*vK && k != k0) continue;// no overlap: not a way to the other tetrahedra met by K
+      if (v > 0) {
+        sv += v;
+        op->colK.push_back(k); op->wgt.push_back(v); op->dKT.push_back(C - G[k]);
+      }
+      for (int e = 0; e < 4; ++e) {
+        int j = e, k2 = Tho.ElementAdj(k, j);
+        if (k2 < 0 || k2 == k || markn[k2] == kn) continue;
+        markn[k2] = kn;
+        queue.push_back(k2);
+      }
+    }
+    if (sv > 0)
+      for (size_t e = row0; e < op->colK.size( ); ++e) op->wgt[e] /= sv;
+    else { op->colK.push_back(k0); op->wgt.push_back(1.); op->dKT.push_back(R3(0., 0., 0.)); }// K outside: the nearest
+    op->rowBeg.push_back(op->colK.size( ));
+  }
+  return op;
+}
+
+// the transfer of uo (m components, groups of components sharing a limiter) with the operator op
+template< class Rd >
+static void RemapP0ApplyOp(const RemapP0Op< Rd > &op, const KN_< double > &uo, KN< double > &u, const vector< int > &groups0) {
+  const int nto = op.nto, nvk = op.nvk;
+  const int m = nto ? uo.N( )/nto : 0;
+  if (m < 1 || uo.N( ) != m*nto) ExecError("remapP0Apply: uo must be P0 on the old mesh of the operator (or [P0,...,P0])");
+  vector< int > groups(groups0);
+  if (groups.empty( )) groups.assign(1, m);
+  {
+    int s = 0;
+    for (int g : groups) { if (g < 1) ExecError("remapP0Apply: groups must be positive"); s += g; }
+    if (s != m) ExecError("remapP0Apply: the sum of groups must be the number of components");
+  }
+  // the limited slopes of the old cells
+  vector< Rd > g(m*nto);
+  vector< double > umin(m), umax(m);
+  for (int k = 0; k < nto; ++k) {
+    Rd *gk = &g[m*k];
+    for (int c = 0; c < m; ++c) { gk[c] = Rd( ); umin[c] = umax[c] = uo[m*k + c]; }
+    for (int e = op.nbBeg[k]; e < op.nbBeg[k + 1]; ++e) {
+      const int j = op.nbIdx[e];
+      for (int c = 0; c < m; ++c) {
+        double du = uo[m*j + c] - uo[m*k + c];
+        gk[c] += du*op.nbC[e];
+        umin[c] = min(umin[c], uo[m*j + c]); umax[c] = max(umax[c], uo[m*j + c]);
+      }
+    }
+    for (int c0 = 0, ig = 0; ig < (int)groups.size( ); c0 += groups[ig], ++ig) {// the limiter of each group
+      double a = 1.;
+      for (int c = c0; c < c0 + groups[ig]; ++c)
+        for (int l = 0; l < nvk; ++l) {
+          double dv = (gk[c], op.vOff[nvk*k + l]), uk = uo[m*k + c];
+          if (dv > 1e-300) a = min(a, (umax[c] - uk)/dv);
+          else if (dv < -1e-300) a = min(a, (umin[c] - uk)/dv);
+        }
+      a = max(0., a);
+      for (int c = c0; c < c0 + groups[ig]; ++c) gk[c] *= a;
+    }
+  }
+  // the products: the exact means of the affine reconstructions on the new cells
+  u.resize(m*op.ntn);
+  for (int kn = 0; kn < op.ntn; ++kn)
+    for (int c = 0; c < m; ++c) {
+      double s = 0;
+      for (int e = op.rowBeg[kn]; e < op.rowBeg[kn + 1]; ++e) {
+        const int k = op.colK[e];
+        s += op.wgt[e]*(uo[m*k + c] + (g[m*k + c], op.dKT[e]));
+      }
+      u[m*kn + c] = s;
+    }
+}
+
+// ---- remapP0 for surface meshes (meshS): the same operator (RemapP0Op< R3 >, 3 vertices per cell)
+//   the slopes in the tangent plane of each old triangle (least squares on the barycentres of the triangles which
+//   share a vertex, projected on its plane; limited at its 3 vertices); the intersections: each old triangle near a
+//   new triangle K (bounding boxes, normals at less than 60 degrees) is projected on the plane of K and clipped by K in
+//   this plane (RemapTriInter); on a curved surface the 2 meshes are not on the same discrete surface: each old
+//   triangle T gives all its mass |T| u_T to the new triangles, in proportion of the areas of the pieces, and the slope
+//   term is centred on T (its weighted sum is 0): the mass int u dA is conserved exactly; a constant is kept up to the
+//   difference of the 2 discrete surfaces
+static RemapP0Op3 *RemapP0BuildS(const MeshS &Tho, const MeshS &Th) {
+  RemapP0Op3 *op = new RemapP0Op3;
+  const int nto = Tho.nt;
+  op->nto = nto; op->ntn = Th.nt; op->nvk = 3;
+  KN< int > vbeg, vtri;
+  RemapCellsAroundVertices(Tho, 3, vbeg, vtri);
+  KN< R3 > G(nto), N(nto), E1(nto), E2(nto);// the barycentres, the unit normals and a basis of the planes
+  for (int k = 0; k < nto; ++k) {
+    R3 P0(Tho[k][0]), P1(Tho[k][1]), P2(Tho[k][2]);
+    G[k] = (P0 + P1 + P2)/3.;
+    R3 n = (P1 - P0) ^ (P2 - P0);
+    N[k] = n/max(n.norme( ), 1e-300);
+    R3 e1 = P1 - P0;
+    E1[k] = e1/max(e1.norme( ), 1e-300);
+    E2[k] = N[k] ^ E1[k];
+  }
+  // the coefficients of the slopes (2x2 least squares in the tangent plane) and the vertices minus the barycentre
+  KN< int > mark(nto);
+  mark = -1;
+  vector< int > nb;
+  op->nbBeg.push_back(0);
+  for (int k = 0; k < nto; ++k) {
+    nb.clear( );
+    mark[k] = k;
+    for (int l = 0; l < 3; ++l) {
+      int i = Tho(k, l);
+      for (int p = vbeg[i]; p < vbeg[i + 1]; ++p) if (mark[vtri[p]] != k) { mark[vtri[p]] = k; nb.push_back(vtri[p]); }
+    }
+    double m11 = 0, m12 = 0, m22 = 0;
+    for (size_t q = 0; q < nb.size( ); ++q) {
+      R3 d3 = G[nb[q]] - G[k];
+      double dx = (d3, E1[k]), dy = (d3, E2[k]), w = 1./max(dx*dx + dy*dy, 1e-300);
+      m11 += w*dx*dx; m12 += w*dx*dy; m22 += w*dy*dy;
+    }
+    double dt = m11*m22 - m12*m12;
+    if (nb.size( ) >= 2 && dt > 1e-12*(m11 + m22)*(m11 + m22))// otherwise no slope
+      for (size_t q = 0; q < nb.size( ); ++q) {
+        R3 d3 = G[nb[q]] - G[k];
+        double dx = (d3, E1[k]), dy = (d3, E2[k]), w = 1./max(dx*dx + dy*dy, 1e-300);
+        op->nbIdx.push_back(nb[q]);
+        op->nbC.push_back(((m22*dx - m12*dy)*w/dt)*E1[k] + ((m11*dy - m12*dx)*w/dt)*E2[k]);
+      }
+    op->nbBeg.push_back(op->nbIdx.size( ));
+    for (int l = 0; l < 3; ++l) op->vOff.push_back(R3(Tho[k][l]) - G[k]);
+  }
+  // a grid of buckets on the bounding boxes of the old triangles (widened by a margin: the 2 surfaces differ)
+  double bmin[3] = {1e300, 1e300, 1e300}, bmax[3] = {-1e300, -1e300, -1e300}, hmaxo = 0;
+  vector< double > obox(6*max(nto, 1));
+  for (int k = 0; k < nto; ++k) {
+    double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+    for (int l = 0; l < 3; ++l) {
+      R3 P(Tho[k][l]);
+      for (int d = 0; d < 3; ++d) { lo[d] = min(lo[d], P[d]); hi[d] = max(hi[d], P[d]); }
+      hmaxo = max(hmaxo, (R3(Tho[k][(l + 1)%3]) - P).norme( ));
+    }
+    for (int d = 0; d < 3; ++d) { obox[6*k + 2*d] = lo[d]; obox[6*k + 2*d + 1] = hi[d]; bmin[d] = min(bmin[d], lo[d]); bmax[d] = max(bmax[d], hi[d]); }
+  }
+  const double margin = 0.25*hmaxo;// the distance between the 2 discrete surfaces is much smaller than the triangles
+  for (int d = 0; d < 3; ++d) { bmin[d] -= margin; bmax[d] += margin; }
+  const int ng = max(1, int(cbrt(double(max(nto, 1)))));
+  double hg[3];
+  for (int d = 0; d < 3; ++d) hg[d] = max(bmax[d] - bmin[d], 1e-300)/ng;
+  auto cell = [&](double x, int d) { return min(ng - 1, max(0, int((x - bmin[d])/hg[d]))); };
+  vector< vector< int > > bucket(ng*ng*ng);
+  for (int k = 0; k < nto; ++k) {
+    int i0[3], i1[3];
+    for (int d = 0; d < 3; ++d) { i0[d] = cell(obox[6*k + 2*d] - margin, d); i1[d] = cell(obox[6*k + 2*d + 1] + margin, d); }
+    for (int i = i0[0]; i <= i1[0]; ++i) for (int j = i0[1]; j <= i1[1]; ++j) for (int l = i0[2]; l <= i1[2]; ++l) bucket[i + ng*(j + ng*l)].push_back(k);
+  }
+  // the pieces: per new triangle, the old triangles met, the areas of the pieces and their centroids minus G_T
+  vector< int > seen(nto, -1);
+  vector< double > area;// the area of each piece (< 0: the nearest old triangle, K not covered)
+  op->rowBeg.push_back(0);
+  for (int kn = 0; kn < Th.nt; ++kn) {
+    R3 A0(Th[kn][0]), A1(Th[kn][1]), A2(Th[kn][2]);
+    R3 nK = (A1 - A0) ^ (A2 - A0);
+    nK = nK/max(nK.norme( ), 1e-300);
+    R3 f1 = A1 - A0;
+    f1 = f1/max(f1.norme( ), 1e-300);
+    R3 f2 = nK ^ f1;
+    R2 A[3] = {R2(0., 0.), R2((A1 - A0, f1), (A1 - A0, f2)), R2((A2 - A0, f1), (A2 - A0, f2))};// counterclockwise
+    double lo[3], hi[3];
+    for (int d = 0; d < 3; ++d) {
+      lo[d] = min(A0[d], min(A1[d], A2[d])) - margin; hi[d] = max(A0[d], max(A1[d], A2[d])) + margin;
+    }
+    int i0[3], i1[3];
+    for (int d = 0; d < 3; ++d) { i0[d] = cell(lo[d], d); i1[d] = cell(hi[d], d); }
+    size_t row0 = op->colK.size( );
+    for (int i = i0[0]; i <= i1[0]; ++i)
+      for (int j = i0[1]; j <= i1[1]; ++j)
+        for (int l = i0[2]; l <= i1[2]; ++l)
+          for (int k : bucket[i + ng*(j + ng*l)]) {
+            if (seen[k] == kn) continue;
+            seen[k] = kn;
+            const double *b = &obox[6*k];
+            if (b[1] < lo[0] || b[0] > hi[0] || b[3] < lo[1] || b[2] > hi[1] || b[5] < lo[2] || b[4] > hi[2]) continue;
+            if ((nK, N[k]) < 0.5) continue;// not the same part of the surface
+            R2 B[3];
+            for (int m = 0; m < 3; ++m) { R3 P = R3(Tho[k][m]) - A0; B[m] = R2((P, f1), (P, f2)); }
+            if (det(B[0], B[1], B[2]) < 0) swap(B[1], B[2]);
+            R2 C;
+            double a = RemapTriInter(A, B, C);
+            if (a <= 0) continue;
+            op->colK.push_back(k); area.push_back(a); op->dKT.push_back(A0 + C.x*f1 + C.y*f2 - G[k]);
+          }
+    if (op->colK.size( ) == row0) {// K not covered: the nearest old triangle
+      R3 Gk = (A0 + A1 + A2)/3.;
+      int kb = 0;
+      double db = 1e300;
+      for (int k = 0; k < nto; ++k) { double d = (G[k] - Gk).norme2( ); if (d < db) { db = d; kb = k; } }
+      op->colK.push_back(kb); area.push_back(-1.); op->dKT.push_back(R3(0., 0., 0.));
+    }
+    op->rowBeg.push_back(op->colK.size( ));
+  }
+  // each old triangle gives all its mass: the weights frac_KT |T|/|K| (frac_KT: the part of the pieces of T), the
+  // slope terms centred on T
+  vector< double > sumA(nto, 0.);
+  vector< R3 > sumD(nto, R3(0., 0., 0.));
+  for (size_t e = 0; e < area.size( ); ++e)
+    if (area[e] > 0) { sumA[op->colK[e]] += area[e]; sumD[op->colK[e]] += area[e]*op->dKT[e]; }
+  op->wgt.resize(area.size( ));
+  for (int kn = 0; kn < Th.nt; ++kn) {
+    const double vK = Th[kn].mesure( );
+    for (int e = op->rowBeg[kn]; e < op->rowBeg[kn + 1]; ++e) {
+      const int k = op->colK[e];
+      if (area[e] < 0) { op->wgt[e] = 1.; continue; }
+      op->wgt[e] = area[e]/sumA[k]*Tho[k].mesure( )/vK;
+      op->dKT[e] = op->dKT[e] - sumD[k]/sumA[k];
+    }
+  }
+  return op;
+}
+static double RemapP0S(const MeshS *const &pTho, KN_< double > const &uo, const MeshS *const &pTh, KN< double > *const &pu) {
+  if (!pTho || !pTh) ExecError("remapP0: a meshS is not defined");
+  RemapP0Op3 *op = RemapP0BuildS(*pTho, *pTh);
+  RemapP0ApplyOp(*op, uo, *pu, vector< int >( ));
+  delete op;
   return 0.;
 }
+
+// remapP0(Tho, uo[], Th, u[]) (2d, 3d): built, applied once, freed
 static double RemapP02d(const Mesh *const &pTho, KN_< double > const &uo, const Mesh *const &pTh, KN< double > *const &pu) {
   if (!pTho || !pTh) ExecError("remapP0: a mesh is not defined");
-  return RemapP02dK(*pTho, uo, *pTh, *pu);
+  RemapP0Op2 *op = RemapP0Build2(*pTho, *pTh);
+  RemapP0ApplyOp(*op, uo, *pu, vector< int >( ));
+  delete op;
+  return 0.;
+}
+static double RemapP03d(const Mesh3 *const &pTho, KN_< double > const &uo, const Mesh3 *const &pTh, KN< double > *const &pu) {
+  if (!pTho || !pTh) ExecError("remapP0: a mesh3 is not defined");
+  RemapP0Op3 *op = RemapP0Build3(*pTho, *pTh);
+  RemapP0ApplyOp(*op, uo, *pu, vector< int >( ));
+  delete op;
+  return 0.;
+}
+// the operators of remapP0Build, by their number
+struct RemapP0OpAny {
+  RemapP0Op2 *o2;
+  RemapP0Op3 *o3;
+  RemapP0OpL *oL;
+};
+static map< long, RemapP0OpAny > remapP0Ops;
+static long remapP0OpCount = 0;
+static void RemapP0OpFree(long R) {
+  auto it = remapP0Ops.find(R);
+  if (it == remapP0Ops.end( )) return;
+  delete it->second.o2;
+  delete it->second.o3;
+  delete it->second.oL;
+  remapP0Ops.erase(it);
+}
+static long RemapP0Build2d(const Mesh *const &pTho, const Mesh *const &pTh, long *const &pR) {
+  if (!pTho || !pTh) ExecError("remapP0Build: a mesh is not defined");
+  RemapP0OpFree(*pR);
+  long R = ++remapP0OpCount;
+  remapP0Ops[R] = RemapP0OpAny{RemapP0Build2(*pTho, *pTh), nullptr, nullptr};
+  *pR = R;
+  return R;
+}
+static long RemapP0BuildSd(const MeshS *const &pTho, const MeshS *const &pTh, long *const &pR) {
+  if (!pTho || !pTh) ExecError("remapP0Build: a meshS is not defined");
+  RemapP0OpFree(*pR);
+  long R = ++remapP0OpCount;
+  remapP0Ops[R] = RemapP0OpAny{nullptr, RemapP0BuildS(*pTho, *pTh), nullptr};// the same operator type as in 3d
+  *pR = R;
+  return R;
+}
+static long RemapP0Build3d(const Mesh3 *const &pTho, const Mesh3 *const &pTh, long *const &pR) {
+  if (!pTho || !pTh) ExecError("remapP0Build: a mesh3 is not defined");
+  RemapP0OpFree(*pR);
+  long R = ++remapP0OpCount;
+  remapP0Ops[R] = RemapP0OpAny{nullptr, RemapP0Build3(*pTho, *pTh), nullptr};
+  *pR = R;
+  return R;
+}
+static long RemapP0BuildLd(const MeshL *const &pTho, const MeshL *const &pTh, long *const &pR) {
+  if (!pTho || !pTh) ExecError("remapP0Build: a meshL is not defined");
+  RemapP0OpFree(*pR);
+  long R = ++remapP0OpCount;
+  remapP0Ops[R] = RemapP0OpAny{nullptr, nullptr, RemapP0BuildL(*pTho, *pTh)};
+  *pR = R;
+  return R;
+}
+static void RemapP0OpApplyR(long R, KN_< double > const &uo, KN< double > &u, const vector< int > &groups) {
+  auto it = remapP0Ops.find(R);
+  if (it == remapP0Ops.end( )) ExecError("remapP0Apply: unknown operator (remapP0Build first)");
+  if (it->second.o2) RemapP0ApplyOp(*it->second.o2, uo, u, groups);
+  else if (it->second.o3) RemapP0ApplyOp(*it->second.o3, uo, u, groups);
+  else RemapP0ApplyOpL(*it->second.oL, uo, u, groups);
+}
+static long RemapP0Apply(long const &R, KN_< double > const &uo, KN< double > *const &pu) {
+  RemapP0OpApplyR(R, uo, *pu, vector< int >( ));
+  return 0;
+}
+static long RemapP0ApplyG(long const &R, KN_< double > const &uo, KN< double > *const &pu, KN_< long > const &groups) {
+  vector< int > g(groups.N( ));
+  for (int i = 0; i < groups.N( ); ++i) g[i] = groups[i];
+  RemapP0OpApplyR(R, uo, *pu, g);
+  return 0;
+}
+static long RemapP0Free(long *const &pR) {
+  RemapP0OpFree(*pR);
+  *pR = 0;
+  return 0;
 }
 
 // ============================================================================================================
@@ -10785,6 +11327,15 @@ static void Load_Init_msh3( ) {
   Global.Add("adaptmesh", "(", new OneOperatorCode< AdaptationL >);// adaptmesh of a meshL (1D)
   Global.Add("remapP0", "(", new OneOperator4_< double, const MeshL *const, KN_< double >, const MeshL *const, KN< double > * >(RemapP0L));// remapP0(Tho, uo[], Th, u[])
   Global.Add("remapP0", "(", new OneOperator4_< double, const Mesh *const, KN_< double >, const Mesh *const, KN< double > * >(RemapP02d));// 2d meshes
+  Global.Add("remapP0", "(", new OneOperator4_< double, const Mesh3 *const, KN_< double >, const Mesh3 *const, KN< double > * >(RemapP03d));// 3d meshes
+  Global.Add("remapP0Build", "(", new OneOperator3_< long, const Mesh *const, const Mesh *const, long * >(RemapP0Build2d));// remapP0Build(Tho, Th, R)
+  Global.Add("remapP0Build", "(", new OneOperator3_< long, const Mesh3 *const, const Mesh3 *const, long * >(RemapP0Build3d));
+  Global.Add("remapP0Build", "(", new OneOperator3_< long, const MeshL *const, const MeshL *const, long * >(RemapP0BuildLd));
+  Global.Add("remapP0", "(", new OneOperator4_< double, const MeshS *const, KN_< double >, const MeshS *const, KN< double > * >(RemapP0S));// surface meshes
+  Global.Add("remapP0Build", "(", new OneOperator3_< long, const MeshS *const, const MeshS *const, long * >(RemapP0BuildSd));
+  Global.Add("remapP0Apply", "(", new OneOperator3_< long, long, KN_< double >, KN< double > * >(RemapP0Apply));// remapP0Apply(R, uo[], u[])
+  Global.Add("remapP0Apply", "(", new OneOperator4_< long, long, KN_< double >, KN< double > *, KN_< long > >(RemapP0ApplyG));// + groups
+  Global.Add("remapP0Free", "(", new OneOperator1_< long, long * >(RemapP0Free));
   Global.Add("remapP1", "(", new OneOperator4_< double, const MeshL *const, KN_< double >, const MeshL *const, KN< double > * >(RemapP1L));// the P1 unknowns of the dual mesh: meshL
   Global.Add("remapP1", "(", new OneOperator4_< double, const Mesh *const, KN_< double >, const Mesh *const, KN< double > * >(RemapP12d));// 2d meshes (dual of F. Bouchut)
   Global.Add("remapP1FE", "(", new OneOperator4_< double, const Mesh *const, KN_< double >, const Mesh *const, KN< double > * >(RemapP1FE2d));// 2d, median dual: int u conserved

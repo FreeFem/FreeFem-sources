@@ -1,11 +1,11 @@
-// advection in 1D (meshL) by finite volumes with a periodic boundary condition: u_t + (V u)_x = 0 on [0,4], V = 1
-//   a gaussian exp(-((x-1)/0.3)^2), P0 unknown, the endpoints x = 0 and x = 4 glued by periodic=[[1],[2]]
-//   (the fespace syntax on a meshL: the labels of the 2 endpoints), MUSCL scheme (order 2) and Heun in time
-//   at t = 4 (one turn) the gaussian is back at its initial position
-//   at the end: the mass (conserved) and the L2 error with respect to the exact solution
-//   every nadapt iterations: Th = adaptmesh(Th, u, up, V1, ...) on the P0 functions, then u, V1 and uBC
-//   transferred to the new mesh by remapP0 (mass conserved, no new extremum); fvscheme rebuilds itself
-//   at the end: the L2 error with respect to the exact solution
+// advection in 1D (meshL) by finite volumes, periodic, with mesh adaptation: u_t + (V u)_x = 0 on [0,4], V = 1,
+//   up to t = 4 (one turn: the solution is back to the initial data)
+//   data: a periodic gaussian exp(-((x-1)/0.3)^2); the endpoints x = 0 and x = 4 glued by
+//   fvscheme(..., periodic=[[1],[2]]) (the fespace syntax on a meshL: the labels of the 2 endpoints)
+//   scheme: P0 unknown, MUSCL (order 2) and Heun in time
+//   adaptation (every nadapt iterations): Th = adaptmesh(Th, u, up, V1, ...) on the P0 functions, then u, V1 and uBC
+//   transferred by remapP0 (mass conserved, no new extremum); fvscheme rebuilds itself
+//   at the end: the mass and the L2 error with respect to the exact solution
 // options: -adapt (1, or 0: fixed mesh), -n (200), -nadapt (20), -err (0.002), -hmin (0.002), -hmax (0.2),
 //          -ratio (1.5), -ordre (2 or 1), -nw: no plot
 include "getARGV.idp"
@@ -35,9 +35,12 @@ for (it = 0; t < Tf - 1e-10; it++) {
     Pho uo = u, V1o = V1, uBCo = uBC;
     Th = adaptmesh(Th, u, up, V1, err=erru, hmin=hmin, hmax=hmax, ratio=ratio, verbosity=0);
     u = 0; V1 = 0; uBC = 0;                 // on the new mesh
-    remapP0(Tho, uo[], Th, u[]);            // limited affine reconstruction, mass conserved
-    remapP0(Tho, V1o[], Th, V1[]);
-    remapP0(Tho, uBCo[], Th, uBC[]);
+    int Rmap = 0;
+    remapP0Build(Tho, Th, Rmap);            // the transfer operator: the geometry once
+    remapP0Apply(Rmap, uo[], u[]);          // limited affine reconstruction, mass conserved
+    remapP0Apply(Rmap, V1o[], V1[]);
+    remapP0Apply(Rmap, uBCo[], uBC[]);
+    remapP0Free(Rmap);
     ur = 0; up = 0;
     nbad++;
   }

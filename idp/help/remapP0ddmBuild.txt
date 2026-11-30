@@ -1,0 +1,34 @@
+remapP0ddmBuild(Tho, Do[], Th, R), remapP0ddmApply(R, uo[], u[] [, groups]),
+remapP0ddmFree(R) : remapP0ddm split in 2 parts (load "adaptmesh_ddm", MPI),
+  to transfer several fields between the same distributed meshes (mesh,
+  mesh3, meshS) at the cost of one; meshS: remapP0ddmBuild(Tho, Do[], Th,
+  Dn[], R), Dn the partition of unity of the new mesh (see
+  help("remapP0ddm")):
+  remapP0ddmBuild(Tho, Do[], Th, R): computed once: the coefficients of the
+    slopes of the owned old cells (Do = 1 on the cells of Tho owned by this
+    process, the partition of unity A.D of a P0), the lists of the old cells
+    sent to each process, the exact intersections with the cells of the new
+    local mesh Th; R: an int, the number of the operator (a new
+    remapP0ddmBuild on the same R frees the former one).
+  remapP0ddmApply(R, uo[], u[]): the transfer of uo (P0 on Tho, also on its
+    overlap, or m components [P0,...,P0]): the limited slopes, the exchange
+    of the values and slopes with the fixed lists, the products; the same
+    result as remapP0ddm(Tho, uo[], Do[], Th, u[]). u[] is resized.
+  remapP0ddmApply(R, uo[], u[], groups): groups = the numbers of
+    consecutive components sharing a limiter (int[int]; default: all the m
+    components together, as remapP0ddm). Ex. [H,Hu,Hv,zb]: one group of 4
+    keeps the lake at rest H + zb.
+  remapP0ddmFree(R): frees the operator R.
+  Why R is an int: the operator (intersections, exchange lists, slope
+    coefficients) is a C++ object kept by the plugin in a table; R is only
+    its number in that table (as remapP0Build, see help("remapP0Build")),
+    so no new type is needed in the language. Consequences: free it with
+    remapP0ddmFree(R) (else it stays in memory until the end; a new
+    remapP0ddmBuild on the same R frees the former one, so a loop of
+    adaptations does not accumulate operators); an unknown number gives
+    the error "unknown operator" at run time.
+  Example: DmeshReconstruct(ThNew);
+           int R = 0; remapP0ddmBuild(Th, D[], ThNew, R);
+           real[int] un(1), vn(1);
+           remapP0ddmApply(R, u[], un); remapP0ddmApply(R, V1[], vn);
+           remapP0ddmFree(R);
