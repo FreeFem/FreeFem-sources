@@ -6,7 +6,7 @@
    finite volume method, MUSCL scheme for second order in space, Heun scheme for second order in time
    depth 1, gr = 1: the speed of the waves is sqrt(H) = sqrt(1+eta), as in freevol_bbm2d_circle.edp
    wall on the circle; plot of eta = H+zb-1 with the plot of FreeFem
-   options: -R (radius), -h (size of the cells), -x0 (center of the hump), -Tf, -ordre (1 or 2),
+   options: -R (radius), -h (size of the cells), -x0 (center of the hump), -Tf, -order (1 or 2),
             -nf (numflux), -lim (limiter), -sym (1: mesh symmetric in y as in freevol_bbm2d_circle.edp,
             0: buildmesh of the circle)
 
@@ -15,7 +15,7 @@ include "getARGV.idp"
 real s0=clock();
 
 real R=getARGV("-R",20.), hm=getARGV("-h",0.5), xg=getARGV("-x0",0.), Tf=getARGV("-Tf",40.);
-int mtordre=getARGV("-ordre",2), nfl=getARGV("-nf",0), lim=getARGV("-lim",1), sym=getARGV("-sym",1);
+int mtorder=getARGV("-order",2), nfl=getARGV("-nf",0), lim=getARGV("-lim",1), sym=getARGV("-sym",1);
 real gr=1.;
 mesh Th;
 if (sym) {// a mesh symmetric in y: the half disk y > 0, its mirror image, glued along the diameter
@@ -45,7 +45,7 @@ int[int] labBC=[1,2];// wall on the circle
 real[int] viso(31); for(int i=0;i<31;i++) viso[i]=-0.05+0.15*i/30.;// the same colors for all the plots
 
 real[int] params=[gr];//sets the value of gravity
-fvscheme FV([H,Hu,Hv,zb],order=mtordre,eq="swtopo",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+fvscheme FV([H,Hu,Hv,zb],order=mtorder,eq="swtopo",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
 
 real m0=int2d(Th)(H);
 int iter=0;
@@ -56,8 +56,8 @@ for(t=0.; t<Tf-1.e-10; iter++){// TIME LOOP
         plot(eta,fill=1,value=1,viso=viso,dim=3,cmm="eta at t="+t+", dt="+dt,wait=1);
         ntdraw++;
     }
-    if (mtordre==2) Hp[]=H[];
-    for (int lmt=1;lmt<=mtordre;lmt++) {// internal time loop for second order in time
+    if (mtorder==2) Hp[]=H[];
+    for (int lmt=1;lmt<=mtorder;lmt++) {// internal time loop for second order in time
      dtsub = fluxupdate(FV,[H,Hu,Hv,zb],[Hr,Hur,Hvr,zbr],[HBC,HuBC,HvBC,zbBC]);
      if (lmt==1) {
       dt=dtsub*CFL;

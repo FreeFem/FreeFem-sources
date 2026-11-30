@@ -887,7 +887,9 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
 // parmmgs(Th, u [, v, ...], ...): parallel adaptation of a DISTRIBUTED surface mesh (meshS) by mmgs (ParMmg treats
 // only tetrahedral meshes); the same principle as the distributed mode of adaptmeshddm (adaptmesh_ddm.cpp)
 //   Th: the local mesh of each process WITHOUT overlap, the interfaces between the processes: boundary edges of
-//     label -111111 (trunc(Th, Dunity > 0.5, label = -111111)); u, v, ...: functions or expressions on Th
+//     label -111111 (trunc(Th, Dunity > 0.5, label = -111111)); or, with owned= (the P0 partition of unity, as
+//     adaptmeshddm), the local mesh WITH overlap: the owned part taken by the plugin (OwnedPart), the metric computed
+//     on the whole local mesh; u, v, ...: functions or expressions on Th
 //   the metric: as mmgs(Th, u, ...) (mshmetS.hpp, the hessian in the tangent planes, isotropic), the error relative to
 //     the global scale of each solution, the same size at an interface vertex on all its processes (the smallest)
 //   pass 1: each process remeshes its part by mmgs, the interface edges required (frozen), the metric interpolated
@@ -1194,6 +1196,36 @@ static void BandComponents(const SPiece &P, const std::vector< char > &act, MPI_
   tgt.assign(nt, -1);
   for (int k = 0; k < nt; ++k) if (act[k]) tgt[k] = assign[root(comp[k] + off[rank])];
 }
+// owned=: the part of the local mesh (with overlap) owned by this process, as trunc(Th, owned > 0.5, label = -111111):
+// the triangles of value > 0.5, the edges of the user on them, the other edges of the boundary of the part (the
+// interfaces with the other processes) of label -111111; vmap: the vertex of P -> the vertex of the part (-1: removed)
+static void OwnedPart(SPiece &P, const KN< double > &own, std::vector< int > &vmap) {
+  SPiece Q;
+  vmap.assign(P.nv( ), -1);
+  std::map< EKey, int > cnt;// the edges of the owned triangles: the number of their triangles
+  for (int k = 0; k < P.nt( ); ++k) {
+    if (own[k] <= 0.5) continue;
+    int w[3];
+    for (int j = 0; j < 3; ++j) {
+      int v = P.tri[3*k + j];
+      if (vmap[v] < 0) vmap[v] = Q.addv(P.xyz[v], P.vlab[v], P.met[v]);
+      w[j] = vmap[v];
+      Q.tri.push_back(w[j]);
+    }
+    Q.tlab.push_back(P.tlab[k]);
+    for (int j = 0; j < 3; ++j) cnt[Ek(w[j], w[(j + 1)%3])]++;
+  }
+  std::set< EKey > kept;
+  for (int i = 0; i < (int)P.blab.size( ); ++i) {// the edges of the user (not the old interfaces) on the owned triangles
+    if (P.blab[i] == fake) continue;
+    int a = vmap[P.bed[2*i]], b = vmap[P.bed[2*i + 1]];
+    if (a < 0 || b < 0 || !cnt.count(Ek(a, b)) || !kept.insert(Ek(a, b)).second) continue;
+    Q.bed.push_back(a); Q.bed.push_back(b); Q.blab.push_back(P.blab[i]);
+  }
+  for (const auto &c : cnt)// the boundary of the part: the interfaces
+    if (c.second == 1 && !kept.count(c.first)) { Q.bed.push_back(c.first.first); Q.bed.push_back(c.first.second); Q.blab.push_back(fake); }
+  P = Q;
+}
 }// namespace ParMmgS
 
 class parmmgs_Op : public E_F0mps {
@@ -1201,7 +1233,7 @@ class parmmgs_Op : public E_F0mps {
   Expression eTh;
   std::vector< Expression > sol;// the solutions which give the metric (their components)
   std::vector< int > grp;// grp[k]: the solution of the component k (a vector: one solution, as adaptmesh)
-  static const int n_name_param = 15;
+  static const int n_name_param = 16;
   static basicAC_F0::name_and_type name_param[];
   Expression nargs[n_name_param];
   double arg(int i, Stack stack, double a) const { return nargs[i] ? GetAny< double >((*nargs[i])(stack)) : a; }
@@ -1235,7 +1267,8 @@ basicAC_F0::name_and_type parmmgs_Op::name_param[] = {
 {"nblayer"           , &typeid(long)},/*!< [n], the number of layers of the bands (4) */
 {"periodic"          , &typeid(KN<long>*)},/*!< [val], labels of the periodic boundaries: frozen, the cells near them on process 0 */
 {"periodicLayers"    , &typeid(long)},/*!< [n], with periodic=: the number of layers of cells kept on process 0 (the overlap, 2) */
-{"angle"             , &typeid(bool)}/*!< [0/1], the angle detection (ridges) of mmgs (0: off) */
+{"angle"             , &typeid(bool)},/*!< [0/1], the angle detection (ridges) of mmgs (0: off) */
+{"owned"             , &typeid(KN< double > *)}/*!< P0 on Th (the partition of unity): Th with overlap, the part > 0.5 adapted */
 };
 class parmmgs_ff : public OneOperator {
  public:
@@ -1276,6 +1309,12 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
     zero = 0.;
     FromMeshS(Th, zero, P);
   }
+  std::vector< int > vmap;// owned=: the vertex of Th -> the vertex of the owned part (-1: not in it)
+  if (nargs[15]) {
+    const KN< double > &own = *GetAny< KN< double > * >((*nargs[15])(stack));
+    if (own.N( ) != Th.nt) ExecError("parmmgs: owned= must be P0 on Th (the partition of unity A.D)");
+    OwnedPart(P, own, vmap);
+  }
   {// the interfaces (-111111 on the boundary of the part): frozen (labi); the edges -111111 inside the part (left by
     // trunc, change(rmInternalEdges=) is not implemented for a meshS): removed
     std::map< EKey, int > cnt;
@@ -1311,7 +1350,8 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
     if (metsol.N( ) != Th.nv) ExecError("parmmgs: metric= must be a size per vertex (isotropic)");
   }
   else ExecError("parmmgs: give solutions or metric=");
-  for (int i = 0; i < P.nv( ); ++i) P.met[i] = metsol[i];
+  if (vmap.size( )) { for (int i = 0; i < Th.nv; ++i) if (vmap[i] >= 0) P.met[vmap[i]] = metsol[i];}
+  else for (int i = 0; i < P.nv( ); ++i) P.met[i] = metsol[i];
   SyncInterfaceSizes(P, labi, comm, tol);// the same size at an interface vertex on all its processes
   if (verbosity > 1) cout << "  -- parmmgs rank " << rank << ": metric, " << P.nt( ) << " triangles, " << P.blab.size( ) << " edges" << endl;
   RemeshParams prm = {hmin, nargs[5] ? hmax : 0., arg(6, stack, 0.), arg(7, stack, 0.), arg(9, stack, -1L), arg(14, stack, false) != 0};

@@ -12,7 +12,7 @@
 //     3) W back on Th (the values at the vertices of Th1 = the values at the barycenters of Th), E += dt*W
 //   b = d = 0: W = -R exactly, the finite volume scheme alone
 //   1D: freevol_bbm1d.edp (meshL); the plots: plotFreeVol2d (the depth 1+eta above the bottom -1)
-// options: -ordre (1 or 2), -nf (numflux), -lim (limiter), -b, -d
+// options: -order (1 or 2), -nf (numflux), -lim (limiter), -b, -d
 include "getARGV.idp"
 real s0=clock();
 load "isoline"// extractborder
@@ -64,14 +64,14 @@ IFMACRO(case,Harbor)
    macro bbsw() [[-60.,-15.],[60.,15.]]//
 ENDIFMACRO
 
-int ordre=getARGV("-ordre",2), nfl=getARGV("-nf",0), lim=getARGV("-lim",1);
+int order=getARGV("-order",2), nfl=getARGV("-nf",0), lim=getARGV("-lim",1);
 real b=getARGV("-b",1./6.), d=getARGV("-d",1./6.);
 fespace Ph3(Th,[P0,P0,P0]);
 fespace Ph(Th,P0);
 Ph3 [eta,u,v]=[eta0,u0,v0], [etaBC,uBC,vBC]=[0,0,0], [Re,Ru,Rv]=[0,0,0];
 Ph3 [etap,up,vp];// for the Heun scheme
 int[int] labBC=[1,2,2,2];// walls
-fvscheme FV([eta,u,v],order=ordre,eq="bbm",labelBC=labBC,limiter=lim,numflux=nfl);
+fvscheme FV([eta,u,v],order=order,eq="bbm",labelBC=labBC,limiter=lim,numflux=nfl);
 
 // the mesh of the finite elements Th1: the vertices are the barycenters of Th (Delaunay triangulation of the
 // barycenters, then the triangles with their barycenter out of Th removed: Th may be not convex, Harbor; the

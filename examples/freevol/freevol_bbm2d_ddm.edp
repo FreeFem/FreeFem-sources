@@ -13,7 +13,7 @@
 //     2) R on Th1 (interpolation at the barycenters, exchange(dAK1,R1)), A_BBM W = -R1 (the whole system,
 //        Mm + B K, Mm = diag of the areas of the cells of Th, as freevol_bbm2d.edp), PETSc (MUMPS)
 //     3) W back on Th (interpolation at the barycenters, exchange(dAK0,W)), E += dt*W
-//   run: ff-mpirun -np 4 freevol_bbm2d_ddm.edp -wg   (options: -ordre, -nf, -lim, -b, -d, -nw: no plot)
+//   run: ff-mpirun -np 4 freevol_bbm2d_ddm.edp -wg   (options: -order, -nf, -lim, -b, -d, -nw: no plot)
 load "PETSc"// PETSc plugin
 include "macro_ddm.idp"// additional DDM functions
 macro def1(u) u// for plotMPI
@@ -70,7 +70,7 @@ IFMACRO(case,Harbor)
    macro bbsw() [[-60.,-15.],[60.,15.]]//
 ENDIFMACRO
 
-int ordre=getARGV("-ordre",2), nfl=getARGV("-nf",0), lim=getARGV("-lim",1);
+int order=getARGV("-order",2), nfl=getARGV("-nf",0), lim=getARGV("-lim",1);
 real b=getARGV("-b",1./6.), d=getARGV("-d",1./6.);
 func PK0=[P0,P0,P0];
 func PK1=[P1,P1,P1];
@@ -137,7 +137,7 @@ fespace Ph3(Th,PK0);
 Ph3 [eta,u,v]=[eta0,u0,v0], [etaBC,uBC,vBC]=[0,0,0], [Re,Ru,Rv]=[0,0,0];
 Ph3 [etap,up,vp];// for the Heun scheme
 int[int] labBC=[1,2,2,2];// walls (the interfaces, label -111111: Neumann, the default)
-fvscheme FV([eta,u,v],order=ordre,eq="bbm",labelBC=labBC,limiter=lim,numflux=nfl);
+fvscheme FV([eta,u,v],order=order,eq="bbm",labelBC=labBC,limiter=lim,numflux=nfl);
 Ph3 [D0,D0B,D0C]; D0[]=dAK0.D;// the partition of unity on Th (for the global integrals)
 
 // the finite element part on Th1: (Mm + b K) W = -Mm R1, K the P1 stiffness matrix on Th1, Mm the mass matrix

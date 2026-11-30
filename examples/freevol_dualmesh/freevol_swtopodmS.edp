@@ -23,13 +23,13 @@
 //                refocuses at the south pole around t = pi; the maximum of H in the southern hemisphere is printed
 //   Tide       : the tide: an ocean at rest (H = 1), Coriolis (Om = 2) and the attraction of the Moon (eps = 0.01),
 //                over one day (Tf = 2 pi/Om): the two tidal bulges follow the Moon
-// options: -n (10: Sphere20(1, n), 20 n^2 triangles), -ordre (2 or 1), -Tf, -Om (rotation, Coriolis),
+// options: -n (10: Sphere20(1, n), 20 n^2 triangles), -order (2 or 1), -Tf, -Om (rotation, Coriolis),
 //          -eps (tide), -nw: no plot; Coriolis and the tide can be added to all cases
 load "msh3"
 include "MeshSurface.idp"
 include "getARGV.idp"
 macro case() Tide//
-int nn = getARGV("-n", 10), ordre = getARGV("-ordre", 2);
+int nn = getARGV("-n", 10), order = getARGV("-order", 2);
 real Tf = getARGV("-Tf", 1.);
 meshS Th = Sphere20(1., nn, 1, 0);         // the sphere of radius 1, without boundary
 meshdualS Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes of the scheme
@@ -87,7 +87,7 @@ if (Om != 0 || epst != 0) {
 EndMacro
 Vh H0 = H, Hp, Hup, Hvp, Hwp, Hr=0, Hur=0, Hvr=0, Hwr=0, zbr=0, HBC=0, HuBC=0, HvBC=0, HwBC=0, zbBC=0;
 real[int] params = [gr];
-fvscheme FV([H,Hu,Hv,Hw,zb], eq="swtopodm", parameters=params, order=ordre);
+fvscheme FV([H,Hu,Hv,Hw,zb], eq="swtopodm", parameters=params, order=order);
 real mass0 = cva'*H[], t = 0, dt, dtsub, CFL = 0.5;
 real tdraw = Tf/12, tnext = tdraw;       // the plots during the computation
 Vh eta = H + zb;
@@ -114,12 +114,12 @@ for (it = 0; t < Tf - 1e-10; it++) {
 Vh q = sqrt(Hu^2+Hv^2+Hw^2);
 eta = H + zb;
 real errH = sqrt(int2d(Th)((H-H0)^2))/sqrt(int2d(Th)(H0^2));
-cout << "sphere, dual mesh, case " << casename << " (order " << ordre << ", " << Thstar.ncv << " control volumes, Om " << Om << ", eps " << epst << "): t = " << t << " , " << it << " steps"
+cout << "sphere, dual mesh, case " << casename << " (order " << order << ", " << Thstar.ncv << " control volumes, Om " << Om << ", eps " << epst << "): t = " << t << " , " << it << " steps"
      << " , mass change " << cva'*H[]-mass0 << " , max |H u| " << q[].max
      << " , H + zb in [" << eta[].min << ", " << eta[].max << "] , relative L2 deviation from H(0) " << errH << endl;
 IFMACRO(case,Wave)
- Vh Hsud = (z < 0)*H, Hnord = (z > 0)*H;
- cout << "wave: max of H in the southern hemisphere " << Hsud[].max << " , in the northern hemisphere " << Hnord[].max
+ Vh Hsouth = (z < 0)*H, Hnorth = (z > 0)*H;
+ cout << "wave: max of H in the southern hemisphere " << Hsouth[].max << " , in the northern hemisphere " << Hnorth[].max
       << " (initial bump: max " << H0[].max << ")" << endl;
 ENDIFMACRO
 IFMACRO(case,Tide)

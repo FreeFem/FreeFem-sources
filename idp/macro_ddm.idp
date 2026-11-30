@@ -1248,6 +1248,11 @@ IFMACRO(!privateDmesh#CartesianPartitioning)
                 while(1) {
                     AddLayers(VhGlobalPrivate, partPeriodic[], 1 + overlap, marker[]);
                     partPeriodic = marker > 0.001;
+                    if(partPeriodic[].min > 0.5) { /* the layers along the periodic borders cover the whole mesh (trunc would be empty) */
+                        if(mpiRank(comm) == 0)
+                            cerr << " ### ERROR: the global mesh of " << ThGlobal.nt << " elements is too coarse for the periodic BC with an overlap of " << overlap << ": the layers along the periodic borders (1 + (1 + overlap) at least) cover the whole mesh, refine it or decrease the overlap" << endl;
+                        exit(1);
+                    }
                     ThGlobalPeriodic = trunc(ThGlobal, partPeriodic < 0.999, new2old = n2oPeriodic);
                     if(ThGlobal.nt / real(ThGlobalPeriodic.nt) > mpiSize(comm) / real(mpiSize(comm) - 1))
                         break;

@@ -21,14 +21,19 @@
 # E-MAIL  : ...
 
 LOG_DRIVER = $(SHELL) $(top_srcdir)/bin/test-driver-ff
-TESTS_ENVIRONMENT = TEST_FFPP=$(TEST_FFPP) FLAGS_FFPP=-nw LIST_CONDITIONAL="$(LIST_CONDITIONAL)"
+TESTS_ENVIRONMENT = TEST_FFPP=$(TEST_FFPP) TEST_FFPPMPI=$(TEST_FFPPMPI) FLAGS_FFPP=-nw LIST_CONDITIONAL="$(LIST_CONDITIONAL)"
 
 all-local: all.edp freefem++.pref
 
-# the sequential examples of FreeVol (make check), the advection ones in freevol_advection_primal/; the parallel
-# examples *_ddm*.edp are run with ff-mpirun (not in make check); the long ones are shortened by a line
-# // PARAM -Tf ... or -nadapt ... (bin/test-driver-ff)
-TESTS = freevol_advection_primal/freevol_advection1d.edp \
+# the examples of FreeVol (make check), the advection ones in freevol_advection_primal/; the parallel examples
+# (a line // NBPROC n) are run by ff-mpirun (TEST_FFPPMPI) on n processes, only with MPI and PETSc (and ParMmg for
+# parmmg3d, parmmgs); the long ones are shortened by a line // PARAM -Tf ... or -nadapt ... (bin/test-driver-ff)
+TESTS_DDM = freevol_advection_primal/freevol_advection2d_ddm_periodic_adaptddm.edp
+
+TESTS_DDM_PARMMG = freevol_advection_primal/freevol_advection3d_ddm_periodic_adaptddm.edp \
+	freevol_advection_primal/freevol_advectionS_ddm_periodic_adaptddm.edp
+
+TESTS_SEQ = freevol_advection_primal/freevol_advection1d.edp \
 	freevol_advection_primal/freevol_advection1d_periodic_adapt.edp \
 	freevol_advection_primal/freevol_advection2d.edp \
 	freevol_advection_primal/freevol_advection2d_periodic_adapt.edp \
@@ -61,7 +66,18 @@ TESTS = freevol_advection_primal/freevol_advection1d.edp \
 	freevol_swtopoS.edp \
 	freevol_swtopoS_periodic.edp
 
-LIST_CONDITIONAL = $(TESTS)
+TESTS = $(TESTS_SEQ) $(TESTS_DDM) $(TESTS_DDM_PARMMG)
+
+if MPI
+if PETSC
+CONDITIONAL_DDM = $(TESTS_DDM)
+if PARMMG
+CONDITIONAL_DDM_PARMMG = $(TESTS_DDM_PARMMG)
+endif PARMMG
+endif PETSC
+endif MPI
+
+LIST_CONDITIONAL = $(TESTS_SEQ) $(CONDITIONAL_DDM) $(CONDITIONAL_DDM_PARMMG)
 
 EXTRA_DIST = *.edp freevol_advection_primal/*.edp all.edp
 

@@ -5,7 +5,7 @@
    finite volume method, hydrostatic reconstruction for topography
    numflux = 0 : HLL, numflux = 1 : Rusanov, numflux = 2 : HLLC
    MUSCL scheme for second order in space
-   first or second order in time (mtordre=1 or 2)
+   first or second order in time (mtorder=1 or 2)
    the 1D version of the cases of freevol_swtopo2d.edp which depend only on x
    (Dambreakdrybed, DambreakdrybedObstacle, RunupSynolakis, 3), and a lake at rest (LakeAtRest)
    the same command fvscheme as in 2D: the dimension is given by the mesh of the unknowns [H,Hu,zb]
@@ -108,7 +108,7 @@ Ph scal1,scal2;
 include "plotFreeVol.idp"
 plotFreeVol1d(Th,H,zb,{cmm="H+zb and zb at t=0",bb=bbsw,wait=0})
 
-int mtordre=2;// order of accuracy in time (1 or 2)
+int mtorder=2;// order of accuracy in time (1 or 2)
 real[int] params=[gr];//sets the value of gravity
 fvscheme FV([H,Hu,zb],order=2,eq="swtopo",labelBC=labBC,limiter=1,numflux=0,parameters=params);
 
@@ -134,8 +134,8 @@ for(t=0.; t<Tf-1.e-10; iter++){// TIME LOOP
         ntdraw++;
     }
 
-    if (mtordre==2) Hp[]=H[];
-    for (int lmt=1;lmt<=mtordre;lmt++) {// internal time loop for second order in time
+    if (mtorder==2) Hp[]=H[];
+    for (int lmt=1;lmt<=mtorder;lmt++) {// internal time loop for second order in time
      dtsub = fluxupdate(FV,[H,Hu,zb],[Hr,Hur,zbr],[HBC,HuBC,zbBC]);
      if (lmt==1) {
       dt=dtsub*CFL;

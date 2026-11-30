@@ -3,7 +3,7 @@
 //   the model is loaded by fvscheme from eq="euler" (plugin FreeVol_euler, 1D/2D/3D)
 //   options: -data dir (case 4: the directory of the exact solution rho.d, u.d, e.d)
 // parallel version (domain decomposition, PETSc) of freevol_euler2d.edp: the same cases, the same scheme
-//   the order of the scheme: macro ordre (2 or 1), it gives the overlap of the partition by createMat: 2 cells
+//   the order of the scheme: macro order (2 or 1), it gives the overlap of the partition by createMat: 2 cells
 //   for the order 2, 1 cell for the order 1 (the stencil); fvscheme on the local mesh; the interfaces (label
 //   -111111): Neumann (the default), their cells are overlap cells, set again by the exchange
 //   at each stage: the time step the min on all the processes, then exchange(A,Hr,scaled=true)
@@ -126,17 +126,17 @@ IFMACRO(TESTCASE,6)
  mesh Th=buildmesh(bndy,splitpbedge=1);
 ENDIFMACRO
 
-macro ordre()2// the order of the scheme (2 or 1): also the overlap of the partition
+macro order()2// the order of the scheme (2 or 1): also the overlap of the partition
 func PK4=[P0,P0,P0,P0];
 mesh ThG=Th;// the whole mesh (for the outputs)
 int nbe0=Th.nbe;// the boundary edges of bndy (Th1 is built on bndy, also after an adaptation)
 fespace PhG(ThG,P0);
 Mat A;
 int[int] n2o;// local cell -> global cell
-IFMACRO(ordre,2)
+IFMACRO(order,2)
 macro ThOverlap()2// EOM 2 cells for the order 2
 ENDIFMACRO
-IFMACRO(ordre,1)
+IFMACRO(order,1)
 macro ThOverlap()1// EOM 1 cell for the order 1
 ENDIFMACRO
 macro ThN2O()n2o// EOM
@@ -347,7 +347,7 @@ int adaptm=getARGV("-adapt",0), nadapt=getARGV("-nadapt",10);
 real hmesh0=ThG.hmax, erra=getARGV("-erra",0.01), hmina=getARGV("-hmin",hmesh0/8.), hmaxa=getARGV("-hmax",2.*hmesh0);
 real nbvx=getARGV("-nbvx",1.e5);
 //int[int] intparams=[-3,2];
-int mtordre=2;// order of accuracy in time (1 or 2)
+int mtorder=2;// order of accuracy in time (1 or 2)
 Ph4 [D0,D0B,D0C,D0D]; D0[]=A.D;// the partition of unity (1 on the cells of the process)
 Ph Dc=D0;
 // the local solution gathered on the whole mesh ThG (the partition of unity: each cell counted once)
@@ -417,7 +417,7 @@ if (iscos==1) {
 }
 EndMacro
 BUILDTH1
-fvscheme FV([H,Hu,Hv,E],order=ordre,eq="euler",labelBC=labBC,numflux=nfl,limiter=1,parameters=params);
+fvscheme FV([H,Hu,Hv,E],order=order,eq="euler",labelBC=labBC,numflux=nfl,limiter=1,parameters=params);
 
 int iter=0;
 real dtsub;
@@ -426,8 +426,8 @@ real plotInterval = 0.005;
 //plot(H,dim=3,fill=true,wait=0,cmm="initial density");
 
 for(t=0.; t<=Tf-1.e-10; iter++){// TIME LOOP
-   if (mtordre==2) Hp[]=H[];
-   for (int lmt=1;lmt<=mtordre;lmt++) {// internal time loop for second order in time
+   if (mtorder==2) Hp[]=H[];
+   for (int lmt=1;lmt<=mtorder;lmt++) {// internal time loop for second order in time
     //time dependent BC:
     IFMACRO(TESTCASE,2)
      //[HBC,HuBC,HvBC,EBC]=[rhoDir,rhoDir*uxDir,rhoDir*uyDir,.5*rhoDir*(uxDir^2+uyDir^2)+rhoDir*eiDir];//lent!!

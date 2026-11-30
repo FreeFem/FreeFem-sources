@@ -27,6 +27,11 @@ plot(obj1, obj2, ..., parameters) : draws in the ffglut window.
                        the communicator c (they all call plot) are gathered
                        and drawn together, e.g. comm=mpiCommWorld
     global=true        the same as comm=mpiCommWorld (global=false: local)
+  ffglut draws the pieces of a function (same kind, different meshes, with
+  overlap or not) as one function on the union of the meshes, as in
+  sequential: the elements of the overlap drawn once, no interface between
+  the processes on the boundary, S smooth over all the pieces, the
+  isosurfaces by default (3D) and the cut (c) with one curve by function.
 
   1D graph (curves [x,y] or a function on a meshL): options in cmm,
   separated by | :
@@ -34,16 +39,26 @@ plot(obj1, obj2, ..., parameters) : draws in the ffglut window.
          | xrange=a:b | yrange=a:b"   (xrange, yrange: fixed bounds of an axis)
 
   Keys in the window: ? help, enter next plot, p previous plot,
-  f fill, m mesh, v values, 3 2D/3D view, k lines/points or complex
+  f fill, m mesh (with the 3D isosurfaces: their edges, as medit), v values,
+  b black background, 3 2D/3D view, k lines/points or complex
   part, G grid, x y log scale (1D graph), s surface/isosurfaces (3D),
-  F1 cutting plane (3D), F2 move it with the mouse, F3 fix it on the object,
+  F1 cutting plane (3D, with s: the section and the isosurfaces), F2 move it
+  with the mouse, F3 fix it on the object, x X y Y turn it,
   c 2D cut: graph u(x) / u(y) below the view, < > move the line,
-  shift + drag an arbitrary segment,
+  shift + drag an arbitrary segment (shift + drag one of its ends or the
+  line to move it, < > translate it); on a meshS: c the section by a plane
+  x, y or z = const, shift + drag a segment on the surface (the graph of
+  the solution along the curve under it, shift + click removes it),
+  S a P0 function on a meshS or a mesh3 drawn smooth (default; in 3D the
+  isosurfaces with s, as medit; also the section and the 1D graph of c)
+  or by element (threshold with s),
   w PPM capture, W PNG capture, Esc quit.
   Enhanced 2D and 3D rendering (default): R on/off, C change palette
-  (turbo, viridis, cool to warm, rainbow, grey), v color bar,
-  n N fewer/more isocontours (2D) or isosurfaces (3D), o 2D isocontours
-  shown or hidden, P value of the function under the mouse (2D and 3D).
+  (turbo, viridis, cool to warm, rainbow, medit: blue to red, grey;
+  default: medit), v color bar,
+  n N fewer/more isocontours (2D) or isosurfaces (3D), o isocontours
+  shown or hidden (2D and surfaces; P0: isocontours of the means at the
+  vertices), P value of the function under the mouse (2D and 3D).
   For a ParaView rendering: include "ffparaview.idp" then paraview("u", Th, u);
 
   Examples:

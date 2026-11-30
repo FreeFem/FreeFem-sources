@@ -113,7 +113,7 @@ plotFreeVol2d(Th,H,0,{cmm="rho at t=0",wait=0})
 
 real[int] params=[gamma,kappa];//sets the exponent gamma and the coefficient kappa of the polytropic gas law
 //int[int] intparams=[-3,2];
-int mtordre=2;// order of accuracy in time (1 or 2)
+int mtorder=2;// order of accuracy in time (1 or 2)
 fvscheme FV([H,Hu,Hv],order=2,eq="igd",labelBC=labBC,limiter=1,numflux=2,parameters=params);
 
 real[int] params2=[3.,5.];
@@ -138,8 +138,8 @@ for(t=0.; t<Tf-1.e-10; iter++){// TIME LOOP
         ntdraw++;
     }
 
-    if (mtordre==2) Hp[]=H[];
-    for (int lmt=1;lmt<=mtordre;lmt++) {// internal time loop for second order in time
+    if (mtorder==2) Hp[]=H[];
+    for (int lmt=1;lmt<=mtorder;lmt++) {// internal time loop for second order in time
      //time dependent BC:
      IFMACRO(case,4)
       //[HBC,HuBC,HvBC]=[rhoexact(t),rhoexact(t)*uxexact(t),rhoexact(t)*uyexact(t)];//lent

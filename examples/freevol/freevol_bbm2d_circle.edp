@@ -13,14 +13,14 @@
 //     3) W back on Th (the values at the vertices of Th1 = the values at the barycenters of Th), E += dt*W
 //   b = d = 0: W = -R exactly, the finite volume scheme alone
 //   the solution is symmetric in y (the hump is on the x axis, the mesh Th is symmetric)
-// options: -R (radius), -h (size of the cells), -x0 (center of the hump), -Tf, -ordre, -nf, -lim, -b, -d
+// options: -R (radius), -h (size of the cells), -x0 (center of the hump), -Tf, -order, -nf, -lim, -b, -d
 include "getARGV.idp"
 real s0=clock();
 load "isoline"// extractborder
 load "Curvature"// Curve
 
 real R=getARGV("-R",20.), hm=getARGV("-h",0.2), xg=getARGV("-x0",0.), Tf=getARGV("-Tf",40.);
-int ordre=getARGV("-ordre",1), nfl=getARGV("-nf",0), lim=getARGV("-lim",1);
+int order=getARGV("-order",1), nfl=getARGV("-nf",0), lim=getARGV("-lim",1);
 real b=getARGV("-b",1./6.), d=getARGV("-d",1./6.);
 //b=0;d=0;
 // a mesh symmetric in y: the half disk y > 0, its mirror image, glued along the diameter
@@ -38,7 +38,7 @@ fespace Ph(Th,P0);
 Ph3 [eta,u,v]=[eta0,0,0], [etaBC,uBC,vBC]=[0,0,0], [Re,Ru,Rv]=[0,0,0];
 Ph3 [etap,up,vp];// for the Heun scheme
 int[int] labBC=[1,2];// wall on the circle
-fvscheme FV([eta,u,v],order=ordre,eq="bbm",labelBC=labBC,limiter=lim,numflux=nfl);
+fvscheme FV([eta,u,v],order=order,eq="bbm",labelBC=labBC,limiter=lim,numflux=nfl);
 
 // the mesh of the finite elements Th1: the vertices are the barycenters of Th (buildmesh with the border of
 // Th and the barycenters, then the triangles touching the border are removed)

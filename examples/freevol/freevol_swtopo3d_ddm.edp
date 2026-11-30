@@ -6,7 +6,7 @@
    = the barotropic gas dynamics with p = gr/2*H^2 and the potential force -gr*grad zb
    finite volume method, hydrostatic reconstruction for topography, HLL / Rusanov / HLLC
    parallel version (domain decomposition, PETSc) of freevol_swtopo3d.edp: the same cases, the same scheme;
-   the mesh is partitioned by createMat (overlap: macro ordre, 2 cells for the order 2, 1 cell for the order 1), fvscheme on the local
+   the mesh is partitioned by createMat (overlap: macro order, 2 cells for the order 2, 1 cell for the order 1), fvscheme on the local
    mesh, the interfaces (label -111111): Neumann (the default), their cells are overlap cells set again by the
    exchange; at each stage: the time step the min on all the processes, then exchange(A,Hr,scaled=true); at
    the end the solution is gathered on the whole mesh ThG (ThN2O, A.D): the outputs of freevol_swtopo3d.edp
@@ -54,14 +54,14 @@ real t,dt,CFL=.5;
 func PK=[P0,P0,P0,P0,P0];
 mesh3 ThG=Th;// the whole mesh (for the outputs)
 fespace PhG(ThG,P0);
-macro ordre()2// the order of the scheme (2 or 1): also the overlap of the partition
+macro order()2// the order of the scheme (2 or 1): also the overlap of the partition
 Mat A;
 int[int] n2o;// local cell -> global cell
 {
-   IFMACRO(ordre,2)
+   IFMACRO(order,2)
    macro ThOverlap()2// 2 cells for the order 2
    ENDIFMACRO
-   IFMACRO(ordre,1)
+   IFMACRO(order,1)
    macro ThOverlap()1// 1 cell for the order 1
    ENDIFMACRO
    macro ThN2O()n2o//
@@ -84,15 +84,15 @@ real mass0;
 { PhG HG; Ph h0l=H; gather(h0l,HG) mass0=int3d(ThG)(HG); }
 plotMPI(Th, PH, P0, def1, real, PARAMS "H+zb at t=0")
 
-int mtordre=2;// order of accuracy in time (1 or 2)
+int mtorder=2;// order of accuracy in time (1 or 2)
 real[int] params=[gr];//sets the value of gravity
-fvscheme FV([H,Hu,Hv,Hw,zb],order=ordre,eq="swtopo",labelBC=labBC,limiter=1,numflux=2,parameters=params);
+fvscheme FV([H,Hu,Hv,Hw,zb],order=order,eq="swtopo",labelBC=labBC,limiter=1,numflux=2,parameters=params);
 
 int iter=0;
 real dtsub;
 for(t=0.; t<Tf-1.e-10; iter++){// TIME LOOP
-    if (mtordre==2) Hp[]=H[];
-    for (int lmt=1;lmt<=mtordre;lmt++) {// internal time loop for second order in time
+    if (mtorder==2) Hp[]=H[];
+    for (int lmt=1;lmt<=mtorder;lmt++) {// internal time loop for second order in time
      real dtl = fluxupdate(FV,[H,Hu,Hv,Hw,zb],[Hr,Hur,Hvr,Hwr,zbr],[HBC,HuBC,HvBC,HwBC,zbBC]);
      mpiAllReduce(dtl,dtsub,mpiCommWorld,mpiMIN);
      exchange(A,Hr[],scaled=true);// the overlap cells: the values of their process

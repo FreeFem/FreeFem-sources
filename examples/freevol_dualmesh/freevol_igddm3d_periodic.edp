@@ -5,24 +5,24 @@
 //   borders (inside the control volume), U and the flux balance are the means on the class weighted by the volumes,
 //   at the order 2 the slope is the mean of the slopes and the reconstruction starts from the center of gravity of
 //   the union; the conserved quantities of the scheme are the sums |C_i| U_i (dualmeshcvarea)
-//   -cas 1: a periodic wave rho = 1+0.2 sin(...), u = constant: the mass and the momentum are conserved exactly
-//   -cas 0: a constant state: it stays constant
-// options: -cas (1), -n (6), -Tf (0.5), -ordre (2 or 1), -nw: without plot
+//   -case 1: a periodic wave rho = 1+0.2 sin(...), u = constant: the mass and the momentum are conserved exactly
+//   -case 0: a constant state: it stays constant
+// options: -case (1), -n (6), -Tf (0.5), -order (2 or 1), -nw: without plot
 load "msh3"
 include "getARGV.idp"
 real gamma = 1.4, kappa = 1., L = 1.;
-int n = getARGV("-n", 6), ordre = getARGV("-ordre", 2), cas = getARGV("-cas", 1);
+int n = getARGV("-n", 6), order = getARGV("-order", 2), testcase = getARGV("-case", 1);
 real Tf = getARGV("-Tf", 0.5), CFL = .5;
 mesh3 Th = cube(n, n, n, [L*x, L*y, L*z]); // labels 1 y=0, 2 x=L, 3 y=L, 4 x=0, 5 z=0, 6 z=L
 meshdual3 Thstar = builddualmesh(Th);   // the dual mesh
 fespace VhN(Th, [P1,P1,P1,P1]);
 fespace Vh(Th, P1);
-func rho0 = 1. + 0.2*cas*sin(2.*pi*(x+y+z)/L);
+func rho0 = 1. + 0.2*testcase*sin(2.*pi*(x+y+z)/L);
 VhN [H,Hu,Hv,Hw] = [rho0, 1.*rho0, 0.5*rho0, 0.25*rho0], [HBC,HuBC,HvBC,HwBC] = [0,0,0,0], [Hr,Hur,Hvr,Hwr] = [0,0,0,0];
 VhN [Hp,Hup,Hvp,Hwp];
 real[int] params = [gamma, kappa];
 int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];   // no effect on the periodic borders
-fvscheme FV([H,Hu,Hv,Hw], order=ordre, eq="igddm", labelBC=labBC, limiter=1, numflux=2, parameters=params,
+fvscheme FV([H,Hu,Hv,Hw], order=order, eq="igddm", labelBC=labBC, limiter=1, numflux=2, parameters=params,
             periodic=[[1,x,z],[3,x,z],[2,y,z],[4,y,z],[5,x,y],[6,x,y]]);
 real[int] cva(Thstar.ncv);
 dualmeshcvarea(cva, Thstar);
@@ -46,6 +46,6 @@ for (t = 0.; t < Tf-1.e-10; iter++) {
 rho = H; q0 = Hu; q1 = Hv; q2 = Hw; 
 real[int] drho = rho[];
 drho -= 1.;
-cout << "igddm 3D periodic (cas " << cas << ", order " << ordre << ", n = " << n << ") : t = " << t << " , " << iter << " steps" << endl;
+cout << "igddm 3D periodic (case " << testcase << ", order " << order << ", n = " << n << ") : t = " << t << " , " << iter << " steps" << endl;
 cout << "  conservation: mass " << cva'*rho[]-m0 << " , momentum " << cva'*q0[]-q00 << " " << cva'*q1[]-q10 << " " << cva'*q2[]-q20 << " , min rho " << rho[].min << " , max rho " << rho[].max << endl;
-if (cas == 0) cout << "  constant state: max |rho-1| " << drho.linfty << endl;
+if (testcase == 0) cout << "  constant state: max |rho-1| " << drho.linfty << endl;

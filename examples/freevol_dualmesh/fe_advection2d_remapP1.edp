@@ -23,7 +23,7 @@ real erru = getARGV("-err", 0.005), hmin = getARGV("-hmin", 0.01), hmax = getARG
 real Tf = 2*pi, dt = Tf/ntour;
 border C(t=0, 2*pi) { x = cos(t); y = sin(t); label = 1; }
 func u0 = exp(-((x-0.5)^2 + y^2)/0.01);
-string[int] nom = ["fixed mesh", "adaptation + interpolation u = u", "adaptation + remapP1", "adaptation + remapP1FE"];
+string[int] name = ["fixed mesh", "adaptation + interpolation u = u", "adaptation + remapP1", "adaptation + remapP1FE"];
 real[int,int] res(4, 7);
 for (int meth = 0; meth < 4; meth++) {
   mesh Th = buildmesh(C(nb));
@@ -58,12 +58,12 @@ for (int meth = 0; meth < 4; meth++) {
   real m1 = int2d(Th)(u), mc1 = cva'*u[], err = sqrt(int2d(Th, qforder=5)((u - u0)^2));
   res(meth, 0) = Th.nv; res(meth, 1) = nbad; res(meth, 2) = (m1 - m0)/m0; res(meth, 3) = (mc1 - mc0)/mc0;
   res(meth, 4) = u[].min; res(meth, 5) = u[].max; res(meth, 6) = err;
-  cout << nom[meth] << " : " << Th.nv << " vertices , " << nbad << " adaptations , relative change of int u " << res(meth, 2)
+  cout << name[meth] << " : " << Th.nv << " vertices , " << nbad << " adaptations , relative change of int u " << res(meth, 2)
        << " , relative change of sum |C_i| u_i " << res(meth, 3) << " , u in [" << u[].min << ", " << u[].max
        << "] , L2 error " << err << endl;
-  plot(u, fill=1, value=1, cmm=nom[meth] + " : u at t = 2 pi (" + Th.nv + " vertices)", wait=1);
+  plot(u, fill=1, value=1, cmm=name[meth] + " : u at t = 2 pi (" + Th.nv + " vertices)", wait=1);
 }
 cout << endl << "comparison (exact: int u and sum |C_i| u_i conserved, u in [0, 1], error 0)" << endl;
 for (int meth = 0; meth < 4; meth++)
-  cout << "  " << nom[meth] << " : change of int u " << res(meth, 2) << " , change of sum |C_i| u_i " << res(meth, 3) << " , min "
+  cout << "  " << name[meth] << " : change of int u " << res(meth, 2) << " , change of sum |C_i| u_i " << res(meth, 3) << " , min "
        << res(meth, 4) << " , max " << res(meth, 5) << " , L2 error " << res(meth, 6) << endl;

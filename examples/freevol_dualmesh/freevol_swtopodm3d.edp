@@ -60,15 +60,15 @@ IFMACRO(plotdual,0)
 plot(PH,cmm="H+zb at t=0",fill=true,value=true,wait=0);
 ENDIFMACRO
 
-int mtordre=2;// order of accuracy in time (1 or 2)
+int mtorder=2;// order of accuracy in time (1 or 2)
 real[int] params=[gr];//sets the value of gravity
 fvscheme FV([H,Hu,Hv,Hw,zb],order=2,eq="swtopodm",labelBC=labBC,limiter=1,numflux=2,parameters=params);
 
 int iter=0;
 real dtsub;
 for(t=0.; t<Tf-1.e-10; iter++){// TIME LOOP
-    if (mtordre==2) Hp[]=H[];
-    for (int lmt=1;lmt<=mtordre;lmt++) {// internal time loop for second order in time
+    if (mtorder==2) Hp[]=H[];
+    for (int lmt=1;lmt<=mtorder;lmt++) {// internal time loop for second order in time
      dtsub = fluxupdate(FV,[H,Hu,Hv,Hw,zb],[Hr,Hur,Hvr,Hwr,zbr],[HBC,HuBC,HvBC,HwBC,zbBC]);
      if (lmt==1) {
       dt=dtsub*CFL;

@@ -147,7 +147,7 @@ ENDIFMACRO
 { Ph rho=H; plotMPI(Th, rho, P0, def1, real, PARAMS "rho at t=0") }
 
 real[int] params=[gamma,kappa];//sets the exponent gamma and the coefficient kappa of the polytropic gas law
-int mtordre=2;// order of accuracy in time (1 or 2)
+int mtorder=2;// order of accuracy in time (1 or 2)
 fvscheme FV([H,Hu,Hv],order=2,eq="igd",labelBC=labBC,limiter=1,numflux=2,parameters=params);
 
 int iter=0;
@@ -158,8 +158,8 @@ for(t=0.; t<Tf-1.e-10; iter++){// TIME LOOP
         ntdraw++;
     }
 
-    if (mtordre==2) Hp[]=H[];
-    for (int lmt=1;lmt<=mtordre;lmt++) {// internal time loop for second order in time
+    if (mtorder==2) Hp[]=H[];
+    for (int lmt=1;lmt<=mtorder;lmt++) {// internal time loop for second order in time
      //time dependent BC (the local boundary: the interfaces too, Neumann, HBC not used there):
      IFMACRO(case,4)
       for(int ib=0; ib<Th.nbe; ++ib){//rapide!!

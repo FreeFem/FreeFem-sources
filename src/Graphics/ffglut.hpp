@@ -16,6 +16,7 @@ void hsvToRgb (float h, float s, float v, float & r, float & g, float & b);
 
 
 class ThePlot;
+extern bool ffglutBlackBg;// key b: black background (as medit), the texts, the lines and the meshes in white
 class OneWindow;
 
 //  a grid of buckets to find quickly the element which contains a point (value under the mouse)
@@ -304,6 +305,11 @@ struct OnePlotFE3: public OnePlot
     //  p0: the function is constant on each element => one color by element (no iso line, no isosurface),
     //  and the isosurfaces are replaced by the elements with a value greater than a threshold
     bool p0;
+    //  key S (default): a P0 function drawn smooth, the means at the vertices (weighted by the volumes) interpolated
+    //  in the tetrahedra: then drawn as a continuous function (isosurfaces, as medit); vsmooth3state -1 not known
+    KN<double> vsmooth3;
+    int vsmooth3state,vsmooth3cas;// vsmooth3cas: the part of a complex function (key k) of vsmooth3
+    bool SmoothP0Values();
     R lastthreshold;
     //  exploded view of a P0 function: the elements with the same value are moved away from the center
     //  (each element if there are too many values), expdir = the direction of the move of each element
@@ -323,9 +329,23 @@ struct OnePlotFE3: public OnePlot
     void DrawBoundary(OneWindow *win,bool plotmesh);
     void DrawIsoSurfaces(OneWindow *win);
     void DrawArrows(OneWindow *win);
+    //  a global plot of local meshes (the pieces of the processes, plot(..., comm=)): the pieces of the same function
+    //  analysed together (GroupAnalysis, by the first piece) as one function on the union of the meshes: the tets of
+    //  the overlap drawn once (dup: drawn by an other piece), the boundary of the union (not the interfaces between the
+    //  processes), the P0 smoothing over all the pieces, the isosurfaces by default or not for all the pieces, and
+    //  the translucent isosurfaces of all the pieces drawn by the last piece, level by level (as in sequential)
+    vector<OnePlotFE3 *> group;// the pieces of the function (empty or 1: alone)
+    vector<char> dup;
+    bool groupok,groupsmooth;
+    int groupcas;
+    bool Dup(int k) const { return !dup.empty() && dup[k];}
+    bool Grouped() const { return group.size()>1;}
+    void FindGroup(ThePlot & plot,vector<OnePlotFE3 *> & G);
+    void GroupAnalysis(ThePlot & plot,bool smooth);
+    void BuildBoundaryEdges();
 
     OnePlotFE3(const Mesh3 *T,long w,PlotStream & f)
-    :OnePlot(w,3,5),Th(T),cas(2),bfacesok(false),bconstant(false),bval(0),showisovals(false),p0(false),lastthreshold(0),lastexplode(0),lastmode(-1),lastcutaxis(0),lastcutmode(-1),lastcutpos(-1)
+    :OnePlot(w,3,5),Th(T),cas(2),bfacesok(false),bconstant(false),bval(0),showisovals(false),p0(false),vsmooth3state(-1),vsmooth3cas(-1),lastthreshold(0),lastexplode(0),lastmode(-1),lastcutaxis(0),lastcutmode(-1),lastcutpos(-1),groupok(false),groupsmooth(false),groupcas(-1)
     {
         Pmin=Th->Pmin;
         Pmax=Th->Pmax;
@@ -362,8 +382,17 @@ struct OnePlotFES: public OnePlot
     bool Probe(const R3 & P,R & val,R3 & vec,int & ncomp);
     // the section by the plane (N,P) = c: segments P[2i],P[2i+1] and the values V (scalar or |vector|) at their ends
     void Section(R3 N,R c,std::vector<R3> & P,std::vector<R> & V) const;
+    //  the values drawn: v, or for a P0 scalar function (constant on each triangle) with smooth=true (key S) the
+    //  values at the vertices (mean of the triangles around, weighted by the areas) interpolated in the triangles
+    int p0state;// -1: not known, 0: not P0, 1: P0
+    KN<double> vsmooth;
+    int vsmoothcas;
+    const KN<double> & DrawnValues(bool smooth,ThePlot & plot);// plot: the other pieces of the same function (global plot)
+    //  pretty rendering: the iso lines on the colors (keys n, N, on/off with o), their values (marks on the color bar)
+    vector<R> isovals;
+    bool showisovals;
     OnePlotFES(const MeshS *T,long w,PlotStream & f)
-    :OnePlot(w,3,5),Th(T),cas(2)
+    :OnePlot(w,3,5),Th(T),cas(2),p0state(-1),vsmoothcas(-1),showisovals(false)
     {
         Pmin=Th->Pmin;
         Pmax=Th->Pmax;
@@ -616,6 +645,7 @@ public:
     vector<RGB>  tbc;
     void color(int i,R alpha=1.) {
         ffassert(tbc.size());
+        if(ffglutBlackBg && (i==0 || i==1)) i=1-i;// black background (key b): white and black exchanged
         RGB c(tbc[min(max(0,i),(const int) tbc.size()-1)]);
         if(alpha<1) {
             R a1=1.-alpha;
@@ -704,11 +734,13 @@ public:
     //  panel at the bottom of the window
     int cut2d;
     R2 cutA,cutB;
-    bool cutdrag;
+    R2 cutP;// 2d: last mouse point of the translation of the segment
+    int cutdrag;// 2d segment drag: 0 none, 1 new segment, 2 end A, 3 end B, 4 translation
     bool Cut2d() const { return cut2d && plotdim==2 && !Graph1d();}
     int Cut2dPanel() const;// height (pixel) of the panel of the graph, 0 without cut line
     bool Cut2dLine(R2 & A,R2 & B) const;
     R2 ScreenToWorld2(int x,int y) const;
+    void MoveCut2d(R d);
     void DrawCut2d();
     //  3d: plane cut of the 3d function (key c): 0 no, 1 x = const, 2 y = const, 3 z = const (the plane of the
     //  cut F1, moved by < >), the 2d section of the function in a panel at the bottom of the window
@@ -743,6 +775,25 @@ public:
     R threshold;// 3d P0 function: plot the elements with a value > min + threshold*(max-min)
     bool isosurf;// 3d scalar function: switch between the isosurfaces and the function on the boundary of the mesh
     int xmouse,ymouse;// mouse position in pixel (to show the coordinates)
+    //  the options changed with the keys f, v, m, B, b/g and 3, kept for all the plots of the window (the previous
+    //  ones with p, the next ones): -1 = the option of the plot (not changed with the key), else 0/1 (3: the
+    //  plotdim 2 or 3 of a 2d function)
+    int ovFill,ovValue,ovMeshes,ovBorder,ovGrey,ovPlotdim;
+    int ovNiso,ovNarrow;// the numbers of iso values and arrows changed with the keys n, N: kept for all the plots
+    int isodefault;// 3d scalar function: isosurfaces (1) or the function on the boundary (0) by default, chosen on the
+                   // first plot of the window (function constant on the boundary) and kept for the next plots (-1: not set)
+    bool p0smooth;// key S: a P0 function on a surface mesh drawn smooth (default, as medit) or by element
+    //  shift + left button on a surface mesh (meshS, 3d view): a segment on the surface, the graph of the functions
+    //  along it in a panel at the bottom; the curve: the section of the surface by the plane through the 2 points
+    //  which contains the direction of the view (the surface under the segment on the screen), the piece through A
+    bool sseg,ssegdrag,ssegok;// the segment asked, being drawn, its 2 points found on the surface
+    int ssegpick;// at the next display, the points to find from the pixels: 1 = A and B, 2 = B
+    int ssegx[2],ssegy[2];// the pixels of A and B (from the top left corner)
+    R3 ssegA,ssegB,ssegN;// the points on the surface, the normal of the plane of the section
+    bool SurfaceOnly() const;// the plot has functions on surface meshes and no volume
+    bool SurfSeg() const { return sseg && ssegok && plotdim==3 && !Cut3d() && SurfaceOnly();}
+    void ResolveSurfSeg();// the points A, B on the surface: the depth of their pixels (after the scene is drawn)
+    void DrawSurfSeg();// the curve on the surface and the graph in the panel
     bool Graph1d() const { return theplot && theplot->graph1d && plotdim==2;}
     void GraphBox(int &x0,int &y0,int &x1,int &y1) const;// the box of the axis in pixel
     void DrawGraph();

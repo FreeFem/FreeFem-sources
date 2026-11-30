@@ -6,7 +6,7 @@
 //   the dimension is given by the mesh of [rho,rhou]
 //   Riemann problems, compared with the exact solution (computed below): rho*, u* by bisection on the
 //   wave curves (rarefaction or shock), then the solution sampled at (x-x0)/t
-// options: -n (number of cells), -ordre (1 or 2), -nf (numflux), -lim (limiter)
+// options: -n (number of cells), -order (1 or 2), -nf (numflux), -lim (limiter)
 include "getARGV.idp"
 real s0=clock();
 load "msh3"
@@ -34,7 +34,7 @@ IFMACRO(case,Collision)
    real xp=0., xp1=1., x0=0.5, rhoL=1., uL=1., rhoR=1., uR=-1., Tf=0.15;
 ENDIFMACRO
 
-int Npx=getARGV("-n",400), mtordre=getARGV("-ordre",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+int Npx=getARGV("-n",400), mtorder=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
 // ---- the exact solution of the Riemann problem
 func real pres(real r) { return kappa*r^gamma; }
 func real cson(real r) { return sqrt(gamma*kappa*r^(gamma-1.)); }
@@ -105,7 +105,7 @@ fespace VhE(ThE,P1);
 VhE rex;
 
 real[int] params=[gamma,kappa];//sets the exponent gamma and the coefficient kappa of the polytropic gas law
-fvscheme FV([H,Hu],order=mtordre,eq="igddm",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+fvscheme FV([H,Hu],order=mtorder,eq="igddm",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
 
 real t=0.,dt,CFL=.5,tdraw=Tf/10.;
 int ntdraw=0, iter=0;
@@ -121,8 +121,8 @@ for(t=0.; t<Tf-1.e-10; iter++){// TIME LOOP
         plot(rhow,rex,cmm="rho at t="+t+" | xlabel=x | ylabel=rho | legend=numerical (dual mesh),exact",wait=0);
         ntdraw++;
     }
-    if (mtordre==2) Hp[]=H[];
-    for (int lmt=1;lmt<=mtordre;lmt++) {// internal time loop for second order in time
+    if (mtorder==2) Hp[]=H[];
+    for (int lmt=1;lmt<=mtorder;lmt++) {// internal time loop for second order in time
      dtsub = fluxupdate(FV,[H,Hu],[Hr,Hur],[HBC,HuBC]);
      if (lmt==1) {
       dt=dtsub*CFL;

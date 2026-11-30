@@ -8,7 +8,7 @@
    finite volume method, hydrostatic reconstruction for topography
    numflux = 0 : HLL, numflux = 1 : Rusanov, numflux = 2 : HLLC
    MUSCL scheme for second order in space
-   first or second order in time (mtordre=1 or 2)
+   first or second order in time (mtorder=1 or 2)
    2D version (mesh); 1D: freevol_swtopo1d.edp (meshL), 3D: freevol_swtopo3d.edp (mesh3)
    the model is loaded by fvscheme from eq="swtopo" (plugin FreeVol_swtopo)
 
@@ -236,7 +236,7 @@ plotFreeVolbb(bbsw)
 
 plotFreeVol2d(Th,H,zb,{cmm="H+zb at t=0",wait=0})
 
-int mtordre=2;// order of accuracy in time (1 or 2)
+int mtorder=2;// order of accuracy in time (1 or 2)
 real[int] params=[gr];//sets the value of gravity
 //int[int] intparams=[-3,2];
 fvscheme FV([H,Hu,Hv,zb],order=2,eq="swtopo",labelBC=labBC,limiter=1,numflux=0,parameters=params);
@@ -303,8 +303,8 @@ for(t=0.; t<Tf-1.e-10; iter++){// TIME LOOP
         ntdraw++;
     }
 
-    if (mtordre==2) Hp[]=H[];
-    for (int lmt=1;lmt<=mtordre;lmt++) {// internal time loop for second order in time
+    if (mtorder==2) Hp[]=H[];
+    for (int lmt=1;lmt<=mtorder;lmt++) {// internal time loop for second order in time
      //time dependent BC:
      IFMACRO(case,4)
       //[HBC,HuBC,HvBC,zbBC]=[rhoexact(t),rhoexact(t)*uxexact(t),rhoexact(t)*uyexact(t),0];//lent

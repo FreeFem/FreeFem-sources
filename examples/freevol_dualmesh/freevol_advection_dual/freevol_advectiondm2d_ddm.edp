@@ -15,14 +15,14 @@
 //     ff-mpirun -np 4 freevol_advectiondm2d_ddm.edp -wg -glut ../../../../FreeFem_test/ffglut_1D
 //     keys: m) polygon edges  3) stepped relief  v) palette  P) value under the mouse  c) cut
 //   (macro plotdual()0: the usual plots by plotMPI)
-// run: ff-mpirun -np 4 freevol_advectiondm2d_ddm.edp -wg   (options: -n, -ordre (2 by default, or 1), -nw: no plot)
+// run: ff-mpirun -np 4 freevol_advectiondm2d_ddm.edp -wg   (options: -n, -order (2 by default, or 1), -nw: no plot)
 load "PETSc"// PETSc plugin
 include "macro_ddm.idp"// additional DDM functions
 macro def1(u) u// for plotMPI
 macro PARAMS fill=1,value=1,wait=1,dim=3,cmm = // for plotMPI
 include "getARGV.idp"
 macro plotdual()1// 1: plots on the dual mesh (process 0, gathered solution), 0: plots by plotMPI
-int Np=getARGV("-n",100), ordre=getARGV("-ordre",2);
+int Np=getARGV("-n",100), order=getARGV("-order",2);
 real xp=-1.5, yp=-1.5, R=5., width=3.;
 border C(t=0,2.*pi) { x=R*cos(t); y=R*sin(t); label = 1;}
 border IB(t=0.,2.) {x=0.;y=(t-1.)*R;label = 33;}
@@ -37,7 +37,7 @@ func u0 = exp(-dist(x-xp,y-yp)^2/width^2);
 Vh u = u0, up, ur = 0, uBC = 0;
 Vh V1 = -y, V2 = x;                        // rotation around the origin
 int[int] labBC = [1,1];                    // the interfaces (-111111): Neumann, the default
-fvscheme FV([V1,V2], eq="advectiondm", labelBC=labBC, numflux=2, order=ordre);
+fvscheme FV([V1,V2], eq="advectiondm", labelBC=labBC, numflux=2, order=order);
 // the local solution gathered on the global mesh (each vertex counts once)
 fespace VhG(ThG, P1);
 Vh D; D[] = A.D;                           // the partition of unity
