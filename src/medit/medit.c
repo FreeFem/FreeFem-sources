@@ -297,6 +297,7 @@ static int srvShow(int i) {
 
     /* compute mesh box */
     if ((mesh->ntet && !mesh->nt) || (mesh->nhex && !mesh->nq)) meshSurf(mesh);
+    ddmMesh(mesh); /* option ddmborder=0: the interfaces of a ddm not drawn */
 
     meshBox(mesh, 1);
     if (dpopensol) {
@@ -752,6 +753,7 @@ int medit0( ) {
 
     /* compute mesh box */
     if ((mesh->ntet && !mesh->nt) || (mesh->nhex && !mesh->nq)) meshSurf(mesh);
+    ddmMesh(mesh); /* option ddmborder=0: the interfaces of a ddm not drawn */
 
     meshBox(mesh, 1);
     if (!quiet) meshInfo(mesh);
@@ -814,6 +816,7 @@ int medit0_popen( ) {
 
     /* compute mesh box */
     if ((mesh->ntet && !mesh->nt) || (mesh->nhex && !mesh->nq)) meshSurf(mesh);
+    ddmMesh(mesh); /* option ddmborder=0: the interfaces of a ddm not drawn */
 
     meshBox(mesh, 1);
     if (!quiet) meshInfo(mesh);

@@ -939,6 +939,177 @@ AnyType datasolMesh3_Op< v_fes >::operator( )(Stack stack) const {
 // wait = 0 or 1 if the parameter wait= is given (-1 otherwise): ffmedit shows all the plots
 // in the same window, and with wait=1 the script continues when the user asks for the next plot
 // gextra = other options of the 1d graph (ex. bb)
+// ---------------------------------------------------------------------------------------------------------
+// parallel medit: medit(name, Th, u, ..., comm=c) in FreeFem++-mpi (Th, u the local pieces): one ffmedit window
+// for all the processes of the communicator c, as plot(..., comm=c). Each process writes its data (the binary
+// stream of ffmedit) in memory, the streams are gathered on one process (the MPI functions of plot(..., comm=),
+// global.cpp, set by parallelempi.cpp, null in FreeFem++) which merges them (one mesh: the vertices, elements and
+// solutions of the processes one after the other, the numbers of the vertices shifted) and sends them to ffmedit.
+// Collective on c: all its processes must call medit. Without comm= (or on one process): the usual medit.
+extern void (*ff_plot_comm_rank_size)(void *comm, int &rank, int &size);
+extern void (*ff_plot_gather_bytes)(const std::string &mine, std::vector< std::string > &all, void *comm);
+
+struct MeditStream {
+  FILE *f;            // popen, or open_memstream with comm=
+  bool par;           // comm= on several processes
+  char *buf;          // the local stream in memory
+  size_t len;
+  void *comm;
+  string cmd;         // the command of ffmedit
+};
+
+// the size (in words of 4 bytes) of one value of a solution of type typ (1 scalar, 2 vector, 3 symmetric tensor)
+static int MeditSolWords(int typ, int dim) {
+  int n = typ == 1 ? 1 : (typ == 2 ? dim : dim * (dim + 1) / 2);
+  return 2 * n;    // the values are doubles
+}
+
+// the merge of the binary streams of the processes (all with the same blocks and keywords, see the writers below)
+static string MeditMerge(const vector< string > &all) {
+  int np = all.size( );
+  vector< const int * > w(np);
+  vector< size_t > nw(np), pos(np, 0);
+  for (int p = 0; p < np; p++) {
+    w[p] = (const int *)all[p].data( );
+    nw[p] = all[p].size( ) / 4;
+  }
+  vector< int > out;
+  while (pos[0] + 2 <= nw[0]) {    // a block (a mesh or a solution): cod, ver, then keywords up to GmfEnd
+    int ver = w[0][pos[0] + 1];
+    out.push_back(w[0][pos[0]]);
+    out.push_back(ver);
+    for (int p = 0; p < np; p++) pos[p] += 2;
+    int dim = 2, cw = ver == GmfFloat ? 1 : 2;    // the words of a coordinate
+    vector< int > voff(np, 0);                    // the first vertex of each process in the merged mesh
+    while (1) {
+      int kwd = w[0][pos[0]];
+      for (int p = 0; p < np; p++)
+        if (pos[p] + 2 > nw[p] || w[p][pos[p]] != kwd) {
+          cerr << "medit(comm=): the streams of the processes differ" << endl;
+          return string( );
+        }
+      out.push_back(kwd);
+      out.push_back(0);
+      for (int p = 0; p < np; p++) pos[p] += 2;
+      if (kwd == GmfEnd) break;
+      if (kwd == GmfDimension) {
+        dim = w[0][pos[0]];
+        out.push_back(dim);
+        for (int p = 0; p < np; p++) pos[p]++;
+        continue;
+      }
+      int ntot = 0;
+      vector< int > n(np);
+      for (int p = 0; p < np; p++) {
+        n[p] = w[p][pos[p]++];
+        ntot += n[p];
+      }
+      out.push_back(ntot);
+      int rec = 0, nidx = 0;    // the words of a record, the first nidx are numbers of vertices
+      if (kwd == GmfVertices) {
+        rec = dim * cw + 1;
+        for (int p = 1; p < np; p++) voff[p] = voff[p - 1] + n[p - 1];
+      } else if (kwd == GmfEdges) {
+        rec = 3;
+        nidx = 2;
+      } else if (kwd == GmfTriangles) {
+        rec = 4;
+        nidx = 3;
+      } else if (kwd == GmfTetrahedra) {
+        rec = 5;
+        nidx = 4;
+      } else if (kwd == GmfSolAtVertices || kwd == GmfSolAtEdges || kwd == GmfSolAtTriangles ||
+                 kwd == GmfSolAtTetrahedra) {
+        int nbtyp = w[0][pos[0]];
+        out.push_back(nbtyp);
+        rec = 0;
+        for (int t = 0; t < nbtyp; t++) {
+          int typ = w[0][pos[0] + 1 + t];
+          out.push_back(typ);
+          rec += MeditSolWords(typ, dim);
+        }
+        for (int p = 0; p < np; p++) pos[p] += 1 + nbtyp;
+      } else {
+        cerr << "medit(comm=): unknown keyword " << kwd << endl;
+        return string( );
+      }
+      for (int p = 0; p < np; p++) {
+        for (int k = 0; k < n[p]; k++, pos[p] += rec)
+          for (int j = 0; j < rec; j++) out.push_back(w[p][pos[p] + j] + (j < nidx ? voff[p] : 0));
+      }
+    }
+  }
+  return string((const char *)out.data( ), out.size( ) * 4);
+}
+
+// the stream of ffmedit: popen(commandline), or in memory with comm= on several processes
+static FILE *MeditStreamOpen(MeditStream &ms, const char *commandline, Expression ecomm, Stack stack) {
+  ms.par = false;
+  ms.buf = 0;
+  ms.len = 0;
+  ms.comm = 0;
+  ms.cmd = commandline;
+  if (ecomm && ff_plot_comm_rank_size && ff_plot_gather_bytes) {
+    ms.comm = GetAny< void * >((*ecomm)(stack));
+    int r = 0, sz = 1;
+    ff_plot_comm_rank_size(ms.comm, r, sz);
+    ms.par = sz > 1;
+  }
+#ifdef _WIN32
+  //  no open_memstream with MinGW: a temporary file (D: deleted when it is closed), read in MeditStreamClose
+  if (ms.par) {
+    char *tn = _tempnam(0, "ffmedit");
+    ms.f = tn ? fopen(tn, "w+bD") : 0;
+    free(tn);
+  } else
+    ms.f = popen(commandline, MODE_WRITE_BINARY);
+#else
+  ms.f = ms.par ? open_memstream(&ms.buf, &ms.len) : popen(commandline, MODE_WRITE_BINARY);
+#endif
+  if (!ms.f) {
+    cerr << " Error popen : " << commandline << endl;
+    exit(1);
+  }
+  return ms.f;
+}
+
+// the end: pclose, or with comm= the gather of the streams, the merge and one ffmedit on the process which gathers
+static void MeditStreamClose(MeditStream &ms) {
+  if (!ms.par) {
+    pclose(ms.f);
+    return;
+  }
+#ifdef _WIN32
+  string mine;
+  fflush(ms.f);
+  fseek(ms.f, 0, SEEK_END);
+  long n = ftell(ms.f);
+  rewind(ms.f);
+  if (n > 0) {
+    mine.resize(n);
+    if (fread(&mine[0], 1, n, ms.f) != (size_t)n) mine.clear( );
+  }
+  fclose(ms.f);
+#else
+  fclose(ms.f);
+  string mine(ms.buf ? ms.buf : "", ms.len);
+  free(ms.buf);
+#endif
+  vector< string > all;
+  ff_plot_gather_bytes(mine, all, ms.comm);
+  if (all.empty( )) return;    // not the process which gathers
+  string merged = MeditMerge(all);
+  if (merged.empty( )) return;
+  FILE *p = popen(ms.cmd.c_str( ), MODE_WRITE_BINARY);
+  if (!p) {
+    cerr << " Error popen : " << ms.cmd << endl;
+    exit(1);
+  }
+  fwrite(merged.data( ), 1, merged.size( ), p);
+  pclose(p);
+}
+// ---------------------------------------------------------------------------------------------------------
+
 static char *meditcmd(long filebin, int nbsol, int smedit, const string &meditff,
                       const string &ffnn, int wait = -1, const string &gextra = "") {
   string meditcmm = meditff;
@@ -1181,7 +1352,7 @@ class PopenMeditMesh_Op : public E_F0mps {
   };
   vector< Expression2 > l;
 
-  static const int n_name_param = 6;
+  static const int n_name_param = 7;    // 6: comm (parallel medit)
   static basicAC_F0::name_and_type name_param[];
   Expression nargs[n_name_param];
   MeditBB bb;
@@ -1319,7 +1490,8 @@ basicAC_F0::name_and_type PopenMeditMesh_Op::name_param[] = {{"order", &typeid(l
                                                              {"save", &typeid(string *)},
                                                              {"wait", &typeid(bool)},
                                                              {"bin", &typeid(long)},
-                                                             {"bb", &typeid(E_Array)}};
+                                                             {"bb", &typeid(E_Array)},
+                                                             {"comm", &typeid(void *)}};
 AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
   if (NoGraphicWindow) {
     return Nothing;
@@ -1343,6 +1515,7 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
   string *ffname = GetAny< string * >((*filename)(stack));
   string *meditff(arg(1, stack, &stringffmedit));
   long filebin(arg(4, stack, 1));
+  if (nargs[6]) filebin = 1;    // comm=: the binary stream (merged by MeditStreamClose)
   int smedit = max(1, nbsol);
   char *commandline = meditcmd(filebin, nbsol, smedit, *meditff, *ffname,
                                nargs[3] ? (int)GetAny< bool >((*nargs[3])(stack)) : -1,
@@ -1469,7 +1642,8 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
   }
 
   int nboftmp = 0;
-  FILE *popenstream = popen(commandline, MODE_WRITE_BINARY);
+  MeditStream mstream;
+  FILE *popenstream = MeditStreamOpen(mstream, commandline, nargs[6], stack);
   if (!popenstream) {
     cerr << " Error popen : " << commandline << endl;
     exit(1);
@@ -1873,7 +2047,7 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
   // il faut faire thread qui lance ca de maniere asyncrone ...
   // a faire .. FH ...
   // if (wait && !NoWait)
-  { pclose(popenstream); }
+  MeditStreamClose(mstream);
 
   // rajout pout la sauvegarde de la solution
   if (boolsave) {
@@ -1958,7 +2132,7 @@ class PopenMeditMesh3_Op : public E_F0mps {
   };
   vector< Expression2 > l;
 
-  static const int n_name_param = 6;
+  static const int n_name_param = 7;    // 6: comm (parallel medit)
   static basicAC_F0::name_and_type name_param[];
   Expression nargs[n_name_param];
   MeditBB bb;
@@ -2073,7 +2247,8 @@ basicAC_F0::name_and_type PopenMeditMesh3_Op< v_fes >::name_param[] = {
   {"save", &typeid(string *)},
   {"wait", &typeid(bool)},
   {"bin", &typeid(long)},
-  {"bb", &typeid(E_Array)}};
+  {"bb", &typeid(E_Array)},
+  {"comm", &typeid(void *)}};
 
 template< class v_fes >
 AnyType PopenMeditMesh3_Op< v_fes >::operator( )(Stack stack) const {
@@ -2101,6 +2276,7 @@ AnyType PopenMeditMesh3_Op< v_fes >::operator( )(Stack stack) const {
   string *ffname = GetAny< string * >((*filename)(stack));
   string *meditff(arg(1, stack, &stringffmedit));
   long filebin(arg(4, stack, 1L));
+  if (nargs[6]) filebin = 1;    // comm=: the binary stream (merged by MeditStreamClose)
   int smedit = max(1, nbsol);
   char *commandline = meditcmd(filebin, nbsol, smedit, *meditff, *ffname,
                                nargs[3] ? (int)GetAny< bool >((*nargs[3])(stack)) : -1,
@@ -2245,7 +2421,8 @@ AnyType PopenMeditMesh3_Op< v_fes >::operator( )(Stack stack) const {
   }
 
   int nboftmp = 0;
-  FILE *popenstream = popen(commandline, MODE_WRITE_BINARY);
+  MeditStream mstream;
+  FILE *popenstream = MeditStreamOpen(mstream, commandline, nargs[6], stack);
   if (!popenstream) {
     cerr << " Error popen : " << commandline << endl;
     exit(1);
@@ -2687,7 +2864,7 @@ AnyType PopenMeditMesh3_Op< v_fes >::operator( )(Stack stack) const {
 
   // drawing part  ------------------------------
 
-  { pclose(popenstream); }
+  MeditStreamClose(mstream);
 
   if (boolsave) {
       int64_t outm;
@@ -2763,7 +2940,7 @@ class PopenMeditMeshT_Op : public E_F0mps {
   };
   vector< Expression2 > l;
 
-  static const int n_name_param = 6;
+  static const int n_name_param = 7;    // 6: comm (parallel medit)
   static basicAC_F0::name_and_type name_param[];
   Expression nargs[n_name_param];
   MeditBB bb;
@@ -2878,7 +3055,8 @@ basicAC_F0::name_and_type PopenMeditMeshT_Op< MeshS, v_fesS >::name_param[] = {
   {"save", &typeid(string *)},
   {"wait", &typeid(bool)},
   {"bin", &typeid(long)},
-  {"bb", &typeid(E_Array)}};
+  {"bb", &typeid(E_Array)},
+  {"comm", &typeid(void *)}};
 template<>
 basicAC_F0::name_and_type PopenMeditMeshT_Op< MeshL, v_fesL >::name_param[] = {
   {"order", &typeid(long)},
@@ -2886,7 +3064,8 @@ basicAC_F0::name_and_type PopenMeditMeshT_Op< MeshL, v_fesL >::name_param[] = {
   {"save", &typeid(string *)},
   {"wait", &typeid(bool)},
   {"bin", &typeid(long)},
-  {"bb", &typeid(E_Array)}};
+  {"bb", &typeid(E_Array)},
+  {"comm", &typeid(void *)}};
 
 template< class MMesh, class v_fes >
 AnyType PopenMeditMeshT_Op< MMesh, v_fes >::operator( )(Stack stack) const {
@@ -2920,6 +3099,7 @@ AnyType PopenMeditMeshT_Op< MMesh, v_fes >::operator( )(Stack stack) const {
   string *ffname = GetAny< string * >((*filename)(stack));
   string *meditff(arg(1, stack, &stringffmedit));
   long filebin(arg(4, stack, 1L));
+  if (nargs[6]) filebin = 1;    // comm=: the binary stream (merged by MeditStreamClose)
   int smedit = max(1, nbsol);
   char *commandline = meditcmd(filebin, nbsol, smedit, *meditff, *ffname,
                                nargs[3] ? (int)GetAny< bool >((*nargs[3])(stack)) : -1,
@@ -3039,7 +3219,8 @@ AnyType PopenMeditMeshT_Op< MMesh, v_fes >::operator( )(Stack stack) const {
     }
   }
   int nboftmp = 0;
-  FILE *popenstream = popen(commandline, MODE_WRITE_BINARY);
+  MeditStream mstream;
+  FILE *popenstream = MeditStreamOpen(mstream, commandline, nargs[6], stack);
   if (!popenstream) {
     cerr << " Error popen : " << commandline << endl;
     exit(1);
@@ -3478,7 +3659,7 @@ AnyType PopenMeditMeshT_Op< MMesh, v_fes >::operator( )(Stack stack) const {
 
   // drawing part  ------------------------------
 
-  { pclose(popenstream); }
+  MeditStreamClose(mstream);
 
   if (boolsave) {
       int64_t outm;

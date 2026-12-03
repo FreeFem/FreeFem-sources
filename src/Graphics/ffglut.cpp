@@ -46,6 +46,7 @@ using namespace std;
 #include <list>
 #include <map>
 #include <set>
+#include <mutex>
 #include <array>
 #include <algorithm>
 #include <utility>
@@ -648,6 +649,7 @@ void Plot(const Mesh & Th,bool fill,bool plotmesh,bool plotborder,ThePlot & plot
             for (int i=0;i<Th.nbBrdElmts();i++)
             {
                 const typename  Mesh::BorderElement  & K(Th.be(i));
+                if(!plot.ddmborder && K.lab==-111111) continue;// an interface of the ddm (cmm: ddmborder=0)
                 plot.color(1+abs(K.lab));
                 glVertex3d(K[0].x,K[0].y,z1);
                 glVertex3d(K[1].x,K[1].y,z1);
@@ -770,6 +772,7 @@ void Plot(const Mesh3 & Th,bool fill,bool plotmesh,bool plotborder,ThePlot & plo
             for (int i=0;i<Th.nbe;i++)
             {
                 const BE & K(Th.be(i));
+                if(!plot.ddmborder && K.lab==-111111) continue;// an interface of the ddm (cmm: ddmborder=0)
                 plot.color(1+abs(K.lab),saturation);
                 R3 N(R3(K[0],K[1])^R3(K[0],K[2]));
                 N /= N.norme();
@@ -850,6 +853,7 @@ void Plot(const MeshS & Th,bool fill,bool plotmesh,bool plotborder, ThePlot & pl
             for (int i=0;i<Th.nbBrdElmts();i++)
             {
                 const MeshS::BorderElement  & K(Th.be(i));
+                if(!plot.ddmborder && K.lab==-111111) continue;// an interface of the ddm (cmm: ddmborder=0)
                 plot.color(1+abs(K.lab));
                 glVertex3d(K[0].x,K[0].y,K[0].z);
                 glVertex3d(K[1].x,K[1].y,K[1].z);
@@ -1827,9 +1831,26 @@ void OnePlotMeshL::Draw(OneWindow *win)
     ShowGlerror("OnePlotMeshL::Draw");
 }
 
+//  the boundary faces and sharp edges of a mesh3 (OnePlotFE3::BuildBoundaryFaces), kept for the next plots of the
+//  same mesh: written by the thread of the display, erased by the thread of the reading when a new mesh is built
+struct FFBoundaryFaces { vector< int > bfaces, bedges; bool noddm; };
+static map< const void *, FFBoundaryFaces > ffBFaces;
+static std::mutex ffBFacesMutex;
+
 void OnePlotFE3::BuildBoundaryFaces()
 { // the boundary faces are the faces which are in only one tet
     if(bfacesok) return;
+    {   //  the same mesh as in a previous plot (ffMeshReadCached): its faces and edges are taken
+        std::lock_guard< std::mutex > lock(ffBFacesMutex);
+        map< const void *, FFBoundaryFaces >::const_iterator it = ffBFaces.find(Th);
+        if(it != ffBFaces.end() && it->second.noddm == noddm)
+        {
+            bfaces = it->second.bfaces;
+            bedges = it->second.bedges;
+            bfacesok = true;
+            return;
+        }
+    }
     bfacesok=true;
     if(Th->TheAdjacencesLink)
     { //  fast: the adjacency of the mesh (-1: no tet on the other side)
@@ -1861,7 +1882,39 @@ void OnePlotFE3::BuildBoundaryFaces()
             bfaces.push_back(lf[l].second.second);
     }
     }
+    if(noddm)
+    { //  cmm: ddmborder=0: the faces of the boundary elements of label -111111 (the interfaces of a ddm) removed
+        set<pair<pair<int,int>,int> > fddm;
+        for(int b=0;b<Th->nbe;++b)
+        {
+            const Mesh3::BorderElement & K=Th->be(b);
+            if(K.lab!=-111111) continue;
+            int i[3]={(*Th)(K[0]),(*Th)(K[1]),(*Th)(K[2])};
+            sort(i,i+3);
+            fddm.insert(make_pair(make_pair(i[0],i[1]),i[2]));
+        }
+        if(fddm.size())
+        {
+            vector<int> bf;
+            for(size_t l=0;l<bfaces.size();++l)
+            {
+                int k=bfaces[l]/4, e=bfaces[l]%4, i[3], j=0;
+                for(int ll=0;ll<4;++ll)
+                    if(ll!=e) i[j++]=(*Th)(k,ll);
+                sort(i,i+3);
+                if(!fddm.count(make_pair(make_pair(i[0],i[1]),i[2]))) bf.push_back(bfaces[l]);
+            }
+            bfaces.swap(bf);
+        }
+    }
     BuildBoundaryEdges();
+    {   //  kept for the next plots of this mesh
+        std::lock_guard< std::mutex > lock(ffBFacesMutex);
+        FFBoundaryFaces &c = ffBFaces[Th];
+        c.bfaces = bfaces;
+        c.bedges = bedges;
+        c.noddm = noddm;
+    }
 }
 
 void OnePlotFE3::BuildBoundaryEdges()
@@ -3343,6 +3396,7 @@ void OnePlotFE3::Draw(OneWindow *win)
 
     ThePlot & plot=*win->theplot;
     ShowGlerror("begin OnePlotFE3 plot");
+    noddm = !plot.ddmborder;// cmm: ddmborder=0: the interfaces of a ddm not in the boundary faces (before they are built)
     bool scalar = what%10==6;
     //  a global plot of the pieces of the processes: the pieces analysed together, by the first one
     if(!groupok || win->changeiso || groupcas!=cas || groupsmooth!=win->p0smooth)
@@ -4267,6 +4321,7 @@ void OnePlotFE<Mesh>::DrawMeshOnSurface(ThePlot & plot,bool border)
         for (int i=0;i<Th.nbBrdElmts();i++)
         {
             const typename  Mesh::BorderElement  & E(Th.be(i));
+            if(!plot.ddmborder && E.lab==-111111) continue;// an interface of the ddm (cmm: ddmborder=0)
             int a=Th(E[0]), b=Th(E[1]);
             labe[make_pair(min(a,b),max(a,b))]=E.lab;
         }
@@ -5298,7 +5353,7 @@ height(h),width(w),theplot(0),hpixel(1),
 Bmin(0,0),Bmax(1,1),oBmin(Bmin),oBmax(Bmax),zmin(0),zmax(1),
 windowdump(false),windowdumppng(false),help(false),helpall(false),showhx(0), rapz0(-1.),rapz(1),withlight(false),
 changearrow(true),changeiso(true), keepPV(false),init(false),
-graphgrid(false),graphkey(true),graphstyle(0),graphlogx(false),graphlogy(false),pretty(true),probe(true),isolines(true),axes(true),prettybar(true),cmapkind(0),cmapchosen(false),cmaptex(0),cmaptexkind(-1),userlogx(-1),userlogy(-1),explode(0),cutaxis(0),cut2d(0),cut3d(0),cutA(0.,0.),cutB(1.,0.),cutP(0.,0.),cutdrag(0),cutpos(0.5),cutN(1.,0.,0.),cut3A(0.,0.),cut3B(0.,0.),cut3line(0),cut3set(false),cut3drag(false),cut3uv(0.,0.),cutedit(false),cutfreeze(false),threshold(0.5),isosurf(false),xmouse(-1),ymouse(-1),ovFill(-1),ovValue(-1),ovMeshes(-1),ovBorder(-1),ovGrey(-1),ovPlotdim(-1),ovNiso(-1),ovNarrow(-1),isodefault(-1),p0smooth(true),sseg(false),ssegdrag(false),ssegok(false),ssegpick(0)
+graphgrid(false),graphkey(true),graphstyle(0),graphlogx(false),graphlogy(false),pretty(true),probe(true),isolines(false),axes(true),prettybar(true),prettybarSaved(-1),cmapkind(0),cmapchosen(false),cmaptex(0),cmaptexkind(-1),userlogx(-1),userlogy(-1),explode(0),cutaxis(0),cut2d(0),cut3d(0),cutA(0.,0.),cutB(1.,0.),cutP(0.,0.),cutdrag(0),cutpos(0.5),cutN(1.,0.,0.),cut3A(0.,0.),cut3B(0.,0.),cut3line(0),cut3set(false),cut3drag(false),cut3uv(0.,0.),cutedit(false),cutfreeze(false),threshold(0.5),isosurf(false),xmouse(-1),ymouse(-1),ovFill(-1),ovValue(-1),ovMeshes(-1),ovBorder(-1),ovGrey(-1),ovPlotdim(-1),ovNiso(-1),ovNarrow(-1),isodefault(-1),p0smooth(true),p0smoothSaved(-1),sseg(false),ssegdrag(false),ssegok(false),ssegpick(0)
 {
 
     add(p);
@@ -5330,7 +5385,15 @@ void OneWindow::set(ThePlot *p)
         plotdim=p->plotdim;
         //  the options changed with the keys in this window: the same for every plot (previous with p, next)
         if(ovFill>=0) p->fill=ovFill;
+        //  value= given in the script: the color bar of the pretty rendering shown (value=1) or not (value=0) for this
+        //  plot; the next plot without value= gets back the state of the key v
+        if(p->pValue) { if(prettybarSaved<0) prettybarSaved=prettybar; prettybar=p->value; }
+        else if(prettybarSaved>=0) { prettybar=prettybarSaved; prettybarSaved=-1; }
         if(ovValue>=0) p->value=ovValue;
+        //  p0=smooth or p0=element in cmm: the P0 functions drawn smooth or by element for this plot (as the key S);
+        //  the next plot without p0= gets back the state of the key S
+        if(p->p0mode>=0) { if(p0smoothSaved<0) p0smoothSaved=p0smooth; p0smooth=(p->p0mode==1); changeiso=true; }
+        else if(p0smoothSaved>=0) { p0smooth=p0smoothSaved; p0smoothSaved=-1; changeiso=true; }
         if(ovMeshes>=0) p->drawmeshes=ovMeshes;
         if(ovBorder>=0) p->drawborder=ovBorder;
         if(ovGrey>=0) p->grey=ovGrey;
@@ -7745,6 +7808,79 @@ void  ThePlot::SetColorTable(int nb)
 
 
 
+//  the meshes kept from a plot to the next one: in a time loop FreeFEM sends the same mesh again at each plot, and
+//  building it (adjacency, boundary...) is the main cost of a plot of a fine 3d mesh. The bytes of a mesh3 or a meshS
+//  in the stream are read first (their number is known from nv, nt, nbe); if they are the ones of a mesh of the
+//  previous plot, this mesh is used again, else the mesh is built from these bytes (fmemopen: the usual reader).
+static map< const void *, string > ffMeshBytes;// the bytes of the meshes of the last plot read
+
+static void ffMeshReadString(PlotStream &fin, string &b)
+{ //  a string of the stream (int length, then the characters), appended to b
+    int l;
+    fin.read((void *)&l, sizeof(int));
+    b.append((const char *)&l, sizeof(int));
+    int ll = r_endian(l);
+    if(ll > 0)
+    {
+        size_t o = b.size();
+        b.resize(o + ll);
+        fin.read((void *)&b[o], ll);
+    }
+}
+
+//  nwt, nwb: the ints of an element and of a border element (with the label)
+template< class MMesh >
+static MMesh *ffMeshReadCached(PlotStream &fin, const vector< MMesh * > *oldTh, int nwt, int nwb)
+{
+    string b;
+    ffMeshReadString(fin, b);// begin
+    int n[3];
+    fin.read((void *)n, 3 * sizeof(int));
+    b.append((const char *)n, 3 * sizeof(int));
+    long nv = r_endian(n[0]), nt = r_endian(n[1]), nbe = r_endian(n[2]);
+    size_t len = nv * (3 * sizeof(double) + sizeof(int)) + (nt * nwt + nbe * nwb) * sizeof(int), o = b.size();
+    b.resize(o + len);
+    if(len) fin.read((void *)&b[o], len);
+    ffMeshReadString(fin, b);// end
+    if(oldTh)
+        for(size_t i = 0; i < oldTh->size(); ++i)
+        {
+            MMesh *T = (*oldTh)[i];
+            map< const void *, string >::const_iterator it = T ? ffMeshBytes.find(T) : ffMeshBytes.end();
+            if(it != ffMeshBytes.end() && it->second == b)
+            {
+                T->increment();// the same mesh: kept
+                if(debug > 1) cout << " ffglut: the mesh of the previous plot is kept (" << nt << " elements)" << endl;
+                return T;
+            }
+        }
+#ifdef _WIN32
+    //  no fmemopen with MinGW: a temporary file (D: deleted when it is closed)
+    char *tn = _tempnam(0, "ffglut");
+    FILE *fm = tn ? fopen(tn, "w+bD") : 0;
+    free(tn);
+    ffassert(fm);
+    fwrite(b.data(), 1, b.size(), fm);
+    rewind(fm);
+    MMesh *T = new MMesh(fm);
+    fclose(fm);
+#else
+    FILE *fm = fmemopen((void *)b.data(), b.size(), "rb");
+    ffassert(fm);
+    setvbuf(fm, 0, _IOFBF, 1 << 20);// a large buffer (the default one of fmemopen is small)
+    flockfile(fm);// one lock for all the reads of the mesh (as ReadOnePlot for the stream of the plots)
+    MMesh *T = new MMesh(fm);
+    funlockfile(fm);
+    fclose(fm);
+#endif
+    ffMeshBytes[T] = b;
+    {   //  a new mesh (maybe at the address of an old one): no boundary faces kept for it
+        std::lock_guard< std::mutex > lock(ffBFacesMutex);
+        ffBFaces.erase(T);
+    }
+    return T;
+}
+
 ThePlot::ThePlot(PlotStream & fin,ThePlot *old,int kcount)
 :  count(kcount), state(0),
 changeViso(true),changeVarrow(true),changeColor(true),
@@ -7758,6 +7894,9 @@ datadim(1), winnum(0), keepPV(0), pNormalT(0)
     coeff=1;
     wait=0;
     value=false;
+    pValue=false;
+    p0mode=-1;
+    ddmborder=true;
     fill=false;
     aspectratio=false;
     clean=true;
@@ -7812,7 +7951,7 @@ case 20+index: {type dummy; fin >= dummy;} break;
                 case 2: fin >> psfile; break;
                 case 3: fin >> wait; break;
                 case 4: fin >> fill; break;
-                case 5: fin >> value; break;
+                case 5: fin >> value; pValue=true; break;
                 case 6: fin >> clean; break;
                 case 7: fin >> aspectratio;uaspectratio=true; break;
                 case 8: fin >> boundingbox; break;
@@ -7840,7 +7979,7 @@ case 20+index: {type dummy; fin >= dummy;} break;
                 case 2: fin >= psfile; break;
                 case 3: fin >= wait; break;
                 case 4: fin >= fill; break;
-                case 5: fin >= value; break;
+                case 5: fin >= value; pValue=true; break;
                 case 6: fin >= clean; break;
                 case 7: fin >= aspectratio;uaspectratio=true; break;
                 case 8: fin >= boundingbox; break;
@@ -8008,7 +8147,7 @@ case 20+index: {type dummy; fin >= dummy;} break;
                  l--;
                  ffassert(l>=0 && l < nbmeshes3);
                  ffassert(Ths3[l]==0);
-                 fin >>Ths3[l] ;
+                 Ths3[l] = ffMeshReadCached< Mesh3 >(fin, old ? &old->Ths3 : 0, 5, 4);// kept if the same as before
                  if((debug > 3))
                      cout << "mesh3 i: "<< i << " nt/nv " << l << " "  <<Ths3[l]->nt << " "
                      << Ths3[l]->nv << endl;
@@ -8044,7 +8183,7 @@ case 20+index: {type dummy; fin >= dummy;} break;
                  l--;
                  ffassert(l>=0 && l < nbmeshesS);
                  ffassert(ThsS[l]==0);
-                 fin >>ThsS[l] ;
+                 ThsS[l] = ffMeshReadCached< MeshS >(fin, old ? &old->ThsS : 0, 4, 3);// kept if the same as before
                  if((debug > 3))
                      cout << "meshS i: "<< i << " nt/nv " << l << " "  <<ThsS[l]->nt << " "
                      << ThsS[l]->nv << endl;
@@ -8101,6 +8240,19 @@ case 20+index: {type dummy; fin >= dummy;} break;
      else if (getMesh3Type==4)
 
       fin.GetPlots();
+    }
+    {   //  the bytes kept: the ones of the meshes of this plot only (compared with the meshes of the next plot)
+        map< const void *, string > keep;
+        for(size_t i = 0; i < Ths3.size(); ++i)
+            if(Ths3[i] && ffMeshBytes.count(Ths3[i])) keep[Ths3[i]] = ffMeshBytes[Ths3[i]];
+        for(size_t i = 0; i < ThsS.size(); ++i)
+            if(ThsS[i] && ffMeshBytes.count(ThsS[i])) keep[ThsS[i]] = ffMeshBytes[ThsS[i]];
+        ffMeshBytes.swap(keep);
+        std::lock_guard< std::mutex > lock(ffBFacesMutex);
+        map< const void *, FFBoundaryFaces > keepb;
+        for(size_t i = 0; i < Ths3.size(); ++i)
+            if(Ths3[i] && ffBFaces.count(Ths3[i])) keepb[Ths3[i]] = ffBFaces[Ths3[i]];
+        ffBFaces.swap(keepb);
     }
   
     long nbplot;
@@ -8251,9 +8403,12 @@ case 20+index: {type dummy; fin >= dummy;} break;
         if(!dimpp) plotdim=2;
         if(plotdim==2 && !uaspectratio) aspectratio=false;
     }
-    else if(cm && cm->find("legend=")!=string::npos)
-    { //  2d: the names of the curves of the cut line (key c), cmm="title | legend=name1,name2,..."
-      //  (the field legend= is removed from the comment of the plot)
+    if(!graph1d && cm && (cm->find("legend=")!=string::npos || cm->find("p0=")!=string::npos
+                          || cm->find("ddmborder=")!=string::npos))
+    { //  2d: the names of the curves of the cut line (key c), cmm="title | legend=name1,name2,..."; the P0
+      //  functions drawn smooth or by element (as the key S): cmm="title | p0=smooth" or "title | p0=element";
+      //  the interfaces of a ddm (borders of label -111111) not drawn: cmm="title | ddmborder=0"
+      //  (the fields legend=, p0= and ddmborder= are removed from the comment of the plot)
         string c=*cm+"|", t;
         for(size_t a=0,b;(b=c.find('|',a))!=string::npos;a=b+1)
         {
@@ -8264,6 +8419,10 @@ case 20+index: {type dummy; fin >= dummy;} break;
                 for(size_t la=0,lb;(lb=l.find(',',la))!=string::npos;la=lb+1)
                     glegend.push_back(GraphTrim(l.substr(la,lb-la)));
             }
+            else if(f=="p0=smooth") p0mode=1;
+            else if(f=="p0=element") p0mode=0;
+            else if(f=="ddmborder=0") ddmborder=false;
+            else if(f=="ddmborder=1") ddmborder=true;
             else if(!f.empty()) t += (t.empty() ? "" : " | ") + f;
         }
         *cm=t;

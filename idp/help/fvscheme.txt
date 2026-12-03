@@ -24,13 +24,15 @@ fvscheme : a finite volume scheme (FreeVol module of the kernel, no load).
                  not modified; hydrostatic reconstruction) ; parameters=[g]
                  euler, igd, swtopo : numflux 0 HLL, 1 Rusanov, 2 Suliciu/HLLC
                  (default)
-    "bbm"        hyperbolic part of BBM-BBM ; [eta, u, (v)] ; ur = R, the
-                 script solves A W = -R ; numflux 0 HLL (default), 1 Rusanov
-    "advectiondm", "eulerdm", "igddm", "swtopodm" : the same on the dual
-                 mesh (P1 unknowns: one value by vertex = the mean on its
+    "bbm"        hyperbolic part of BBM-BBM ; [eta, u, (v, w)] (meshL, mesh,
+                 mesh3, meshS) ; ur = R, the script solves A W = -R ;
+                 numflux 0 HLL (default), 1 Rusanov
+    "advectiondm", "eulerdm", "igddm", "swtopodm", "bbmdm" : the same on the
+                 dual mesh (P1 unknowns: one value by vertex = the mean on its
                  control volume; meshdual Thstar = builddualmesh(Th) to be
                  built before fvscheme; 2D: dual mesh of F. Bouchut; 1D, 3D,
-                 surface: median dual mesh)
+                 surface: median dual mesh; bbmdm: the script solves A W = -R
+                 by P1 finite elements on the same mesh)
     On meshS the momenta have 3 tangent components.
     numflux not given: the default of the model. Unknowns: P0 (one value by
     cell) except for the ...dm models.

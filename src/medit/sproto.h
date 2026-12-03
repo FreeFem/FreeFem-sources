@@ -149,6 +149,7 @@ void drawAltBorder(pScene, pMesh);
 void ffDefaults(pScene, pMesh);
 void vecLength(pScene, pMesh, double);
 void cplxMesh(pMesh, int);
+void ddmMesh(pMesh);
 void cplxSet(pMesh);
 void drawBox(pScene, pMesh, int);
 void drawCube(pScene, pMesh);

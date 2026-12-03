@@ -8,10 +8,12 @@ remapP0ddm(Tho, uo[], Do[], Th, Dn[], u[]) : meshS (after parmmgs): Dn the
   partition of unity of the new mesh (Dn = A.D of a P0 on Th, after
   DmeshReconstruct); the limited slopes in the tangent plane of each old
   triangle; an old triangle projected on the plane of a new one (normals
-  at less than 60 degrees) and clipped by it; each old triangle gives all
-  its mass to the new ones in proportion of the areas of its pieces (the
-  total area summed over the owned new cells of all the processes): the
-  global mass is conserved exactly, the 2 discrete surfaces may differ.
+  at less than 60 degrees) and clipped by it; u on a new triangle is the
+  mean of the reconstructions on its pieces (exact for a constant), then
+  the mass of each component is corrected by the same value on all the
+  new triangles (the 2 discrete surfaces have different areas): the
+  global mass is conserved exactly and H + zb stays constant (a lake at
+  rest stays at rest, components in the same group).
   Several fields between the same meshes: remapP0ddmBuild(Tho, Do[], Th, R)
   computes the intersections and the lists of the exchanges once, then
   remapP0ddmApply(R, uo[], u[]) for each field (the same result, much

@@ -297,6 +297,7 @@ struct OnePlotFE3: public OnePlot
     bool Probe(const R3 & P,R & val,R3 & vec,int & ncomp);
     bool ProbeRay(const R3 & A,const R3 & B,OneWindow *win,R3 & P,R & val);
     bool bfacesok;
+    bool noddm;// cmm: ddmborder=0: the boundary faces of label -111111 (the interfaces of a ddm) not in bfaces
     bool bconstant;// the function is (nearly) constant on the boundary => isosurfaces by default
     R bval;// the value on the boundary if bconstant
     //  pretty rendering: the values of the isosurfaces (marks on the color bar), shown or not
@@ -345,7 +346,7 @@ struct OnePlotFE3: public OnePlot
     void BuildBoundaryEdges();
 
     OnePlotFE3(const Mesh3 *T,long w,PlotStream & f)
-    :OnePlot(w,3,5),Th(T),cas(2),bfacesok(false),bconstant(false),bval(0),showisovals(false),p0(false),vsmooth3state(-1),vsmooth3cas(-1),lastthreshold(0),lastexplode(0),lastmode(-1),lastcutaxis(0),lastcutmode(-1),lastcutpos(-1),groupok(false),groupsmooth(false),groupcas(-1)
+    :OnePlot(w,3,5),Th(T),cas(2),bfacesok(false),noddm(false),bconstant(false),bval(0),showisovals(false),p0(false),vsmooth3state(-1),vsmooth3cas(-1),lastthreshold(0),lastexplode(0),lastmode(-1),lastcutaxis(0),lastcutmode(-1),lastcutpos(-1),groupok(false),groupsmooth(false),groupcas(-1)
     {
         Pmin=Th->Pmin;
         Pmax=Th->Pmax;
@@ -552,6 +553,9 @@ public:
     double coeff;
     bool wait;
     bool value;
+    bool pValue;// value= given in the script (then it also shows or hides the color bar)
+    int p0mode;// the field p0=smooth (1) or p0=element (0) of cmm (as the key S), -1: not given
+    bool ddmborder;// the field ddmborder=0 of cmm: the borders of label -111111 (the interfaces of a ddm) not drawn
     bool fill;
     bool aspectratio;
     bool clean;
@@ -707,6 +711,7 @@ public:
     //  pretty rendering of the 3d plots (key R): continuous colors (texture of the colormap),
     //  smooth normals, specular light, gradient background, color bar (key v), colormap (key C)
     bool pretty,prettybar;
+    int prettybarSaved;// the state of the key v before a plot with value= (-1: none)
     int cmapkind;// 0 turbo, 1 viridis, 2 cool to warm, 3 rainbow of FreeFEM, 4 grey, 5 the colors hsv= of the plot
     bool cmapchosen;// the colormap is chosen with the key C (then hsv= does not change it)
     GLuint cmaptex;
@@ -783,6 +788,7 @@ public:
     int isodefault;// 3d scalar function: isosurfaces (1) or the function on the boundary (0) by default, chosen on the
                    // first plot of the window (function constant on the boundary) and kept for the next plots (-1: not set)
     bool p0smooth;// key S: a P0 function on a surface mesh drawn smooth (default, as medit) or by element
+    int p0smoothSaved;// the state of the key S before a plot with p0= in cmm (-1: none)
     //  shift + left button on a surface mesh (meshS, 3d view): a segment on the surface, the graph of the functions
     //  along it in a panel at the bottom; the curve: the section of the surface by the plane through the 2 points
     //  which contains the direction of the view (the surface under the segment on the screen), the piece through A

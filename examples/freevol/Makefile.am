@@ -25,13 +25,17 @@ TESTS_ENVIRONMENT = TEST_FFPP=$(TEST_FFPP) TEST_FFPPMPI=$(TEST_FFPPMPI) FLAGS_FF
 
 all-local: all.edp freefem++.pref
 
-# the examples of FreeVol (make check), the advection ones in freevol_advection_primal/; the parallel examples
+# the examples of FreeVol (make check), the advection and shallow water ones in freevol_advection_primal/ and
+# freevol_swtopo_primal/; the parallel examples
 # (a line // NBPROC n) are run by ff-mpirun (TEST_FFPPMPI) on n processes, only with MPI and PETSc (and ParMmg for
 # parmmg3d, parmmgs); the long ones are shortened by a line // PARAM -Tf ... or -nadapt ... (bin/test-driver-ff)
-TESTS_DDM = freevol_advection_primal/freevol_advection2d_ddm_periodic_adaptddm.edp
+TESTS_DDM = freevol_advection_primal/freevol_advection2d_ddm_periodic_adaptddm.edp \
+	freevol_swtopo_primal/freevol_swtopo2d_ddm_periodic_adaptddm.edp
 
 TESTS_DDM_PARMMG = freevol_advection_primal/freevol_advection3d_ddm_periodic_adaptddm.edp \
-	freevol_advection_primal/freevol_advectionS_ddm_periodic_adaptddm.edp
+	freevol_advection_primal/freevol_advectionS_ddm_periodic_adaptddm.edp \
+	freevol_swtopo_primal/freevol_swtopo3d_ddm_periodic_adaptddm.edp \
+	freevol_swtopo_primal/freevol_swtopoS_ddm_periodic_adaptddm.edp
 
 TESTS_SEQ = freevol_advection_primal/freevol_advection1d.edp \
 	freevol_advection_primal/freevol_advection1d_periodic_adapt.edp \
@@ -56,15 +60,14 @@ TESTS_SEQ = freevol_advection_primal/freevol_advection1d.edp \
 	freevol_igd2d_periodic.edp \
 	freevol_igd3d.edp \
 	freevol_igd3d_periodic.edp \
-	freevol_sw2d_circle.edp \
-	freevol_swtopo1d.edp \
-	freevol_swtopo1d_periodic.edp \
-	freevol_swtopo2d.edp \
-	freevol_swtopo2d_periodic.edp \
-	freevol_swtopo3d.edp \
-	freevol_swtopo3d_periodic.edp \
-	freevol_swtopoS.edp \
-	freevol_swtopoS_periodic.edp
+	freevol_swtopo_primal/freevol_swtopo1d.edp \
+	freevol_swtopo_primal/freevol_swtopo1d_periodic_adapt.edp \
+	freevol_swtopo_primal/freevol_swtopo2d.edp \
+	freevol_swtopo_primal/freevol_swtopo2d_periodic_adapt.edp \
+	freevol_swtopo_primal/freevol_swtopo3d.edp \
+	freevol_swtopo_primal/freevol_swtopo3d_periodic_adapt.edp \
+	freevol_swtopo_primal/freevol_swtopoS.edp \
+	freevol_swtopo_primal/freevol_swtopoS_periodic_adapt.edp
 
 TESTS = $(TESTS_SEQ) $(TESTS_DDM) $(TESTS_DDM_PARMMG)
 
@@ -79,7 +82,7 @@ endif MPI
 
 LIST_CONDITIONAL = $(TESTS_SEQ) $(CONDITIONAL_DDM) $(CONDITIONAL_DDM_PARMMG)
 
-EXTRA_DIST = *.edp freevol_advection_primal/*.edp all.edp
+EXTRA_DIST = *.edp freevol_advection_primal/*.edp freevol_swtopo_primal/*.edp freevol_swtopo_primal/*.idp all.edp
 
 all.edp: Makefile
 	(echo "NoGraphicWindow=true;NoUseOfWait=true;int verbosityy=verbosity;int MEM1234=storageused();"; \

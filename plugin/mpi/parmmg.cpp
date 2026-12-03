@@ -1,5 +1,5 @@
 /* clang-format off */
-//ff-c++-LIBRARY-dep: parmmg mmg mpi metis scotch [mshmet] [libMesh]
+//ff-c++-LIBRARY-dep: parmmg mmg mpi metis scotch [mshmet]
 //ff-c++-cpp-dep:
 /* clang-format on */
 
@@ -384,6 +384,83 @@ static void MoveToRoot(Arrays &A, const std::vector< long > &labs, long layers, 
   if (nk == 0) ExecError("parmmg3d periodic=: a process has only cells near the periodic boundaries (too many processes for this mesh)");
   A.xyz.swap(B.xyz); A.vlab.swap(B.vlab); A.tet.swap(B.tet); A.tlab.swap(B.tlab); A.bf.swap(B.bf); A.blab.swap(B.blab);
 }
+// owned=: the part of the local mesh (with overlap) owned by this process, as trunc(Th, owned > 0.5, label = -111111):
+// the tetrahedra of value > 0.5; the faces of the boundary of the part: the label of the user (a boundary face of Th),
+// otherwise -111111 (the interfaces with the other processes); the faces of the user inside the part kept (not the old
+// interfaces -111111); vmap: the vertex of Th -> the vertex of the part (-1: not in it)
+static void OwnedPart3(const Mesh3 &Th, const KN< double > &own, Arrays &B, std::vector< int > &vmap) {
+  const int fake = -111111;
+  vmap.assign(Th.nv, -1);
+  B = Arrays( );
+  std::map< std::array< int, 3 >, int > blabel;// the boundary faces of Th (vertices of Th) and their label
+  for (int i = 0; i < Th.nbe; ++i)
+    if (Th.be(i).lab != fake) blabel[FaceKey(Th(Th.be(i)[0]), Th(Th.be(i)[1]), Th(Th.be(i)[2]))] = Th.be(i).lab;
+  std::map< std::array< int, 3 >, std::pair< std::array< int, 3 >, int > > faces;// key (vertices of Th) -> oriented face (part), count
+  for (int k = 0; k < Th.nt; ++k) {
+    if (own[k] <= 0.5) continue;
+    int g[4];
+    for (int j = 0; j < 4; ++j) {
+      int v = Th(k, j);
+      if (vmap[v] < 0) {
+        vmap[v] = B.xyz.size( );
+        B.xyz.push_back({Th(v).x, Th(v).y, Th(v).z});
+        B.vlab.push_back(Th(v).lab);
+      }
+      g[j] = vmap[v];
+      B.tet.push_back(g[j]);
+    }
+    B.tlab.push_back(Th[k].lab);
+    for (int f = 0; f < 4; ++f) {// the faces oriented outward of the tetrahedron
+      std::array< int, 3 > key = FaceKey(Th(k, fv[f][0]), Th(k, fv[f][1]), Th(k, fv[f][2]));
+      auto it = faces.find(key);
+      if (it == faces.end( )) faces[key] = std::make_pair(std::array< int, 3 >{g[fv[f][0]], g[fv[f][1]], g[fv[f][2]]}, 1);
+      else it->second.second++;
+    }
+  }
+  for (const auto &F : faces) {
+    auto b = blabel.find(F.first);
+    int lab;
+    if (b != blabel.end( )) lab = b->second;// a face of the user (on the boundary of the part or inside)
+    else if (F.second.second == 1) lab = fake;// the boundary of the part: an interface
+    else continue;
+    for (int j = 0; j < 3; ++j) B.bf.push_back(F.second.first[j]);
+    B.blab.push_back(lab);
+  }
+}
+// owned=: the node communicators of ParMmg (comms[0] the neighbours, comms[1+2i] the local numbers (from 1), comms[2+2i]
+// the global numbers) of the part B: the interface vertices (faces -111111) matched by their coordinates on all the
+// processes (MatchInterface); the global number of a vertex: 1 + its smallest position in the gathered list of all
+// the processes which share it (the same number on all of them)
+static void NodeCommunicators3(const Arrays &B, MPI_Comm comm, KN< KN< long > > &comms) {
+  int rank, size;
+  MPI_Comm_rank(comm, &rank);
+  MPI_Comm_size(comm, &size);
+  const double tol = Tolerance(B, comm);
+  Interface I;
+  MatchInterface(B, tol, I, comm);
+  std::map< int, std::vector< std::pair< long, long > > > shared;// neighbour -> (local number, global number)
+  for (size_t j = 0; j < I.ifc.size( ); ++j) {
+    long gmin = I.dsp[rank] + j;
+    for (int q : I.same[j]) gmin = std::min(gmin, (long)q);
+    for (int q : I.same[j]) {
+      int r = std::upper_bound(I.dsp.begin( ), I.dsp.end( ), q) - I.dsp.begin( ) - 1;// the process of the position q
+      shared[r].push_back(std::make_pair((long)I.ifc[j] + 1, gmin + 1));
+    }
+  }
+  const int nc = shared.size( );
+  comms.resize(1 + 2*nc);
+  comms[0].resize(nc);
+  int ic = 0;
+  for (auto &S : shared) {
+    std::sort(S.second.begin( ), S.second.end( ));
+    S.second.erase(std::unique(S.second.begin( ), S.second.end( )), S.second.end( ));
+    comms[0][ic] = S.first;
+    comms[1 + 2*ic].resize(S.second.size( ));
+    comms[2 + 2*ic].resize(S.second.size( ));
+    for (int j = 0; j < (int)S.second.size( ); ++j) { comms[1 + 2*ic][j] = S.second[j].first; comms[2 + 2*ic][j] = S.second[j].second; }
+    ic++;
+  }
+}
 }// namespace ParMmgPeriodic
 
 // parmmg3d(Th, u, ...), distributed mode: the metric of the vertices shared by several processes (the node
@@ -433,7 +510,7 @@ class parmmg_Op : public E_F0mps {
   Expression eTh, xx, yy, zz;
   std::vector< Expression > sol;// parmmg3d(Th, u, v, ...): the solutions which give the metric (their components)
   std::vector< int > grp;// grp[k]: the solution of the component k (a vector: one solution, as adaptmesh)
-  static const int n_name_param = 42;
+  static const int n_name_param = 43;
   static basicAC_F0::name_and_type name_param[];
   Expression nargs[n_name_param];
 
@@ -519,7 +596,8 @@ basicAC_F0::name_and_type parmmg_Op::name_param[] = {
 {"nobalancing"       , &typeid(bool)},/*!< [1/0], Deactivate load balancing of the output mesh */
 {"err"               , &typeid(double)},/*!< [val], parmmg3d(Th, u, ...): the error of the metric of the solutions (0.01) */
 {"aniso"             , &typeid(bool)},/*!< [0/1], parmmg3d(Th, u, ...): an anisotropic metric */
-{"normalization"     , &typeid(bool)}/*!< [1/0], parmmg3d(Th, u, ...): the error relative to the global max|u| */
+{"normalization"     , &typeid(bool)},/*!< [1/0], parmmg3d(Th, u, ...): the error relative to the global max|u| */
+{"owned"             , &typeid(KN< double > *)}/*!< P0 on Th (the partition of unity): Th with overlap, the part > 0.5 adapted (distributed mode, no nodeCommunicators=) */
 };
 
 class parmmg_ff : public OneOperator {
@@ -537,10 +615,6 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
   Mesh3 *pTh = GetAny< Mesh3 * >((*eTh)(stack));
 
   ffassert(pTh);
-  Mesh3 &Th = *pTh;
-  int nv = Th.nv;
-  int nt = Th.nt;
-  int nbe = Th.nbe;
 
   KN< double > *pmetric = nullptr;
 
@@ -556,6 +630,36 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
 
   MPI_Comm comm = pcomm ? *(MPI_Comm*)pcomm : MPI_COMM_WORLD;
 
+  // owned= (the P0 partition of unity, as adaptmeshddm): Th is the local mesh WITH overlap; the owned part (without
+  // overlap, the interfaces -111111) and its node communicators are built here (as macro ParMmgCreateCommunicators of
+  // macro_ddm.idp, without PETSc); the metric of the solutions is computed on the whole local mesh, then restricted
+  Mesh3 &Th0 = *pTh;// the mesh given
+  Mesh3 *pOwned = nullptr;
+  std::vector< int > vmapOwned;// the vertex of Th0 -> the vertex of the owned part (-1: not in it)
+  KN< KN< long > > ownedComms;
+  if (nargs[42]) {
+    if (nargs[34]) ExecError("parmmg3d: owned= and nodeCommunicators= can not be given together");
+    const KN< double > &own = *GetAny< KN< double > * >((*nargs[42])(stack));
+    if (own.N( ) != Th0.nt) ExecError("parmmg3d: owned= must be P0 on Th (the partition of unity A.D)");
+    ParMmgPeriodic::Arrays B;
+    ParMmgPeriodic::OwnedPart3(Th0, own, B, vmapOwned);
+    if (B.tlab.empty( )) ExecError("parmmg3d: owned= gives no tetrahedron on a process");
+    ParMmgPeriodic::NodeCommunicators3(B, comm, ownedComms);
+    pOwned = ParMmgPeriodic::ToMesh3(B);
+  }
+  Mesh3 &Th = pOwned ? *pOwned : Th0;// the mesh given to ParMmg
+  int nv = Th.nv;
+  // owned= with metric=: the metric given on Th0, restricted to the owned part
+  KN< double > metOwned;
+  if (pOwned && pmetric && pmetric->N( ) > 0) {
+    const int m = pmetric->N( )/Th0.nv;
+    if (m*Th0.nv != pmetric->N( ) || (m != 1 && m != 6)) ExecError("parmmg3d: with owned=, metric= must be given on the vertices of Th");
+    metOwned.resize(m*Th.nv);
+    for (int i = 0; i < Th0.nv; ++i)
+      if (vmapOwned[i] >= 0) for (int l = 0; l < m; ++l) metOwned[m*vmapOwned[i] + l] = (*pmetric)[m*i + l];
+    pmetric = &metOwned;
+  }
+
   PMMG_pParMesh mesh;
   MMG5_pSol sol;
   MMG5_pSol met;
@@ -570,7 +674,7 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
                     PMMG_ARG_dim,3,PMMG_ARG_MPIComm,comm,
                     PMMG_ARG_end);
 
-  KN< KN< long > >* communicators = nargs[34] ? GetAny< KN< KN< long > >* >((*nargs[34])(stack)) : nullptr;
+  KN< KN< long > >* communicators = nargs[34] ? GetAny< KN< KN< long > >* >((*nargs[34])(stack)) : (pOwned ? &ownedComms : nullptr);
   ffmesh_to_PMMG_pParMesh(Th, mesh, communicators != NULL);
 
   int root = mesh->info.root;
@@ -597,7 +701,9 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
     const double diam = sqrt((gb[0] + gb[3])*(gb[0] + gb[3]) + (gb[1] + gb[4])*(gb[1] + gb[4]) + (gb[2] + gb[5])*(gb[2] + gb[5]));
     const double hmin = arg(25, stack, 1e-100), hmax = arg(26, stack, diam);
     KN< double > tabsol;
-    if (distributed || myrank == root) MshmetM3Values(stack, Th, this->sol, tabsol);
+    // owned=: the solutions and the metric on the whole local mesh Th0 (the vertices of the interfaces see the cells of
+    // the overlap), then restricted to the owned part
+    if (distributed || myrank == root) MshmetM3Values(stack, Th0, this->sol, tabsol);
     if (nnu == 1 && (distributed || myrank == root)) {// as adaptmesh: a scale per solution (a vector: the max of its
       std::vector< double > gmax, gg;// norm), over all the processes in the distributed mode (the same criterion)
       MshmetGroupMax(tabsol, grp, gmax);
@@ -610,7 +716,15 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
       nnu = 0;
     }
     if (distributed || myrank == root) {
-      MshmetM3Metric(Th, tabsol, ns, nnu, !aniso, hmin, hmax, arg(39, stack, 0.01), metsol);
+      MshmetM3Metric(Th0, tabsol, ns, nnu, !aniso, hmin, hmax, arg(39, stack, 0.01), metsol);
+      if (pOwned) {
+        const int m = aniso ? 6 : 1;
+        KN< double > mo(m*Th.nv);
+        for (int i = 0; i < Th0.nv; ++i)
+          if (vmapOwned[i] >= 0) for (int l = 0; l < m; ++l) mo[m*vmapOwned[i] + l] = metsol[m*i + l];
+        metsol.resize(mo.N( ));
+        metsol = mo;
+      }
       if (distributed) SyncInterfaceMetric(metsol, !aniso, *communicators, comm);
     }
     pmetric = &metsol;
@@ -877,6 +991,7 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
     delete buf;
   }
 
+  delete pOwned;// owned=: the owned part given to ParMmg
   Th_T->BuildGTree();
 
   Add2StackOfPtr2FreeRC(stack, Th_T);
