@@ -1368,7 +1368,7 @@ FreeVol *FreeVol_CreateModel(FreeVol *a, const string &eq, const vector< FreeVol
     }
     FreeVol_model *fvm = m->second(V, order, numflux, labelBC, limiter, parameters, intparameters, dual);
     if (nbcperiodic) {
-        if (!fvm->PeriodicOK()) { delete fvm; ExecError("fvscheme: periodic= not yet with this model (dual mesh: advectiondm, igddm, swtopodm, eulerdm)"); }
+        if (!fvm->PeriodicOK()) { delete fvm; ExecError("fvscheme: periodic= not yet with this model (dual mesh: advectiondm, igddm, swtopodm, eulerdm, bbmdm)"); }
         fvm->SetPeriodic(nbcperiodic, periodic, s);
     }
     FreeVol_Params *par = new FreeVol_Params;

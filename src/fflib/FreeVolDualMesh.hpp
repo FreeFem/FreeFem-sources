@@ -70,7 +70,7 @@ public:
     // of a periodic class (geom.vper, the vertices glued by SetPeriodic on the primal mesh) are one control volume:
     // the boundary pieces on the periodic borders (geom.plab) are inside it (no flux: also right for the non
     // conservative fluxes), U, the slopes and Up are the means on the class weighted by the volumes (Up: the flux
-    // balance of the union / its volume); the models which do it say PeriodicOK() (advectiondm, igddm, swtopodm, eulerdm)
+    // balance of the union / its volume); the models which do it say PeriodicOK() (advectiondm, igddm, swtopodm, eulerdm, bbmdm)
     // built at the first use (the model is built again after a change of mesh)
     mutable bool pinit = false;
     mutable KN<long> pcls;      // [i] the class of the vertex i (index in pbeg), -1 if not periodic

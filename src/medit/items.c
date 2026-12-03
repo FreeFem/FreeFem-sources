@@ -109,6 +109,8 @@ static void graphParse( ) {
       ; /* the complex solutions (see cplxMesh) */
     } else if (!strcmp(f, "dual") || !strncmp(f, "primal=", 7)) {
       ; /* dual mesh (see dualMesh, primalLabel) */
+    } else if (!strncmp(f, "ddmborder=", 10)) {
+      ; /* the interfaces of a ddm (see ddmMesh) */
     } else if (!strncmp(f, "bb=", 3)) {
       double b[4];
 
@@ -2214,4 +2216,23 @@ void drawDualEdges(pScene sc, pMesh mesh) {
   }
 
   glEnd( );
+}
+
+/* option ddmborder=0 of -graph (medit("u | ddmborder=0", ...)): the interfaces of a domain decomposition (the
+   borders of label -111111 of the local meshes, stored as a short) are not drawn: these edges are removed, and in
+   3d the boundary triangles of this label (v[0] = 0: a deleted triangle for medit) */
+void ddmMesh(pMesh mesh) {
+  const short lddm = (short)(-111111);
+  const char *c = strstr(graphopt, "ddmborder=");
+  int k, na = 0;
+
+  if (!c || atoi(c + 10) != 0) return;
+
+  for (k = 1; k <= mesh->na; k++)
+    if (mesh->edge[k].ref != lddm) mesh->edge[++na] = mesh->edge[k];
+
+  mesh->na = na;
+  if (mesh->ntet)
+    for (k = 1; k <= mesh->nt; k++)
+      if (mesh->tria[k].ref == lddm) mesh->tria[k].v[0] = 0;
 }

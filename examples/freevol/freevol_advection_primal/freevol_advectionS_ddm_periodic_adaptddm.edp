@@ -3,16 +3,17 @@
 //   distribution: MatCreate with macro ThPeriodicity()labPeriodic// (macro_ddm.idp): the cells near the periodic
 //   borders on process 0, so fvscheme(..., periodic=...) glues the 2 sides in one local mesh
 //   adaptation (every nadapt iterations):
-//   - ThNew = parmmgs(Th, u, err=..., hausd=, periodic=labPeriodic, periodicLayers=order, owned=part[]) (part: the
-//     triangles owned by this process, as adaptmeshddm): as adaptmesh, the metric of u (isotropic, the same at an
-//     interface vertex on all its processes); each owned part remeshed by mmgs, then the interfaces by bands, then
-//     the periodic borders on process 0 (the 2 sides of a pair kept the translation of each other; the cells near
-//     them stay on process 0); no movemesh: hausd= bounds the distance to the old surface
+//   - ThNew = parmmgs(Th, u, err=..., hausd=, periodic=labPeriodic, periodicLayers=order, owned=Dunity[]) (Dunity:
+//     the P0 partition of unity, the triangles owned by this process, as adaptmeshddm): as adaptmesh, the metric
+//     of u (isotropic, the same at an interface vertex on all its processes); each owned part remeshed by mmgs,
+//     then the interfaces by bands, then the periodic borders on process 0 (the 2 sides of a pair kept the
+//     translation of each other; the cells near them stay on process 0); no movemesh: hausd= bounds the distance to
+//     the old surface
 //   - DmeshReconstruct(ThNew), MatCreate, then remapP0ddmBuild(Th, D[], ThNew, Dn[], R) + remapP0ddmApply (Dn: the
 //     partition of unity of the new mesh): u, the velocity and uBC transferred (mass conserved exactly)
 //   at the end (sums over the processes, partition of unity): the mass, the shape max |z - h(x,y)|, the computing
 //   times
-// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 16), -nadapt (5), -err (0.03), -hmin (0.02),
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 16), -nadapt (20), -err (0.03), -hmin (0.02),
 //          -hmax (0.1), -hausd (0.01), -a (0.1), -order (2 or 1), -nw: no plot
 //   coarse meshes: -n >= 9 with -order 2 (the band of 1 + (1 + overlap) layers along the periodic sides of
 //   macro_ddm.idp must not cover the whole mesh)
@@ -27,7 +28,7 @@ include "macro_ddm.idp"// additional DDM functions
 include "getARGV.idp"
 bool adapt = getARGV("-adapt", 1);
 string name = adapt ? "S adapted" : "S fixed";
-int n = getARGV("-n", 16), order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 5);
+int n = getARGV("-n", 16), order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
 real erru = getARGV("-err", 0.03), hmin = getARGV("-hmin", 0.02), hmax = getARGV("-hmax", 0.1);
 real a = getARGV("-a", 0.1), hausd = getARGV("-hausd", 0.01);
 func h = a*(sin(2*pi*x) + cos(2*pi*y)) + 0.5*a*sin(2*pi*x)*sin(2*pi*y);   // periodic
@@ -65,16 +66,14 @@ fvscheme FV([V1,V2,V3], eq="advection", labelBC=labBC, numflux=2, order=order,
 real mass0;
 intddm(u, mass0)
 real t = 0, dt, dtsub, dtl, CFL = 0.9, Tf = 1.;
-real t0 = mpiWtime(), tadapt = 0;          // the total computing time and the adaptation time
+real t0 = mpiWtime();                      // the total computing time
 real dtplot = .1, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
-plot(u, cmm=name + " periodic: initial data", wait=1, comm=mpiCommWorld);
+plot(u, cmm=name + " periodic: initial data | ddmborder=0", wait=1, comm=mpiCommWorld);
 int it;
 for (it = 0; t < Tf - 1e-10; it++) {
   if (adapt && it > 0 && it % nadapt == 0) {
-    real tad0 = mpiWtime();
-    Ph part = Dunity;                      // the triangles owned by this process (the P0 partition of unity)
     meshS ThNew = parmmgs(Th, u, err=erru, hmin=hmin, hmax=hmax, hausd=hausd, periodic=labPeriodic,
-                          periodicLayers=order, owned=part[], verbose=-1);
+                          periodicLayers=order, owned=Dunity[], verbose=-1);
     DmeshReconstruct(ThNew);               // the overlap and the decomposition data
     Mat Adapt;
     MatCreate(ThNew, Adapt, P0);
@@ -103,7 +102,6 @@ for (it = 0; t < Tf - 1e-10; it++) {
     exchange(A, V3[], scaled=true);
     exchange(A, uBC[], scaled=true);
     up = 0; ur = 0;
-    tadapt += mpiWtime()-tad0;
   }
   up[] = u[];
   for (int l = 1; l <= 2; l++) {           // Heun, second order in time
@@ -115,7 +113,7 @@ for (it = 0; t < Tf - 1e-10; it++) {
     if (l == 1) t += dt;
     if (l == 2) { u[] += up[]; u[] *= .5; }
   }
-  if (t > tplot - 1e-10) {plot(u, cmm=name + " periodic: solution at t = "+t, wait=0, comm=mpiCommWorld); tplot = min(tplot + dtplot, Tf);}
+  if (t > tplot - 1e-10) {plot(u, cmm=name + " periodic: solution at t = "+t+" | ddmborder=0", wait=0, comm=mpiCommWorld); tplot = min(tplot + dtplot, Tf);}
 }
 // the results: sums over the processes (partition of unity)
 real mass, umin, umax, uminl = u[].min, umaxl = u[].max;
@@ -132,6 +130,6 @@ if (!mpirank) {
   cout << name << " periodic (" << mpisize << " processes, parmmgs): t = " << t << " , " << it << " steps , " << ntg
        << " triangles , mass = " << mass << " (error " << mass-mass0 << ") , min u = " << umin << " , max u = " << umax << endl;
   cout << "shape: max |z - h(x,y)| = " << dz << endl;
-  cout << "computing time: total " << mpiWtime()-t0 << " s , adaptation " << tadapt << " s" << endl;
+  cout << "computing time: total " << mpiWtime()-t0 << " s" << endl;
 }
-plot(u, cmm=name + " periodic: solution at t = "+t, wait=1, comm=mpiCommWorld);
+plot(u, cmm=name + " periodic: solution at t = "+t+" | ddmborder=0", wait=1, comm=mpiCommWorld);

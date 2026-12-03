@@ -7,12 +7,12 @@
 //   adaptation (every nadapt iterations): Th = adaptmesh(Th, u, up, ..., periodic=...) (the boundary vertices
 //   match), u and the velocity transferred by remapP0 (mass conserved, no new extremum)
 //   at the end: the mass and the L2 error with respect to the exact solution
-// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 100), -nadapt (5), -err (0.01), -hmin (0.01),
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 100), -nadapt (20), -err (0.01), -hmin (0.01),
 //          -hmax (0.1), -order (2 or 1), -nw: no plot
 include "getARGV.idp"
 bool adapt = getARGV("-adapt", 1);
 string name = adapt ? "2D adapted" : "2D fixed";
-int n = getARGV("-n", 100), order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 5);
+int n = getARGV("-n", 100), order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
 real erru = getARGV("-err", 0.01), hmin = getARGV("-hmin", 0.01), hmax = getARGV("-hmax", 0.1);
 // the periodic initial data (the Gaussian and its neighboring images)
 func real gp(real xx, real yy) {

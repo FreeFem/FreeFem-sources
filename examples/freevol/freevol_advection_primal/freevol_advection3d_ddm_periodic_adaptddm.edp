@@ -4,10 +4,10 @@
 //   distribution: MatCreate with macro ThPeriodicity()labPeriodic// (macro_ddm.idp): the cells near the periodic
 //   sides on process 0, so fvscheme(..., periodic=...) glues the 2 sides in one local mesh
 //   adaptation (every nadapt iterations):
-//   - ParMmgCreateCommunicators(Th, ThPM, ...): the local mesh without overlap and the communicators of its
-//     interface vertices
-//   - ThNew = parmmg3d(ThPM, u, err=..., requiredTriangle=labPeriodic, periodic=labPeriodic, periodicLayers=order,
-//     nobalancing=1): as adaptmesh, the metric of mshmet on u (isotropic, the same at an interface vertex on all its
+//   - ThNew = parmmg3d(Th, u, err=..., requiredTriangle=labPeriodic, owned=Dunity[], periodic=labPeriodic,
+//     periodicLayers=order, nobalancing=1) (Dunity: the P0 partition of unity): the part of the local mesh owned by
+//     the process and the communicators of its interface vertices built by parmmg3d; as adaptmesh, the metric of
+//     mshmet on u (isotropic, computed on the local mesh with overlap, the same at an interface vertex on all its
 //     processes), the local meshes adapted by ParMmg; the cells near the periodic sides sent to process 0, where the
 //     periodic faces are remeshed (the 2 faces of a pair kept the translation of each other); nobalancing=1: the
 //     band on process 0 is kept (the redistribution of ParMmg fails on these unbalanced meshes)
@@ -16,7 +16,7 @@
 //   at the end (sums over the processes, partition of unity): the mass, the L2 norm, the L2 error with respect to
 //   the exact solution, the computing times
 //   the cells near the periodic sides are all on process 0: with the coarse default mesh, 2 processes
-// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 16), -nadapt (5), -err (0.05), -hmin (0.06),
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 16), -nadapt (20), -err (0.05), -hmin (0.06),
 //          -hmax (0.1), -order (2 or 1), -nw: no plot
 //   coarse meshes: -n >= 9 with -order 2 (the band of 1 + (1 + overlap) layers along the periodic sides of
 //   macro_ddm.idp must not cover the whole mesh)
@@ -31,7 +31,7 @@ include "macro_ddm.idp"// additional DDM functions
 include "getARGV.idp"
 bool adapt = getARGV("-adapt", 1);
 string name = adapt ? "3D adapted" : "3D fixed";
-int n = getARGV("-n", 16), order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 5);
+int n = getARGV("-n", 16), order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
 real erru = getARGV("-err", 0.05), hmin = getARGV("-hmin", 0.06), hmax = getARGV("-hmax", 0.1);
 // the periodic initial data (the Gaussian and its neighboring images)
 func real gp(real xx, real yy, real zz) {
@@ -67,22 +67,14 @@ intddm(u, mass0)
 intddm(u^2, l20)
 l20 = sqrt(l20);
 real t = 0, dt, dtsub, dtl, CFL = 0.9, Tf = 1.;
-real t0 = mpiWtime(), tadapt = 0;          // the total computing time and the adaptation time
+real t0 = mpiWtime();                      // the total computing time
 real dtplot = .1, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
-plot(u, cmm=name + " periodic: initial data", wait=1, comm=mpiCommWorld);
+plot(u, cmm=name + " periodic: initial data | ddmborder=0", wait=1, comm=mpiCommWorld);
 int it;
 for (it = 0; t < Tf - 1e-10; it++) {
   if (adapt && it > 0 && it % nadapt == 0) {
-    real tad0 = mpiWtime();
-    mesh3 ThPM;                            // the local mesh without overlap (interfaces: -111111)
-    int[int] n2oPM;
-    int[int][int] comms;                   // the communicators of the interface vertices
-    ParMmgCreateCommunicators(Th, ThPM, n2oPM, comms);
-    fespace PhPM(ThPM, P0);
-    PhPM uPM;
-    uPM[] = u[](n2oPM);                    // u on the local mesh without overlap (the same cells)
-    mesh3 ThNew = parmmg3d(ThPM, uPM, err=erru, hmin=hmin, hmax=hmax, requiredTriangle=labPeriodic,
-                           nodeCommunicators=comms, periodic=labPeriodic, periodicLayers=order, nobalancing=1);
+    mesh3 ThNew = parmmg3d(Th, u, err=erru, hmin=hmin, hmax=hmax, requiredTriangle=labPeriodic,
+                           owned=Dunity[], periodic=labPeriodic, periodicLayers=order, nobalancing=1);
     DmeshReconstruct(ThNew);
     real[int] uNew(1), V1New(1), V2New(1), V3New(1), uBCNew(1);
     int Rmap = 0;
@@ -105,7 +97,6 @@ for (it = 0; t < Tf - 1e-10; it++) {
     V3 = 0; V3[] = V3New;
     uBC = 0; uBC[] = uBCNew;
     up = 0; ur = 0;
-    tadapt += mpiWtime()-tad0;
   }
   up[] = u[];
   for (int l = 1; l <= 2; l++) {           // Heun, second order in time
@@ -117,7 +108,7 @@ for (it = 0; t < Tf - 1e-10; it++) {
     if (l == 1) t += dt;
     if (l == 2) { u[] += up[]; u[] *= .5; }
   }
-  if (t > tplot - 1e-10) {plot(u, cmm=name + " periodic: solution at t = "+t, wait=0, comm=mpiCommWorld); tplot = min(tplot + dtplot, Tf);}
+  if (t > tplot - 1e-10) {plot(u, cmm=name + " periodic: solution at t = "+t+" | ddmborder=0", wait=0, comm=mpiCommWorld); tplot = min(tplot + dtplot, Tf);}
 }
 // the results: sums over the processes (partition of unity)
 real mass, l2, errl2, umin, umax, uminl = u[].min, umaxl = u[].max;
@@ -132,6 +123,6 @@ if (!mpirank) {
        << " (error " << mass-mass0 << ") , min u = " << umin << " , max u = " << umax << " , L2 norm = " << l2 << endl;
   cout << "L2 norm: initial " << l20 << " , final " << l2 << " , ratio " << l2/l20
        << " ; L2 error with the exact solution " << errl2 << endl;
-  cout << "computing time: total " << mpiWtime()-t0 << " s , adaptation " << tadapt << " s" << endl;
+  cout << "computing time: total " << mpiWtime()-t0 << " s" << endl;
 }
-plot(u, cmm=name + " periodic: solution at t = "+t, wait=0, comm=mpiCommWorld);
+plot(u, cmm=name + " periodic: solution at t = "+t+" | ddmborder=0", wait=0, comm=mpiCommWorld);

@@ -5,6 +5,11 @@ remapP0(Tho, uo[], Th, u[]) : conservative transfer of a P0 function from
   tetrahedron clipped by the 4 half-spaces of an old one). The mass is
   conserved, no new extremum. [P0,...,P0]: the m components together (same
   limiter). u[] is resized.
+  meshS (after mmgs): an old triangle projected on the plane of a new one
+  and clipped by it, u the mean of the reconstructions on the pieces, then
+  the mass of each component corrected by the same value on all the new
+  triangles (the 2 discrete surfaces have different areas): the mass is
+  conserved and H + zb stays constant (a lake at rest stays at rest).
   Several fields between the same meshes: remapP0Build(Tho, Th, R) computes
   the intersections once, then remapP0Apply(R, uo[], u[]) for each field
   (the same result, much faster); see help("remapP0Build").

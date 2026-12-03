@@ -32,6 +32,10 @@
    in 1D, 2D or 3D (d components of the velocity u), the dimension is given by the mesh of the unknowns:
      1D: meshL, fvscheme FV([eta,u], eq="bbm", ...)    2D: mesh, fvscheme FV([eta,u,v], eq="bbm", ...)
      3D: mesh3, fvscheme FV([eta,u,v,w], eq="bbm", ...)
+     surface: meshS, fvscheme FV([eta,u,v,w], eq="bbm", ...), the velocity tangent to the surface: the velocity of
+       each cell is in the plane of its triangle; on an edge, the state of the neighbour is turned about the edge
+       into the plane of the cell, and the velocity flux is turned back into the plane of the neighbour (as
+       FreeVol_swtopo.cpp; each triangle is flat: a state at rest stays at rest)
    the eigenvalues of the jacobian of F(E).N: u.N - c, 0 (d-1 times), u.N + c, with c = sqrt(1+eta), 1+eta > 0
    second-order in space by slope reconstruction (the generic scheme of FreeVol_model)
    numflux = 0 : HLL (default), numflux = 1 : Rusanov
@@ -61,8 +65,9 @@ public:
     void init(const vector< FreeVol_FE > &Vfe,int oord,int snumflux,KN<long> labelBCC,int limiterr,KN<double> parameterss,KN<long> intparameterss){
         int nU = Vfe.size();
         d = nU ? Vfe[0].dim : 0;
+        if (d == 4) d = 3;// surface (meshS): 3 components of the velocity, tangent to the surface
         if (d < 1 || nU != d+1)
-            ExecError("fvscheme bbm: the unknowns are [eta,u] in 1D (meshL), [eta,u,v] in 2D (mesh), [eta,u,v,w] in 3D (mesh3)");
+            ExecError("fvscheme bbm: the unknowns are [eta,u] in 1D (meshL), [eta,u,v] in 2D (mesh), [eta,u,v,w] in 3D (mesh3) and on a surface (meshS)");
         for (int c = 0; c < nU; ++c)
             if (!Vfe[c].x()) { cout << " Sorry unknown " << c+1 << " is unset "<< endl; ffassert(0);}
         const FreeVol_FE &f = Vfe[0];
@@ -89,6 +94,26 @@ public:
         l[0] = un - cs;
         l[d] = un + cs;
     }
+    // surface: the velocity q (3 components) in the plane of the cell k (its component on the normal removed)
+    void ProjPlane(long k, double *q) const {
+        const R3 &n = geom.Nc[k];
+        double qn = q[0]*n.x + q[1]*n.y + q[2]*n.z;
+        for(int c=0; c<3; ++c) q[c] -= qn*n[c];
+    }
+    // surface: the rotation about the edge of the face kf (of k, kfo the same face in its neighbour ko) which turns
+    // the plane of ko into the plane of k (dir = 1) or the plane of k into the plane of ko (dir = -1) (as
+    // FreeVol_swtopo.cpp)
+    void RotEdge(long kf, long kfo, double *q, int dir) const {
+        const FreeVol_Geom &g = geom;
+        const MeshS &Th = *(const MeshS *)g.pTh;
+        R3 A = Th(g.fvert[2*kf]), B = Th(g.fvert[2*kf+1]), t = B - A;// the direction of the edge
+        t /= t.norme();
+        R3 a1 = g.N[kf], a2 = -g.N[kfo], b1 = a1^t, b2 = a2^t;
+        R3 v(q[0],q[1],q[2]), w;
+        if(dir > 0) w = a1*(v,a2) + t*(v,t) + b1*(v,b2);
+        else w = a2*(v,a1) + t*(v,t) + b2*(v,b1);
+        for(int c=0; c<3; ++c) q[c] = w[c];
+    }
     // the fluxes and the time step (CFL = 1), the speed of each face given by its numerical flux:
     // 2D: min on the edges of area/(length*speed) (enough in 2D: for a velocity constant in a triangle,
     // the greatest flux of an edge is the sum of the outgoing fluxes);
@@ -112,8 +137,14 @@ public:
             for(long kf=0; kf<g.nt*g.nf; ++kf) if(g.adj[kf]>=0 && cut[g.adj[kf]]) dtcut[kf/g.nf]=1;
         if(g.dim!=2) sumf=0.;
         for(long j=0; j<Neq; ++j) Up[j]=0.;
+        if(g.surf)// surface: the velocity in the plane of the triangle
+            for(long k=0; k<g.nt; ++k) {
+                double q[3]={U[1][k],U[2][k],U[3][k]};
+                ProjPlane(k,q);
+                for(int c=0; c<3; ++c) U[1+c][k] = q[c];
+            }
         //left and right states and fluxes for an interface
-        double Ul[Neqmax],Ur[Neqmax],phie[Neqmax],UBCl[Neqmax];
+        double Ul[Neqmax],Ur[Neqmax],phie[Neqmax],phier[Neqmax],UBCl[Neqmax];
         vector< KN<double> > gU(Neq);
         if(ord>1) LimitedSlopes(U,&gU[0]);
         const KN<double> *pgU = ord>1 ? &gU[0] : 0;
@@ -129,9 +160,15 @@ public:
                     if(intern){
                         long kfo=ko*g.nf+g.adjf[kf];
                         GetU(kfo,U,pgU,Ur);
+                        if(g.surf){// surface: each velocity in the plane of its cell, the one of ko turned into the plane of k
+                            ProjPlane(k,Ul+1);
+                            ProjPlane(ko,Ur+1);
+                            RotEdge(kf,kfo,Ur+1,1);
+                        }
                         NFlux(kf,kfo,N,Ul,Ur,maxspeed,phie);// numerical flux
                         areamin = min(areamin,g.meas[ko]);
                     } else { // boundary face
+                        if(g.surf) ProjPlane(k,Ul+1);
                         GetUBC(kf,uBC,UBCl);
                         NFlux_BC(kf,g.flab[kf],N,Ul,maxspeed,phie,UBCl);
                     }
@@ -142,10 +179,12 @@ public:
                     }
                     else { sumf[k] += le*maxspeed; if(intern) sumf[ko] += le*maxspeed; }
                     // distribution of the fluxes to the cells
+                    for(long j=0; j<Neq; ++j) phier[j] = phie[j];// the flux for ko: on a surface, its velocity part in the plane of ko
+                    if(g.surf && intern) RotEdge(kf,ko*g.nf+g.adjf[kf],phier+1,-1);
                     for(long j=0; j<Neq; ++j){
                         phie[j] *= le;
                         Up[j][k] += phie[j]*(1./g.meas[k]);
-                        if(intern) Up[j][ko] -= phie[j]*(1./g.meas[ko]);
+                        if(intern) { phier[j] *= le; Up[j][ko] -= phier[j]*(1./g.meas[ko]); }
                     }
                 }
             }

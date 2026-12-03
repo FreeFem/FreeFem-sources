@@ -2468,6 +2468,623 @@ static double RemapP0DDM(const pmesh &pTho, KN_< double > const &uo, KN_< double
   return 0.;
 }
 
+// ============================================================================================================
+// remapP1ddm(Tho, uo[], Do[], Th, u[]): the transfer of the P1 unknowns of the finite volumes on the dual mesh
+// (FreeVol, eq = "advectiondm", "swtopodm", ...) from a distributed 2d mesh to an other one (domain decomposition,
+// MPI_COMM_WORLD), the parallel version of remapP1 (msh3.cpp), the control volumes of builddualmesh (the dual of
+// F. Bouchut, computed again here from the 2 local meshes)
+//   Tho: the old local mesh (with its overlap), uo: P1 on Tho (also on the overlap: after the exchange), m components
+//   [P1,...,P1] (uo[m*i+c]); Do: P1 on Tho, 1 on the vertices owned by this process (the partition of unity A.D of
+//   macro_ddm for P1), 0 elsewhere; Th: the new local mesh, u: P1 on Th (all its vertices)
+//   uo is reconstructed affine in each owned old control volume C_i, uo[i] + (g_i, x - G_i) (least squares on the
+//   centers of gravity of the neighbours, exact for an affine function, limited: the values at the vertices of the
+//   pieces of C_i between the min and the max of uo on i and its neighbours, the same limiter for all the
+//   components); each process sends the pieces of its owned control volumes (the triangles (P_v, c_e, I_K), with
+//   G_i, the value and the slope) to the processes whose new local mesh meets them (bounding boxes, MPI_Alltoallv);
+//   u on each new control volume is the exact mean of these reconstructions (the exact intersections of the
+//   pieces): the sums |C_i| u_i on the owned new control volumes are conserved exactly (each old control volume is
+//   owned by one process); the overlap needs 3 layers (the control volumes of the owned vertices and of their
+//   neighbours complete in the local meshes)
+// ============================================================================================================
+namespace RemapP1DDM2 {
+using namespace RemapDDM;
+// the dual of F. Bouchut (as RemapP1Bouchut of msh3.cpp): the centers I[k] of the inscribed circles, the points
+// cut[3k+e] of the edges (e the edge opposite to the vertex e of k)
+static void Bouchut(const Mesh &Th, KN< R2 > &I, KN< R2 > &cut) {
+  I.resize(Th.nt); cut.resize(3*Th.nt);
+  for (int k = 0; k < Th.nt; ++k) {
+    R2 P[3] = {Th[k][0], Th[k][1], Th[k][2]};
+    double l[3];
+    for (int e = 0; e < 3; ++e) l[e] = R2(P[(e + 1)%3], P[(e + 2)%3]).norme( );
+    I[k] = (P[0]*l[0] + P[1]*l[1] + P[2]*l[2])/(l[0] + l[1] + l[2]);
+  }
+  for (int k = 0; k < Th.nt; ++k)
+    for (int e = 0; e < 3; ++e) {
+      int ee = e, k2 = Th.ElementAdj(k, ee);
+      R2 P1 = Th[k][(e + 1)%3], P2 = Th[k][(e + 2)%3];
+      if (k2 < 0 || k2 == k) { cut[3*k + e] = (P1 + P2)*0.5; continue; }// boundary: the middle
+      R2 E(P1, P2), D(I[k], I[k2]);
+      double den = D.x*E.y - D.y*E.x;
+      cut[3*k + e] = fabs(den) > 1e-300 ? I[k] + D*(((P1.x - I[k].x)*E.y - (P1.y - I[k].y)*E.x)/den) : (P1 + P2)*0.5;
+    }
+}
+// the 6 pieces of the control volumes in the triangle k: the piece 2*l+q (q = 0, 1) belongs to the vertex l of k,
+// the triangle (P_l, cut of the edge (l+1+q)%3, I_k), counterclockwise
+static void Piece(const Mesh &Th, const KN< R2 > &I, const KN< R2 > &cut, int k, int p, R2 *S) {
+  int l = p/2, e = (l + 1 + p%2)%3;
+  S[0] = Th[k][l]; S[1] = cut[3*k + e]; S[2] = I[k];
+  if (Det(S[0], S[1], S[2]) < 0) swap(S[1], S[2]);
+}
+
+static void Transfer(const Mesh &Tho, const KN_< double > &uo, const KN_< double > &Do, const Mesh &Th, KN< double > &u) {
+  int mpisize = 1;
+  MPI_Comm comm = MPI_COMM_WORLD;
+  MPI_Comm_size(comm, &mpisize);
+  const int nvo = Tho.nv, nto = Tho.nt, nvn = Th.nv;
+  int m = nvo ? uo.N( )/nvo : 1;
+  {// the number of components: the same on all the processes (a process without old vertex)
+    int mg = 0, ml = nvo ? m : 0;
+    MPI_Allreduce(&ml, &mg, 1, MPI_INT, MPI_MAX, comm);
+    m = max(mg, 1);
+  }
+  int lerr = (Do.N( ) != nvo) ? 1 : ((nvo && uo.N( ) != m*nvo) ? 2 : 0), gerr = 0;
+  MPI_Allreduce(&lerr, &gerr, 1, MPI_INT, MPI_MAX, comm);
+  if (gerr == 1) ExecError("remapP1ddm: Do must be P1 on Tho (the partition of unity of the P1 degrees of freedom)");
+  if (gerr == 2) ExecError("remapP1ddm(Tho, uo[], Do[], Th, u[]): uo must be P1 on Tho (one value by vertex, or by component and vertex: [P1,...,P1])");
+  KN< R2 > Io, cuto;
+  Bouchut(Tho, Io, cuto);
+  // the centers of gravity of the old control volumes
+  KN< R2 > G(nvo);
+  KN< double > A(nvo);
+  G = R2(0., 0.); A = 0.;
+  R2 S[3], Sn[3];
+  for (int k = 0; k < nto; ++k)
+    for (int p = 0; p < 6; ++p) {
+      Piece(Tho, Io, cuto, k, p, S);
+      double a = Det(S[0], S[1], S[2])/2.;
+      int v = Tho(k, p/2);
+      A[v] += a; G[v] += (S[0] + S[1] + S[2])*(a/3.);
+    }
+  for (int v = 0; v < nvo; ++v) if (A[v] > 0) G[v] /= A[v];
+  // the triangles around each vertex (CSR)
+  KN< int > vbeg(nvo + 1), vtri(3*max(nto, 1));
+  vbeg = 0;
+  for (int k = 0; k < nto; ++k) for (int l = 0; l < 3; ++l) vbeg[Tho(k, l) + 1]++;
+  for (int i = 0; i < nvo; ++i) vbeg[i + 1] += vbeg[i];
+  {
+    KN< int > fill(nvo);
+    fill = 0;
+    for (int k = 0; k < nto; ++k) for (int l = 0; l < 3; ++l) { int i = Tho(k, l); vtri[vbeg[i] + fill[i]++] = k; }
+  }
+  // the owned vertices: the values and the limited slopes (3 m numbers: u, gx, gy per component)
+  const int rs = 3*m;
+  KN< int > ownIdx(nvo);
+  ownIdx = -1;
+  std::vector< double > vs;
+  {
+    KN< int > markv(nvo);
+    markv = -1;
+    std::vector< int > nb;
+    std::vector< double > r1(m), r2(m), umin(m), umax(m);
+    std::vector< R2 > g(m);
+    for (int v = 0; v < nvo; ++v) {
+      if (Do[v] < 0.5) continue;
+      ownIdx[v] = vs.size( )/rs;
+      nb.clear( );
+      markv[v] = v;
+      for (int p = vbeg[v]; p < vbeg[v + 1]; ++p)
+        for (int l = 0; l < 3; ++l) { int w = Tho(vtri[p], l); if (markv[w] != v) { markv[w] = v; nb.push_back(w); } }
+      double m11 = 0, m12 = 0, m22 = 0;
+      for (int c = 0; c < m; ++c) { r1[c] = r2[c] = 0; umin[c] = umax[c] = uo[m*v + c]; g[c] = R2(0., 0.); }
+      for (size_t q = 0; q < nb.size( ); ++q) {
+        int w = nb[q];
+        R2 d = G[w] - G[v];
+        double wt = 1./(d.x*d.x + d.y*d.y);
+        m11 += wt*d.x*d.x; m12 += wt*d.x*d.y; m22 += wt*d.y*d.y;
+        for (int c = 0; c < m; ++c) {
+          double du = uo[m*w + c] - uo[m*v + c];
+          r1[c] += wt*d.x*du; r2[c] += wt*d.y*du;
+          umin[c] = min(umin[c], uo[m*w + c]); umax[c] = max(umax[c], uo[m*w + c]);
+        }
+      }
+      double dt = m11*m22 - m12*m12;
+      if (nb.size( ) >= 2 && dt > 1e-12*(m11 + m22)*(m11 + m22)) {
+        double a = 1.;// the limiter, the same for all the components: the vertices of the pieces of C_v
+        for (int c = 0; c < m; ++c) {
+          g[c] = R2((m22*r1[c] - m12*r2[c])/dt, (m11*r2[c] - m12*r1[c])/dt);
+          double uv = uo[m*v + c];
+          for (int p = vbeg[v]; p < vbeg[v + 1]; ++p) {
+            int k = vtri[p], l = Tho(k, 0) == v ? 0 : (Tho(k, 1) == v ? 1 : 2);
+            for (int q = 0; q < 2; ++q) {
+              Piece(Tho, Io, cuto, k, 2*l + q, S);
+              for (int s = 0; s < 3; ++s) {
+                double dv = g[c].x*(S[s].x - G[v].x) + g[c].y*(S[s].y - G[v].y);
+                if (dv > 1e-300) a = min(a, (umax[c] - uv)/dv);
+                else if (dv < -1e-300) a = min(a, (umin[c] - uv)/dv);
+              }
+            }
+          }
+        }
+        for (int c = 0; c < m; ++c) g[c] *= max(0., a);
+      }
+      for (int c = 0; c < m; ++c) { vs.push_back(uo[m*v + c]); vs.push_back(g[c].x); vs.push_back(g[c].y); }
+    }
+  }
+  // the pieces of the owned control volumes: a record of 8 + 3 m numbers (the 3 vertices, G of the control volume,
+  // the values and the slopes) and their bounding boxes
+  const int ps = 8 + rs;
+  std::vector< double > prec, pbox;
+  for (int k = 0; k < nto; ++k)
+    for (int p = 0; p < 6; ++p) {
+      int v = Tho(k, p/2);
+      if (ownIdx[v] < 0) continue;
+      Piece(Tho, Io, cuto, k, p, S);
+      if (Det(S[0], S[1], S[2]) <= 0) continue;
+      for (int s = 0; s < 3; ++s) { prec.push_back(S[s].x); prec.push_back(S[s].y); }
+      prec.push_back(G[v].x); prec.push_back(G[v].y);
+      prec.insert(prec.end( ), vs.begin( ) + ownIdx[v]*rs, vs.begin( ) + (ownIdx[v] + 1)*rs);
+      pbox.push_back(min(S[0].x, min(S[1].x, S[2].x))); pbox.push_back(max(S[0].x, max(S[1].x, S[2].x)));
+      pbox.push_back(min(S[0].y, min(S[1].y, S[2].y))); pbox.push_back(max(S[0].y, max(S[1].y, S[2].y)));
+    }
+  const int np = pbox.size( )/4;
+  // the bounding boxes of the new local meshes (all the processes)
+  double bb[4] = {1e300, -1e300, 1e300, -1e300};
+  for (int i = 0; i < nvn; ++i) {
+    bb[0] = min(bb[0], Th(i).x); bb[1] = max(bb[1], Th(i).x);
+    bb[2] = min(bb[2], Th(i).y); bb[3] = max(bb[3], Th(i).y);
+  }
+  double eps = 1e-9*max(1., max(bb[1] - bb[0], bb[3] - bb[2]));
+  if (nvn) { bb[0] -= eps; bb[1] += eps; bb[2] -= eps; bb[3] += eps; }
+  std::vector< double > abb(4*mpisize);
+  MPI_Allgather(bb, 4, MPI_DOUBLE, abb.data( ), 4, MPI_DOUBLE, comm);
+  // the pieces which meet the box of each process, sent with MPI_Alltoallv
+  std::vector< int > scnt(mpisize, 0), sdsp(mpisize, 0), rcnt(mpisize, 0), rdsp(mpisize + 1, 0);
+  std::vector< double > sbuf;
+  for (int r = 0; r < mpisize; ++r) {
+    const double *B = &abb[4*r];
+    sdsp[r] = sbuf.size( );
+    for (int q = 0; q < np; ++q) {
+      const double *b = &pbox[4*q];
+      if (b[1] < B[0] || b[0] > B[1] || b[3] < B[2] || b[2] > B[3]) continue;
+      sbuf.insert(sbuf.end( ), prec.begin( ) + q*ps, prec.begin( ) + (q + 1)*ps);
+    }
+    scnt[r] = sbuf.size( ) - sdsp[r];
+  }
+  MPI_Alltoall(scnt.data( ), 1, MPI_INT, rcnt.data( ), 1, MPI_INT, comm);
+  for (int r = 0; r < mpisize; ++r) rdsp[r + 1] = rdsp[r] + rcnt[r];
+  std::vector< double > rbuf(max(rdsp[mpisize], 1));
+  if (sbuf.empty( )) sbuf.push_back(0.);
+  MPI_Alltoallv(sbuf.data( ), scnt.data( ), sdsp.data( ), MPI_DOUBLE, rbuf.data( ), rcnt.data( ), rdsp.data( ), MPI_DOUBLE, comm);
+  const int nr = rdsp[mpisize]/ps;
+  // a grid of buckets on the box of the new local mesh: the received pieces in each bucket
+  const int ng = max(1, int(sqrt(double(max(nr, 1)))/2) + 1);
+  const double gx0 = bb[0], gy0 = bb[2], hx = max(bb[1] - bb[0], 1e-300)/ng, hy = max(bb[3] - bb[2], 1e-300)/ng;
+  auto cellx = [&](double x) { return min(ng - 1, max(0, int((x - gx0)/hx))); };
+  auto celly = [&](double y) { return min(ng - 1, max(0, int((y - gy0)/hy))); };
+  std::vector< std::vector< int > > bucket(ng*ng);
+  std::vector< double > rbox(4*max(nr, 1));
+  for (int q = 0; q < nr; ++q) {
+    const double *p = &rbuf[q*ps];
+    rbox[4*q] = min(p[0], min(p[2], p[4])); rbox[4*q + 1] = max(p[0], max(p[2], p[4]));
+    rbox[4*q + 2] = min(p[1], min(p[3], p[5])); rbox[4*q + 3] = max(p[1], max(p[3], p[5]));
+    int i0 = cellx(rbox[4*q]), i1 = cellx(rbox[4*q + 1]), j0 = celly(rbox[4*q + 2]), j1 = celly(rbox[4*q + 3]);
+    for (int i = i0; i <= i1; ++i) for (int j = j0; j <= j1; ++j) bucket[i + ng*j].push_back(q);
+  }
+  // the new control volumes: the intersections of their pieces with the received pieces
+  KN< R2 > In, cutn;
+  Bouchut(Th, In, cutn);
+  KN< double > su(m*nvn), sa(nvn);
+  su = 0.; sa = 0.;
+  std::vector< int > seen(max(nr, 1), -1);
+  for (int kn = 0; kn < Th.nt; ++kn)
+    for (int pn = 0; pn < 6; ++pn) {
+      Piece(Th, In, cutn, kn, pn, Sn);
+      if (Det(Sn[0], Sn[1], Sn[2]) <= 0) continue;
+      const int vn = Th(kn, pn/2), stamp = 6*kn + pn;
+      double Abox[4] = {min(Sn[0].x, min(Sn[1].x, Sn[2].x)) - eps, max(Sn[0].x, max(Sn[1].x, Sn[2].x)) + eps,
+                        min(Sn[0].y, min(Sn[1].y, Sn[2].y)) - eps, max(Sn[0].y, max(Sn[1].y, Sn[2].y)) + eps};
+      int i0 = cellx(Abox[0]), i1 = cellx(Abox[1]), j0 = celly(Abox[2]), j1 = celly(Abox[3]);
+      for (int i = i0; i <= i1; ++i)
+        for (int j = j0; j <= j1; ++j)
+          for (int q : bucket[i + ng*j]) {
+            if (seen[q] == stamp) continue;
+            seen[q] = stamp;
+            const double *bq = &rbox[4*q];// the quick rejection: the bounding boxes do not meet
+            if (bq[1] < Abox[0] || bq[0] > Abox[1] || bq[3] < Abox[2] || bq[2] > Abox[3]) continue;
+            const double *p = &rbuf[q*ps];
+            R2 B[3] = {R2(p[0], p[1]), R2(p[2], p[3]), R2(p[4], p[5])}, C;
+            double a = TriInter(Sn, B, C);
+            if (a <= 0) continue;
+            const double dx = C.x - p[6], dy = C.y - p[7], *w = p + 8;
+            sa[vn] += a;
+            for (int c = 0; c < m; ++c) su[m*vn + c] += a*(w[3*c] + w[3*c + 1]*dx + w[3*c + 2]*dy);
+          }
+    }
+  u.resize(m*nvn);
+  for (int vn = 0; vn < nvn; ++vn) {
+    if (sa[vn] > 0) { for (int c = 0; c < m; ++c) u[m*vn + c] = su[m*vn + c]/sa[vn]; continue; }
+    // not covered by the old control volumes (a new border): the value of the nearest received piece
+    int qb = -1;
+    double db = 1e300;
+    for (int q = 0; q < nr; ++q) {
+      const double *p = &rbuf[q*ps];
+      double d = (p[6] - Th(vn).x)*(p[6] - Th(vn).x) + (p[7] - Th(vn).y)*(p[7] - Th(vn).y);
+      if (d < db) { db = d; qb = q; }
+    }
+    for (int c = 0; c < m; ++c) u[m*vn + c] = qb >= 0 ? rbuf[qb*ps + 8 + 3*c] : 0.;
+  }
+}
+}// namespace RemapP1DDM2
+
+// remapP1ddm(Tho, uo[], Do[], Th, u[]) for 2d meshes (the dual of F. Bouchut): all the components together
+static double RemapP1DDM(const pmesh &pTho, KN_< double > const &uo, KN_< double > const &Do, const pmesh &pTh, KN< double > *const &pu) {
+  if (!pTho || !pTh) ExecError("remapP1ddm: a mesh is not defined");
+  RemapP1DDM2::Transfer(*pTho, uo, Do, *pTh, *pu);
+  return 0.;
+}
+
+// ============================================================================================================
+// interpP1ddm(Tho, uo[], Do[], Th, u[]): the P1 interpolation (finite elements) from a distributed 2d mesh to an
+// other one (domain decomposition, MPI_COMM_WORLD), the parallel version of u = uo for P1 functions (no global mesh)
+//   Tho: the old local mesh (with its overlap), uo: P1 on Tho, consistent on the overlap (after the exchange),
+//   m components [P1,...,P1] (uo[m*i+c]); Do: P1 on Tho, 1 on the vertices owned by this process (the partition
+//   of unity A.D of macro_ddm for P1), 0 elsewhere; Th: the new local mesh (with its overlap: all its vertices
+//   get a value, no exchange needed), u: P1 on Th, m components
+//   Each process sends the old triangles with an owned vertex (they cover the whole domain: the owner of a vertex
+//   has all the triangles around it in its local mesh), with the values at their 3 vertices, to the processes
+//   whose new local mesh meets them (bounding boxes, MPI_Alltoallv); each new vertex is located in the received
+//   triangles (a grid of buckets, barycentric coordinates) and the P1 function is evaluated there (exact for a
+//   function which is P1 on the old mesh, as the sequential interpolation); a new vertex outside all the received
+//   triangles (a new border slightly outside the old one) takes the nearest triangle, with its barycentric
+//   coordinates clamped to [0,1]
+// ============================================================================================================
+namespace InterpP1DDM2 {
+using namespace RemapDDM;
+static void Interp(const Mesh &Tho, const KN_< double > &uo, const KN_< double > &Do, const Mesh &Th, KN< double > &u) {
+  int mpisize = 1;
+  MPI_Comm comm = MPI_COMM_WORLD;
+  MPI_Comm_size(comm, &mpisize);
+  const int nvo = Tho.nv, nto = Tho.nt, nvn = Th.nv;
+  int m = nvo ? uo.N( )/nvo : 1;
+  {// the number of components: the same on all the processes (a process without old vertex)
+    int mg = 0, ml = nvo ? m : 0;
+    MPI_Allreduce(&ml, &mg, 1, MPI_INT, MPI_MAX, comm);
+    m = max(mg, 1);
+  }
+  int lerr = (Do.N( ) != nvo) ? 1 : ((nvo && uo.N( ) != m*nvo) ? 2 : 0), gerr = 0;
+  MPI_Allreduce(&lerr, &gerr, 1, MPI_INT, MPI_MAX, comm);
+  if (gerr == 1) ExecError("interpP1ddm: Do must be P1 on Tho (the partition of unity of the P1 degrees of freedom)");
+  if (gerr == 2) ExecError("interpP1ddm(Tho, uo[], Do[], Th, u[]): uo must be P1 on Tho (one value by vertex, or by component and vertex: [P1,...,P1])");
+  // the triangles with an owned vertex: a record of 6 + 3 m numbers (the 3 vertices, the values at the vertices)
+  const int ps = 6 + 3*m;
+  std::vector< double > prec, pbox;
+  for (int k = 0; k < nto; ++k) {
+    int i0 = Tho(k, 0), i1 = Tho(k, 1), i2 = Tho(k, 2);
+    if (Do[i0] < 0.5 && Do[i1] < 0.5 && Do[i2] < 0.5) continue;
+    R2 P[3] = {Tho[k][0], Tho[k][1], Tho[k][2]};
+    for (int s = 0; s < 3; ++s) { prec.push_back(P[s].x); prec.push_back(P[s].y); }
+    for (int s = 0; s < 3; ++s) { int i = Tho(k, s); for (int c = 0; c < m; ++c) prec.push_back(uo[m*i + c]); }
+    pbox.push_back(min(P[0].x, min(P[1].x, P[2].x))); pbox.push_back(max(P[0].x, max(P[1].x, P[2].x)));
+    pbox.push_back(min(P[0].y, min(P[1].y, P[2].y))); pbox.push_back(max(P[0].y, max(P[1].y, P[2].y)));
+  }
+  const int np = pbox.size( )/4;
+  // the bounding boxes of the new local meshes (all the processes)
+  double bb[4] = {1e300, -1e300, 1e300, -1e300};
+  for (int i = 0; i < nvn; ++i) {
+    bb[0] = min(bb[0], Th(i).x); bb[1] = max(bb[1], Th(i).x);
+    bb[2] = min(bb[2], Th(i).y); bb[3] = max(bb[3], Th(i).y);
+  }
+  // a margin: a new vertex slightly outside the old mesh must still receive the nearest old triangles
+  double hmax = 0;
+  for (int k = 0; k < Th.nt; ++k)
+    for (int e = 0; e < 3; ++e) hmax = max(hmax, R2(Th[k][e], Th[k][(e + 1)%3]).norme( ));
+  double eps = 1e-9*max(1., max(bb[1] - bb[0], bb[3] - bb[2])), mg = eps + hmax;
+  if (nvn) { bb[0] -= mg; bb[1] += mg; bb[2] -= mg; bb[3] += mg; }
+  std::vector< double > abb(4*mpisize);
+  MPI_Allgather(bb, 4, MPI_DOUBLE, abb.data( ), 4, MPI_DOUBLE, comm);
+  // the triangles which meet the box of each process, sent with MPI_Alltoallv
+  std::vector< int > scnt(mpisize, 0), sdsp(mpisize, 0), rcnt(mpisize, 0), rdsp(mpisize + 1, 0);
+  std::vector< double > sbuf;
+  for (int r = 0; r < mpisize; ++r) {
+    const double *B = &abb[4*r];
+    sdsp[r] = sbuf.size( );
+    for (int q = 0; q < np; ++q) {
+      const double *b = &pbox[4*q];
+      if (b[1] < B[0] || b[0] > B[1] || b[3] < B[2] || b[2] > B[3]) continue;
+      sbuf.insert(sbuf.end( ), prec.begin( ) + q*ps, prec.begin( ) + (q + 1)*ps);
+    }
+    scnt[r] = sbuf.size( ) - sdsp[r];
+  }
+  MPI_Alltoall(scnt.data( ), 1, MPI_INT, rcnt.data( ), 1, MPI_INT, comm);
+  for (int r = 0; r < mpisize; ++r) rdsp[r + 1] = rdsp[r] + rcnt[r];
+  std::vector< double > rbuf(max(rdsp[mpisize], 1));
+  if (sbuf.empty( )) sbuf.push_back(0.);
+  MPI_Alltoallv(sbuf.data( ), scnt.data( ), sdsp.data( ), MPI_DOUBLE, rbuf.data( ), rcnt.data( ), rdsp.data( ), MPI_DOUBLE, comm);
+  const int nr = rdsp[mpisize]/ps;
+  // a grid of buckets on the box of the new local mesh: the received triangles in each bucket
+  const int ng = max(1, int(sqrt(double(max(nr, 1)))/2) + 1);
+  const double gx0 = bb[0], gy0 = bb[2], hx = max(bb[1] - bb[0], 1e-300)/ng, hy = max(bb[3] - bb[2], 1e-300)/ng;
+  auto cellx = [&](double x) { return min(ng - 1, max(0, int((x - gx0)/hx))); };
+  auto celly = [&](double y) { return min(ng - 1, max(0, int((y - gy0)/hy))); };
+  std::vector< std::vector< int > > bucket(ng*ng);
+  for (int q = 0; q < nr; ++q) {
+    const double *p = &rbuf[q*ps];
+    int i0 = cellx(min(p[0], min(p[2], p[4]))), i1 = cellx(max(p[0], max(p[2], p[4])));
+    int j0 = celly(min(p[1], min(p[3], p[5]))), j1 = celly(max(p[1], max(p[3], p[5])));
+    for (int i = i0; i <= i1; ++i) for (int j = j0; j <= j1; ++j) bucket[i + ng*j].push_back(q);
+  }
+  // the barycentric coordinates of X in the received triangle q; the smallest one is the "depth" of X (>= 0 inside)
+  auto bary = [&](int q, const R2 &X, double *l) {
+    const double *p = &rbuf[q*ps];
+    R2 A(p[0], p[1]), B(p[2], p[3]), C(p[4], p[5]);
+    double d = Det(A, B, C);
+    if (fabs(d) < 1e-300) { l[0] = l[1] = l[2] = -1e300; return -1e300; }
+    l[0] = Det(X, B, C)/d; l[1] = Det(A, X, C)/d; l[2] = 1. - l[0] - l[1];
+    return min(l[0], min(l[1], l[2]));
+  };
+  u.resize(m*nvn);
+  const double tol = 1e-10;
+  std::vector< int > seen(max(nr, 1), -1);
+  double l[3], lb[3];
+  for (int vn = 0; vn < nvn; ++vn) {
+    const R2 X = Th(vn);
+    int qb = -1;
+    double best = -1e300;
+    // the bucket of X (it contains the triangles containing X), then for a vertex outside the old mesh rings of
+    // buckets around it, up to one ring after the first triangle found
+    const int ic = cellx(X.x), jc = celly(X.y);
+    int lastRing = ng;
+    for (int ring = 0; ring < ng; ++ring) {
+      for (int i = max(0, ic - ring); i <= min(ng - 1, ic + ring); ++i)
+        for (int j = max(0, jc - ring); j <= min(ng - 1, jc + ring); ++j) {
+          if (max(abs(i - ic), abs(j - jc)) != ring) continue;
+          for (int q : bucket[i + ng*j]) {
+            if (seen[q] == vn) continue;
+            seen[q] = vn;
+            double dq = bary(q, X, l);
+            if (dq > best) { best = dq; qb = q; lb[0] = l[0]; lb[1] = l[1]; lb[2] = l[2]; }
+          }
+        }
+      if (best >= -tol) break;// X is in the triangle qb
+      if (qb >= 0 && lastRing == ng) lastRing = ring + 1;
+      if (ring >= lastRing) break;
+    }
+    if (qb < 0) {// no received triangle (should not happen): 0
+      for (int c = 0; c < m; ++c) u[m*vn + c] = 0.;
+      continue;
+    }
+    if (best < -tol) {// outside: the barycentric coordinates clamped to [0,1]
+      double s = 0;
+      for (int e = 0; e < 3; ++e) { lb[e] = max(0., lb[e]); s += lb[e]; }
+      for (int e = 0; e < 3; ++e) lb[e] = s > 0 ? lb[e]/s : 1./3;
+    }
+    const double *w = &rbuf[qb*ps + 6];
+    for (int c = 0; c < m; ++c) u[m*vn + c] = lb[0]*w[c] + lb[1]*w[m + c] + lb[2]*w[2*m + c];
+  }
+}
+}// namespace InterpP1DDM2
+
+// interpP1ddm(Tho, uo[], Do[], Th, u[]) for 2d meshes: all the components together
+static double InterpP1DDM(const pmesh &pTho, KN_< double > const &uo, KN_< double > const &Do, const pmesh &pTh, KN< double > *const &pu) {
+  if (!pTho || !pTh) ExecError("interpP1ddm: a mesh is not defined");
+  InterpP1DDM2::Interp(*pTho, uo, Do, *pTh, *pu);
+  return 0.;
+}
+
+// ============================================================================================================
+// interpP2ddm(Vho, uo[], Do[], Vhn, u[]): the interpolation of a finite element function from a distributed 2d
+// fespace to an other one (domain decomposition, MPI_COMM_WORLD), the parallel version of u = uo (no global mesh),
+// for the Lagrange P1 and P2 elements and their products (for instance [P2,P2,P1,P2])
+//   Vho: the old fespace (on the old local mesh, with its overlap), uo: a function of Vho, consistent on the overlap;
+//   Do: P1 on the old local mesh, 1 on the vertices owned by this process (A.D of macro_ddm for P1), 0 elsewhere;
+//   Vhn: the new fespace (on the new local mesh with its overlap: all its degrees of freedom get a value, no
+//   exchange needed), the same components as Vho; u: the function of Vhn
+//   Each process sends the old triangles with an owned vertex with, for each component, its values at the 3
+//   vertices and at the 3 midpoints of the edges (P2; P1: the vertices), to the processes whose new local mesh
+//   meets them (bounding boxes, MPI_Alltoallv); each degree of freedom of Vhn (a component at a vertex or at the
+//   midpoint of an edge) is located in the received triangles (a grid of buckets, barycentric coordinates) and
+//   the P1 or P2 function evaluated there: exact (as the sequential interpolation u = uo); a point outside all
+//   the received triangles (a new border slightly outside the old one) takes the nearest triangle, with its
+//   barycentric coordinates clamped to [0,1]
+// ============================================================================================================
+namespace InterpP2DDM2 {
+using namespace RemapDDM;
+using Fem2D::FESpace;
+using Fem2D::FElement;
+// the node of a reference point of interpolation: 0, 1, 2 the vertices, 3 + e the midpoint of the edge opposite
+// to the vertex e; -1 another point (not a P1 or P2 Lagrange element)
+static int RefNode(const R2 &P) {
+  const double t = 1e-8;
+  double l[3] = {1. - P.x - P.y, P.x, P.y};
+  for (int v = 0; v < 3; ++v)
+    if (fabs(l[v] - 1.) < t) return v;
+  for (int e = 0; e < 3; ++e)
+    if (fabs(l[e]) < t && fabs(l[(e + 1)%3] - .5) < t && fabs(l[(e + 2)%3] - .5) < t) return 3 + e;
+  return -1;
+}
+// for each component of the fespace: 1 (P1: values at the vertices) or 2 (P2: also at the midpoints), checked
+// on all the elements; for each element the list (local dof, node, component) of its degrees of freedom
+static void Nodes(const FESpace &Vh, const char *name, std::vector< int > &deg, std::vector< std::vector< int > > &loc) {
+  const int nc = Vh.N;
+  deg.assign(nc, 1);
+  loc.assign(Vh.NbOfElements, std::vector< int >( ));
+  for (int k = 0; k < Vh.NbOfElements; ++k) {
+    FElement K = Vh[k];
+    auto ipj = K.Pi_h_ipj( );
+    auto P = K.Pi_h_R2( );
+    for (int a = 0; a < ipj.N( ); ++a) {
+      int nd = RefNode(P[ipj[a].p]);
+      if (nd < 0 || ipj[a].j < 0 || ipj[a].j >= nc)
+        ExecError(string(name) + ": only the P1 and P2 Lagrange elements (and their products)");
+      if (nd >= 3) deg[ipj[a].j] = 2;
+      loc[k].push_back(ipj[a].i); loc[k].push_back(nd); loc[k].push_back(ipj[a].j);
+    }
+  }
+}
+static void Interp(const FESpace &Vho, const KN_< double > &uo, const KN_< double > &Do, const FESpace &Vhn, KN< double > &u) {
+  int mpisize = 1;
+  MPI_Comm comm = MPI_COMM_WORLD;
+  MPI_Comm_size(comm, &mpisize);
+  const Mesh &Tho = Vho.Th, &Th = Vhn.Th;
+  const int nto = Tho.nt, nvo = Tho.nv;
+  // the number of components and their degrees: the same on all the processes (a process without old element)
+  std::vector< int > dego, degn;
+  std::vector< std::vector< int > > loco, locn;
+  Nodes(Vho, "interpP2ddm", dego, loco);
+  Nodes(Vhn, "interpP2ddm", degn, locn);
+  int m = Vho.N, lerr = 0, gerr = 0;
+  if (Vhn.N != m) lerr = 3;
+  else if (Do.N( ) != nvo) lerr = 1;
+  else if (uo.N( ) != Vho.NbOfDF) lerr = 2;
+  MPI_Allreduce(&lerr, &gerr, 1, MPI_INT, MPI_MAX, comm);
+  if (gerr == 1) ExecError("interpP2ddm: Do must be P1 on the old mesh (the partition of unity of the P1 degrees of freedom)");
+  if (gerr == 2) ExecError("interpP2ddm(Vho, uo[], Do[], Vhn, u[]): uo must be a function of Vho");
+  if (gerr == 3) ExecError("interpP2ddm: Vho and Vhn must have the same components");
+  {
+    std::vector< int > dl(m), dg(m);
+    for (int c = 0; c < m; ++c) dl[c] = max(nto ? dego[c] : 0, Th.nt ? degn[c] : 0);
+    MPI_Allreduce(dl.data( ), dg.data( ), m, MPI_INT, MPI_MAX, comm);
+    dego = dg;
+  }
+  // the triangles with an owned vertex: a record of 6 + 6 m numbers (the 3 vertices, for each component the
+  // values at the 3 vertices and at the 3 midpoints)
+  const int ps = 6 + 6*m;
+  std::vector< double > prec, pbox, rec(ps);
+  for (int k = 0; k < nto; ++k) {
+    int i0 = Tho(k, 0), i1 = Tho(k, 1), i2 = Tho(k, 2);
+    if (Do[i0] < 0.5 && Do[i1] < 0.5 && Do[i2] < 0.5) continue;
+    R2 P[3] = {Tho[k][0], Tho[k][1], Tho[k][2]};
+    for (int s = 0; s < 3; ++s) { rec[2*s] = P[s].x; rec[2*s + 1] = P[s].y; }
+    std::fill(rec.begin( ) + 6, rec.end( ), 0.);
+    FElement K = Vho[k];
+    const std::vector< int > &L = loco[k];
+    for (size_t a = 0; a < L.size( ); a += 3) rec[6 + 6*L[a + 2] + L[a + 1]] = uo[K(L[a])];
+    prec.insert(prec.end( ), rec.begin( ), rec.end( ));
+    pbox.push_back(min(P[0].x, min(P[1].x, P[2].x))); pbox.push_back(max(P[0].x, max(P[1].x, P[2].x)));
+    pbox.push_back(min(P[0].y, min(P[1].y, P[2].y))); pbox.push_back(max(P[0].y, max(P[1].y, P[2].y)));
+  }
+  const int np = pbox.size( )/4;
+  // the bounding boxes of the new local meshes (all the processes), with a margin (points slightly outside)
+  const int nvn = Th.nv;
+  double bb[4] = {1e300, -1e300, 1e300, -1e300};
+  for (int i = 0; i < nvn; ++i) {
+    bb[0] = min(bb[0], Th(i).x); bb[1] = max(bb[1], Th(i).x);
+    bb[2] = min(bb[2], Th(i).y); bb[3] = max(bb[3], Th(i).y);
+  }
+  double hmax = 0;
+  for (int k = 0; k < Th.nt; ++k)
+    for (int e = 0; e < 3; ++e) hmax = max(hmax, R2(Th[k][e], Th[k][(e + 1)%3]).norme( ));
+  double eps = 1e-9*max(1., max(bb[1] - bb[0], bb[3] - bb[2])), mg = eps + hmax;
+  if (nvn) { bb[0] -= mg; bb[1] += mg; bb[2] -= mg; bb[3] += mg; }
+  std::vector< double > abb(4*mpisize);
+  MPI_Allgather(bb, 4, MPI_DOUBLE, abb.data( ), 4, MPI_DOUBLE, comm);
+  std::vector< int > scnt(mpisize, 0), sdsp(mpisize, 0), rcnt(mpisize, 0), rdsp(mpisize + 1, 0);
+  std::vector< double > sbuf;
+  for (int r = 0; r < mpisize; ++r) {
+    const double *B = &abb[4*r];
+    sdsp[r] = sbuf.size( );
+    for (int q = 0; q < np; ++q) {
+      const double *b = &pbox[4*q];
+      if (b[1] < B[0] || b[0] > B[1] || b[3] < B[2] || b[2] > B[3]) continue;
+      sbuf.insert(sbuf.end( ), prec.begin( ) + q*ps, prec.begin( ) + (q + 1)*ps);
+    }
+    scnt[r] = sbuf.size( ) - sdsp[r];
+  }
+  MPI_Alltoall(scnt.data( ), 1, MPI_INT, rcnt.data( ), 1, MPI_INT, comm);
+  for (int r = 0; r < mpisize; ++r) rdsp[r + 1] = rdsp[r] + rcnt[r];
+  std::vector< double > rbuf(max(rdsp[mpisize], 1));
+  if (sbuf.empty( )) sbuf.push_back(0.);
+  MPI_Alltoallv(sbuf.data( ), scnt.data( ), sdsp.data( ), MPI_DOUBLE, rbuf.data( ), rcnt.data( ), rdsp.data( ), MPI_DOUBLE, comm);
+  const int nr = rdsp[mpisize]/ps;
+  // a grid of buckets on the box of the new local mesh: the received triangles in each bucket
+  const int ng = max(1, int(sqrt(double(max(nr, 1)))/2) + 1);
+  const double gx0 = bb[0], gy0 = bb[2], hx = max(bb[1] - bb[0], 1e-300)/ng, hy = max(bb[3] - bb[2], 1e-300)/ng;
+  auto cellx = [&](double x) { return min(ng - 1, max(0, int((x - gx0)/hx))); };
+  auto celly = [&](double y) { return min(ng - 1, max(0, int((y - gy0)/hy))); };
+  std::vector< std::vector< int > > bucket(ng*ng);
+  for (int q = 0; q < nr; ++q) {
+    const double *p = &rbuf[q*ps];
+    int i0 = cellx(min(p[0], min(p[2], p[4]))), i1 = cellx(max(p[0], max(p[2], p[4])));
+    int j0 = celly(min(p[1], min(p[3], p[5]))), j1 = celly(max(p[1], max(p[3], p[5])));
+    for (int i = i0; i <= i1; ++i) for (int j = j0; j <= j1; ++j) bucket[i + ng*j].push_back(q);
+  }
+  auto bary = [&](int q, const R2 &X, double *l) {
+    const double *p = &rbuf[q*ps];
+    R2 A(p[0], p[1]), B(p[2], p[3]), C(p[4], p[5]);
+    double d = Det(A, B, C);
+    if (fabs(d) < 1e-300) { l[0] = l[1] = l[2] = -1e300; return -1e300; }
+    l[0] = Det(X, B, C)/d; l[1] = Det(A, X, C)/d; l[2] = 1. - l[0] - l[1];
+    return min(l[0], min(l[1], l[2]));
+  };
+  // the degrees of freedom of Vhn: a point (a vertex or a midpoint of a triangle of the new mesh) and a component
+  u.resize(Vhn.NbOfDF);
+  u = 0.;
+  std::vector< char > done(Vhn.NbOfDF, 0);
+  std::vector< int > seen(max(nr, 1), -1);
+  const double tol = 1e-10;
+  int stamp = 0;
+  double l[3], lb[3];
+  for (int k = 0; k < Th.nt; ++k) {
+    FElement K = Vhn[k];
+    const std::vector< int > &L = locn[k];
+    R2 V[3] = {Th[k][0], Th[k][1], Th[k][2]};
+    int lastnd = -2, qb = -1;
+    for (size_t a = 0; a < L.size( ); a += 3) {
+      const int g = K(L[a]), nd = L[a + 1], c = L[a + 2];
+      if (done[g]) continue;
+      done[g] = 1;
+      if (nd != lastnd) {// locate the point of this node (once for the components at the same point)
+        lastnd = nd;
+        R2 X = nd < 3 ? V[nd] : (V[(nd - 2)%3] + V[(nd - 1)%3])*0.5;
+        ++stamp; qb = -1;
+        double best = -1e300;
+        const int ic = cellx(X.x), jc = celly(X.y);
+        int lastRing = ng;
+        for (int ring = 0; ring < ng; ++ring) {
+          for (int i = max(0, ic - ring); i <= min(ng - 1, ic + ring); ++i)
+            for (int j = max(0, jc - ring); j <= min(ng - 1, jc + ring); ++j) {
+              if (max(abs(i - ic), abs(j - jc)) != ring) continue;
+              for (int q : bucket[i + ng*j]) {
+                if (seen[q] == stamp) continue;
+                seen[q] = stamp;
+                double dq = bary(q, X, l);
+                if (dq > best) { best = dq; qb = q; lb[0] = l[0]; lb[1] = l[1]; lb[2] = l[2]; }
+              }
+            }
+          if (best >= -tol) break;
+          if (qb >= 0 && lastRing == ng) lastRing = ring + 1;
+          if (ring >= lastRing) break;
+        }
+        if (qb >= 0 && best < -tol) {// outside: the barycentric coordinates clamped to [0,1]
+          double s = 0;
+          for (int e = 0; e < 3; ++e) { lb[e] = max(0., lb[e]); s += lb[e]; }
+          for (int e = 0; e < 3; ++e) lb[e] = s > 0 ? lb[e]/s : 1./3;
+        }
+      }
+      if (qb < 0) continue;// no received triangle (should not happen): 0
+      const double *w = &rbuf[qb*ps + 6 + 6*c];
+      double val;
+      if (dego[c] == 1) val = lb[0]*w[0] + lb[1]*w[1] + lb[2]*w[2];
+      else {
+        val = 0;
+        for (int e = 0; e < 3; ++e)
+          val += lb[e]*(2*lb[e] - 1)*w[e] + 4*lb[(e + 1)%3]*lb[(e + 2)%3]*w[3 + e];
+      }
+      u[g] = val;
+    }
+  }
+}
+}// namespace InterpP2DDM2
+
+// interpP2ddm(Vho, uo[], Do[], Vhn, u[]) for 2d fespaces (P1 and P2 Lagrange components)
+static double InterpP2DDM(pfes *const &pVho, KN_< double > const &uo, KN_< double > const &Do, pfes *const &pVhn, KN< double > *const &pu) {
+  if (!pVho || !pVhn || !*pVho || !*pVhn) ExecError("interpP2ddm: a fespace is not defined");
+  const Fem2D::FESpace *Vho = (Fem2D::FESpace *)**pVho, *Vhn = (Fem2D::FESpace *)**pVhn;
+  if (!Vho || !Vhn) ExecError("interpP2ddm: a fespace is not defined");
+  InterpP2DDM2::Interp(*Vho, uo, Do, *Vhn, *pu);
+  return 0.;
+}
+
 // ---- remapP0ddm for 3d meshes (mesh3): the same method with tetrahedra (the exact intersections of 2 tetrahedra:
 // a new tetrahedron clipped by the 4 half-spaces of an old one, as remapP0 of msh3.cpp)
 namespace RemapDDM3 {
@@ -2596,6 +3213,8 @@ struct Op {
   std::vector< int > rowBeg, colQ;// per new cell: the received cells which meet it,
   std::vector< double > wgt;// the weights |K n T|/|K n Tho| and
   std::vector< R3 > dKT;// the vectors C_KT - G_T
+  std::vector< double > volo, voln;// meshS: the areas of the owned old cells (in own) and of the owned new cells (0 for
+                                   // the other cells, Dn): the correction of the mass; empty in 3d
 };
 
 static Op *Build(const Fem2D::Mesh3 &Tho, const KN_< double > &Do, const Fem2D::Mesh3 &Th) {
@@ -2840,6 +3459,19 @@ static void Apply(const Op &op, const KN_< double > &uo, KN< double > &u, const 
       }
       u[m*kn + c] = s;
     }
+  if (op.nvk == 3) {// meshS (the same on all the processes): the same correction on all the new cells
+    std::vector< double > loc(2*m + 1, 0.), glo(2*m + 1);// the old masses, the new masses, the new area (global sums)
+    for (int q = 0; q < no; ++q) for (int c = 0; c < m; ++c) loc[c] += op.volo[q]*uo[m*op.own[q] + c];
+    for (int kn = 0; kn < op.ntn; ++kn) {
+      for (int c = 0; c < m; ++c) loc[m + c] += op.voln[kn]*u[m*kn + c];
+      loc[2*m] += op.voln[kn];
+    }
+    MPI_Allreduce(loc.data( ), glo.data( ), 2*m + 1, MPI_DOUBLE, MPI_SUM, comm);
+    for (int c = 0; c < m; ++c) {
+      const double du = glo[2*m] > 0 ? (glo[c] - glo[m + c])/glo[2*m] : 0.;
+      for (int kn = 0; kn < op.ntn; ++kn) u[m*kn + c] += du;
+    }
+  }
 }
 }// namespace RemapDDM3
 
@@ -2849,10 +3481,11 @@ static void Apply(const Op &op, const KN_< double > &uo, KN< double > &u, const 
 //   share a vertex, projected on its plane); each owned old triangle is sent to the processes whose new local mesh
 //   meets its box widened by a margin (the 2 discrete surfaces differ); a new triangle K and an old triangle T (normals
 //   at less than 60 degrees): T projected on the plane of K and clipped by K (TriInter)
-//   the exact mass: each old triangle T gives all its mass |T| u_T to the new triangles in proportion of the areas of
-//   its pieces; the total area of its pieces is summed over the OWNED new cells (Dn, the partition of unity of the new
-//   mesh) of all the processes (sent back to the owner of T, then to all the processes which received T); the slope
-//   term is centred on T (its weighted sum is 0)
+//   u on K is the mean of the reconstructions on its pieces (the weights |piece|/sum of the pieces of K: exact for a
+//   constant, an affine relation between the components of a group, H + zb = c, stays exact); the 2 discrete
+//   surfaces differ (their areas), so the mass of each component is then corrected by the same value on all the new
+//   cells, (M_old - M_new)/|Th| (global sums: the owned old cells, Do, and the owned new cells, Dn, the partition of
+//   unity of the new mesh): the mass is conserved exactly and a lake at rest H + zb stays at rest
 namespace RemapDDMS {
 using Fem2D::R2;
 using Fem2D::R3;
@@ -2971,7 +3604,7 @@ static RemapDDM3::Op *Build(const Fem2D::MeshS &Tho, const KN_< double > &Do, co
   // the received cells: barycentres, normals, areas, boxes (widened by the margin), in a grid of buckets on the box of
   // the new local mesh
   std::vector< R3 > rG(nr), rN(nr);
-  std::vector< double > rA(nr), rbox(6*max(nr, 1));
+  std::vector< double > rbox(6*max(nr, 1));
   const int ng = max(1, int(cbrt(double(max(nr, 1)))/2) + 1);
   double h[3];
   for (int d = 0; d < 3; ++d) h[d] = max(bb[2*d + 1] - bb[2*d], 1e-300)/ng;
@@ -2982,7 +3615,6 @@ static RemapDDM3::Op *Build(const Fem2D::MeshS &Tho, const KN_< double > &Do, co
     R3 P0(p[0], p[1], p[2]), P1(p[3], p[4], p[5]), P2(p[6], p[7], p[8]);
     rG[q] = (P0 + P1 + P2)/3.;
     R3 n = (P1 - P0) ^ (P2 - P0);
-    rA[q] = 0.5*n.norme( );
     rN[q] = n/max(n.norme( ), 1e-300);
     int i0[3], i1[3];
     for (int d = 0; d < 3; ++d) {
@@ -2996,8 +3628,6 @@ static RemapDDM3::Op *Build(const Fem2D::MeshS &Tho, const KN_< double > &Do, co
   // the pieces: per new triangle, the received triangles met, the areas of the pieces and their centroids minus G_T
   std::vector< int > seen(nr, -1);
   std::vector< double > area;// the area of each piece (< 0: the nearest received triangle, K not covered)
-  std::vector< double > sA(nr, 0.);// per received triangle: the areas and moments of its pieces on the owned new cells
-  std::vector< R3 > sD(nr, R3(0., 0., 0.));
   op->rowBeg.assign(1, 0);
   for (int kn = 0; kn < Th.nt; ++kn) {
     R3 A0(Th[kn][0]), A1(Th[kn][1]), A2(Th[kn][2]);
@@ -3011,7 +3641,6 @@ static RemapDDM3::Op *Build(const Fem2D::MeshS &Tho, const KN_< double > &Do, co
     for (int d = 0; d < 3; ++d) { lo[d] = min(A0[d], min(A1[d], A2[d])); hi[d] = max(A0[d], max(A1[d], A2[d])); }
     int i0[3], i1[3];
     for (int d = 0; d < 3; ++d) { i0[d] = cell(lo[d], d); i1[d] = cell(hi[d], d); }
-    const bool owned = Dn[kn] > 0.5;
     size_t row0 = op->colQ.size( );
     for (int i = i0[0]; i <= i1[0]; ++i)
       for (int j = i0[1]; j <= i1[1]; ++j)
@@ -3031,7 +3660,6 @@ static RemapDDM3::Op *Build(const Fem2D::MeshS &Tho, const KN_< double > &Do, co
             if (a <= 0) continue;
             R3 d = A0 + C.x*f1 + C.y*f2 - rG[q];
             op->colQ.push_back(q); area.push_back(a); op->dKT.push_back(d);
-            if (owned) { sA[q] += a; sD[q] += a*d; }
           }
     if (op->colQ.size( ) == row0 && nr) {// K not covered: the nearest received triangle
       R3 Gk = (A0 + A1 + A2)/3.;
@@ -3042,38 +3670,17 @@ static RemapDDM3::Op *Build(const Fem2D::MeshS &Tho, const KN_< double > &Do, co
     }
     op->rowBeg.push_back(op->colQ.size( ));
   }
-  // the totals over all the processes of the areas and moments of the pieces of each owned old triangle: sent back to
-  // its owner (the received lists in the reverse direction), summed, then sent again to the processes which received it
-  std::vector< double > back(4*max(nr, 1));
-  for (int q = 0; q < nr; ++q) { back[4*q] = sA[q]; back[4*q + 1] = sD[q].x; back[4*q + 2] = sD[q].y; back[4*q + 3] = sD[q].z; }
-  std::vector< int > bsc(mpisize), bsd(mpisize), brc(mpisize), brd(mpisize);
-  for (int r = 0; r < mpisize; ++r) { bsc[r] = 4*op->rcnt[r]; bsd[r] = 4*op->rdsp[r]; brc[r] = 4*op->scnt[r]; brd[r] = 4*op->sdsp[r]; }
-  std::vector< double > got(4*max((int)op->sendCells.size( ), 1));
-  MPI_Alltoallv(back.data( ), bsc.data( ), bsd.data( ), MPI_DOUBLE, got.data( ), brc.data( ), brd.data( ), MPI_DOUBLE, comm);
-  std::vector< double > tot(4*max(no, 1), 0.);
-  for (size_t i = 0; i < op->sendCells.size( ); ++i) for (int c = 0; c < 4; ++c) tot[4*op->sendCells[i] + c] += got[4*i + c];
-  std::vector< double > fw(4*max((int)op->sendCells.size( ), 1));
-  for (size_t i = 0; i < op->sendCells.size( ); ++i) for (int c = 0; c < 4; ++c) fw[4*i + c] = tot[4*op->sendCells[i] + c];
-  std::vector< double > T(4*max(nr, 1));
-  MPI_Alltoallv(fw.data( ), brc.data( ), brd.data( ), MPI_DOUBLE, T.data( ), bsc.data( ), bsd.data( ), MPI_DOUBLE, comm);
-  // the weights: frac_KT |T|/|K| (frac_KT = the area of the piece / the total area of the pieces of T), the slope terms
-  // centred on T
+  // the weights: the area of the piece / the total area of the pieces of K (the mean on K); the areas of the owned
+  // cells for the correction of the mass (Apply)
   op->wgt.resize(area.size( ));
   for (int kn = 0; kn < Th.nt; ++kn) {
-    const double vK = Th[kn].mesure( );
     double sK = 0;
     for (int e = op->rowBeg[kn]; e < op->rowBeg[kn + 1]; ++e) if (area[e] > 0) sK += area[e];
-    for (int e = op->rowBeg[kn]; e < op->rowBeg[kn + 1]; ++e) {
-      const int q = op->colQ[e];
-      if (area[e] < 0) { op->wgt[e] = 1.; continue; }
-      const double tA = T[4*q];
-      if (tA > 0) {
-        op->wgt[e] = area[e]/tA*rA[q]/vK;
-        op->dKT[e] = op->dKT[e] - R3(T[4*q + 1], T[4*q + 2], T[4*q + 3])/tA;
-      }
-      else op->wgt[e] = area[e]/sK;// T meets no owned new cell (only overlap cells here): the mean over K
-    }
+    for (int e = op->rowBeg[kn]; e < op->rowBeg[kn + 1]; ++e) op->wgt[e] = area[e] < 0 ? 1. : area[e]/sK;
   }
+  op->volo.resize(no); op->voln.resize(Th.nt);
+  for (int q = 0; q < no; ++q) op->volo[q] = Tho[op->own[q]].mesure( );
+  for (int kn = 0; kn < Th.nt; ++kn) op->voln[kn] = Dn[kn] > 0.5 ? Th[kn].mesure( ) : 0.;
   return op;
 }
 }// namespace RemapDDMS
@@ -3163,6 +3770,641 @@ static long RemapP0DDMBuildS(const Fem2D::MeshS *const &pTho, KN_< double > cons
   return R;
 }
 
+// ============================================================================================================
+// remapP1ddm(Tho, uo[], Do[], Th, u[]) for 3d meshes (mesh3) and remapP1ddm(Tho, uo[], Do[], Th, Dn[], u[]) for surface
+// meshes (meshS): the parallel version of remapP1 on a mesh3 / meshS (msh3.cpp, the median dual of builddualmesh: the
+// part of C_v in a cell K is the part of K where the barycentric coordinate of v is the largest)
+//   Do: P1 on Tho, 1 on the vertices owned by this process (the partition of unity A.D of a P1), 0 elsewhere; uo
+//   consistent on the overlap; Th: the new local mesh (after DmeshReconstruct, overlap of 3 layers); meshS: Dn the P1
+//   partition of unity of the new mesh
+//   each owned old control volume: its center of gravity, its limited affine reconstruction (least squares on the
+//   centers of gravity of the neighbours, limited at the vertices of its pieces, the same limiter for all the
+//   components); each old cell with an owned vertex is sent (MPI_Alltoallv, bounding boxes) with, for each of its
+//   vertices, owned or not, G, the value and the slope; the receiver intersects exactly the pieces of the owned
+//   vertices with the pieces of its new cells (mesh3: polyhedra; meshS: the old triangle projected on the plane of the
+//   new one, normals at less than 60 degrees): u = the mean on the new control volume; each old piece is counted
+//   once (by the owner of its vertex): mesh3: the sums |C_i| u_i conserved exactly; meshS (the 2 discrete surfaces
+//   differ, their areas): then the mass of each component corrected by the same value on all the new control volumes
+//   (global sums with Do and Dn): the mass is exact and H + zb stays constant (a lake at rest stays at rest)
+// ============================================================================================================
+namespace RemapP1DDM3 {
+using Fem2D::R2;
+using Fem2D::R3;
+// a convex polyhedron (as RemapPolyB of msh3.cpp): K n T and the 3 + 3 planes of 2 pieces
+struct Poly {
+  int nf;
+  int nv[16];
+  R3 p[16][16];
+};
+// the part of the convex polyhedron P where (n, x - p0) >= -eps (in place), n a unit vector; a face whose kept part is
+// on the plane (the near-coplanar planes of 2 meshes) is removed: the face of the cut replaces it (not twice)
+static void Clip(Poly &P, const R3 &n, const R3 &p0, double eps) {
+  bool cut = false;
+  for (int f = 0; f < P.nf && !cut; ++f)
+    for (int i = 0; i < P.nv[f] && !cut; ++i) cut = (n, P.p[f][i] - p0) < -eps;
+  if (!cut) return;
+  Poly Q;
+  Q.nf = 0;
+  R3 cap[256];
+  int nc = 0;
+  for (int f = 0; f < P.nf; ++f) {
+    const int nvf = P.nv[f];
+    R3 *G = Q.p[Q.nf];
+    int m = 0;
+    bool fon = true;// the kept part of the face on the plane (its kept vertices on the plane, the cuts are on it)
+    for (int i = 0; i < nvf; ++i) {
+      const R3 &p = P.p[f][i], &q = P.p[f][(i + 1)%nvf];
+      double dp = (n, p - p0), dq = (n, q - p0);
+      if (dp >= -eps) {
+        if (m < 16) G[m++] = p;
+        if (dp <= eps) { if (nc < 256) cap[nc++] = p; }
+        else fon = false;
+      }
+      if ((dp > eps && dq < -eps) || (dp < -eps && dq > eps)) {
+        R3 r = p + (dp/(dp - dq))*(q - p);
+        if (m < 16) G[m++] = r;
+        if (nc < 256) cap[nc++] = r;
+      }
+    }
+    if (fon && m >= 3) continue;// on the plane: the face of the cut replaces it
+    if (m >= 3 && Q.nf < 16) Q.nv[Q.nf++] = m;
+  }
+  R3 C[256];
+  int ncc = 0;
+  for (int i = 0; i < nc; ++i) {
+    bool dup = false;
+    for (int j = 0; j < ncc && !dup; ++j) dup = (cap[i] - C[j]).norme2( ) <= eps*eps;
+    if (!dup) C[ncc++] = cap[i];
+  }
+  if (ncc >= 3 && ncc <= 16 && Q.nf < 16) {
+    R3 c(0., 0., 0.);
+    for (int i = 0; i < ncc; ++i) c += C[i];
+    c /= ncc;
+    R3 e1 = C[0] - c;
+    e1 /= max(e1.norme( ), 1e-300);
+    R3 e2 = n ^ e1;
+    e2 /= max(e2.norme( ), 1e-300);
+    std::pair< double, int > ang[16];
+    for (int i = 0; i < ncc; ++i) ang[i] = std::make_pair(atan2((C[i] - c, e2), (C[i] - c, e1)), i);
+    std::sort(ang, ang + ncc);
+    for (int i = 0; i < ncc; ++i) Q.p[Q.nf][i] = C[ang[i].second];
+    Q.nv[Q.nf++] = ncc;
+  }
+  P = Q;
+}
+static const int Fv[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
+static void Tet(Poly &P, const R3 *A) {
+  P.nf = 4;
+  for (int f = 0; f < 4; ++f) { P.nv[f] = 3; for (int j = 0; j < 3; ++j) P.p[f][j] = A[Fv[f][j]]; }
+}
+static double Vol(const Poly &P, R3 &C) {
+  C = R3(0., 0., 0.);
+  if (P.nf < 4) return 0.;
+  R3 O(0., 0., 0.);
+  int no = 0;
+  for (int f = 0; f < P.nf; ++f) for (int i = 0; i < P.nv[f]; ++i) O += P.p[f][i], no++;
+  O /= no;
+  double v = 0;
+  R3 c(0., 0., 0.);
+  for (int f = 0; f < P.nf; ++f)
+    for (int i = 1; i + 1 < P.nv[f]; ++i) {
+      const R3 &p0 = P.p[f][0], &p1 = P.p[f][i], &p2 = P.p[f][i + 1];
+      double vt = fabs(((p1 - p0) ^ (p2 - p0), O - p0))/6.;
+      v += vt;
+      c += (O + p0 + p1 + p2)*(vt/4.);
+    }
+  C = v > 0 ? c/v : O;
+  return v;
+}
+static void Grad(const R3 *A, R3 *g) {// the gradients of the barycentric coordinates of the tetrahedron A
+  for (int i = 0; i < 4; ++i) {
+    const R3 &a = A[Fv[i][0]], &b = A[Fv[i][1]], &c = A[Fv[i][2]];
+    R3 n = (b - a) ^ (c - a);
+    double s = (n, A[i] - a);
+    g[i] = n/(fabs(s) > 1e-300 ? s : 1e-300);
+  }
+}
+static void InTet(Poly &P, const R3 *A, const R3 *g, double eps) {
+  for (int i = 0; i < 4 && P.nf >= 4; ++i) Clip(P, g[i]/max(g[i].norme( ), 1e-300), A[(i + 1)%4], eps);
+}
+static void Piece(Poly &P, const R3 *A, const R3 *g, int l, double eps) {// lambda_l >= lambda_w (w != l)
+  for (int w = 0; w < 4 && P.nf >= 4; ++w) {
+    if (w == l) continue;
+    R3 n = g[l] - g[w];
+    Clip(P, n/max(n.norme( ), 1e-300), (A[l] + A[w])*0.5, eps);
+  }
+}
+// 2d polygons (meshS, in the plane of the new triangle)
+static int Clip2(const R2 *P, int n, const R2 &nr, const R2 &p0, R2 *Q) {
+  int m = 0;
+  for (int i = 0; i < n; ++i) {
+    const R2 &p = P[i], &q = P[(i + 1)%n];
+    double dp = (nr, p - p0), dq = (nr, q - p0);
+    if (dp >= 0) Q[m++] = p;
+    if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) Q[m++] = p + (dp/(dp - dq))*(q - p);
+  }
+  return m;
+}
+static double Area2(const R2 *P, int n, R2 &C) {
+  double s = 0;
+  R2 c(0., 0.);
+  for (int i = 1; i + 1 < n; ++i) {
+    double d = RemapDDM::Det(P[0], P[i], P[i + 1]);
+    s += d;
+    c += (P[0] + P[i] + P[i + 1])*(d/3.);
+  }
+  C = fabs(s) > 0 ? c/s : (n ? P[0] : R2(0., 0.));
+  return n > 2 ? fabs(s)/2 : 0.;
+}
+static void Grad2(const R2 *B, R2 *g) {
+  for (int i = 0; i < 3; ++i) {
+    R2 e = B[(i + 2)%3] - B[(i + 1)%3], nr(-e.y, e.x);
+    double s = (nr, B[i] - B[(i + 1)%3]);
+    g[i] = nr/(fabs(s) > 1e-300 ? s : 1e-300);
+  }
+}
+static int Piece2(R2 *P, int n, const R2 *B, const R2 *g, int l) {
+  R2 Q[24];
+  for (int w = 0; w < 3 && n > 2; ++w) {
+    if (w == l) continue;
+    n = Clip2(P, n, g[l] - g[w], (B[l] + B[w])*0.5, Q);
+    for (int i = 0; i < n; ++i) P[i] = Q[i];
+  }
+  return n;
+}
+// the limited slope of the owned vertex iv: least squares (dim 3: in space; dim 2: in the tangent plane E1, E2) on the
+// centers of gravity of the neighbours, limited at the points pts of its pieces; g[c] the slopes of the m components
+template< class MM >
+static void Slope(const MM &Tho, int nvk, int iv, int m, const KN_< double > &uo, const KN< R3 > &G, const KN< int > &vbeg,
+                  const KN< int > &vcell, KN< int > &markv, bool tangent, const R3 &Nv, std::vector< R3 > &g) {
+  std::vector< int > nb;
+  markv[iv] = iv;
+  for (int p = vbeg[iv]; p < vbeg[iv + 1]; ++p)
+    for (int l = 0; l < nvk; ++l) { int w = Tho(vcell[p], l); if (markv[w] != iv) { markv[w] = iv; nb.push_back(w); } }
+  g.assign(m, R3(0., 0., 0.));
+  std::vector< double > umin(m), umax(m);
+  std::vector< R3 > r(m, R3(0., 0., 0.));
+  R3 E1, E2;
+  if (tangent) {
+    E1 = fabs(Nv.x) < 0.9 ? R3(1., 0., 0.) ^ Nv : R3(0., 1., 0.) ^ Nv;
+    E1 /= max(E1.norme( ), 1e-300);
+    E2 = Nv ^ E1;
+  }
+  double M3[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+  for (int c = 0; c < m; ++c) umin[c] = umax[c] = uo[m*iv + c];
+  for (size_t q = 0; q < nb.size( ); ++q) {
+    int w = nb[q];
+    R3 d = G[w] - G[iv];
+    double dd[3] = {d.x, d.y, d.z};
+    if (tangent) { dd[0] = (d, E1); dd[1] = (d, E2); dd[2] = 0; }
+    double wt = 1./max(dd[0]*dd[0] + dd[1]*dd[1] + dd[2]*dd[2], 1e-300);
+    for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b) M3[a][b] += wt*dd[a]*dd[b];
+    for (int c = 0; c < m; ++c) {
+      double du = uo[m*w + c] - uo[m*iv + c];
+      r[c] += (wt*du)*R3(dd[0], dd[1], dd[2]);
+      umin[c] = min(umin[c], uo[m*w + c]); umax[c] = max(umax[c], uo[m*w + c]);
+    }
+  }
+  if (tangent) {
+    double dt = M3[0][0]*M3[1][1] - M3[0][1]*M3[0][1];
+    if (nb.size( ) < 2 || !(dt > 1e-12*(M3[0][0] + M3[1][1])*(M3[0][0] + M3[1][1]))) return;
+    for (int c = 0; c < m; ++c) g[c] = ((M3[1][1]*r[c].x - M3[0][1]*r[c].y)/dt)*E1 + ((M3[0][0]*r[c].y - M3[0][1]*r[c].x)/dt)*E2;
+  } else {
+    double (&M)[3][3] = M3, I[3][3];
+    I[0][0] = M[1][1]*M[2][2] - M[1][2]*M[2][1]; I[0][1] = M[0][2]*M[2][1] - M[0][1]*M[2][2]; I[0][2] = M[0][1]*M[1][2] - M[0][2]*M[1][1];
+    I[1][0] = M[1][2]*M[2][0] - M[1][0]*M[2][2]; I[1][1] = M[0][0]*M[2][2] - M[0][2]*M[2][0]; I[1][2] = M[0][2]*M[1][0] - M[0][0]*M[1][2];
+    I[2][0] = M[1][0]*M[2][1] - M[1][1]*M[2][0]; I[2][1] = M[0][1]*M[2][0] - M[0][0]*M[2][1]; I[2][2] = M[0][0]*M[1][1] - M[0][1]*M[1][0];
+    double dt = M[0][0]*I[0][0] + M[0][1]*I[1][0] + M[0][2]*I[2][0], tr = M[0][0] + M[1][1] + M[2][2];
+    if (nb.size( ) < 3 || !(dt > 1e-12*tr*tr*tr)) return;
+    for (int c = 0; c < m; ++c)
+      g[c] = R3((I[0][0]*r[c].x + I[0][1]*r[c].y + I[0][2]*r[c].z)/dt, (I[1][0]*r[c].x + I[1][1]*r[c].y + I[1][2]*r[c].z)/dt,
+                (I[2][0]*r[c].x + I[2][1]*r[c].y + I[2][2]*r[c].z)/dt);
+  }
+  double a = 1.;// the limiter: the points of the pieces (v, the middles of the edges, the centroids of the faces, the
+                // centroid of the cell)
+  for (int p = vbeg[iv]; p < vbeg[iv + 1]; ++p) {
+    const int k = vcell[p];
+    R3 A[4];
+    int l = 0;
+    for (int j = 0; j < nvk; ++j) { A[j] = Tho[k][j]; if (Tho(k, j) == iv) l = j; }
+    R3 pts[8];
+    int np = 0, o[3], no = 0;
+    for (int w = 0; w < nvk; ++w) if (w != l) o[no++] = w;
+    pts[np++] = A[l];
+    for (int j = 0; j < no; ++j) pts[np++] = (A[l] + A[o[j]])*0.5;
+    if (nvk == 4) for (int j = 0; j < 3; ++j) pts[np++] = (A[l] + A[o[j]] + A[o[(j + 1)%3]])/3.;
+    R3 cen(0., 0., 0.);
+    for (int j = 0; j < nvk; ++j) cen += A[j];
+    pts[np++] = cen/nvk;
+    for (int c = 0; c < m; ++c) {
+      double uv = uo[m*iv + c];
+      for (int s = 0; s < np; ++s) {
+        double dv = (g[c], pts[s] - G[iv]);
+        if (dv > 1e-300) a = min(a, (umax[c] - uv)/dv);
+        else if (dv < -1e-300) a = min(a, (umin[c] - uv)/dv);
+      }
+    }
+  }
+  for (int c = 0; c < m; ++c) g[c] *= max(0., a);
+}
+// the cells of Th around each vertex (CSR)
+template< class M >
+static void Around(const M &Th, int nvk, KN< int > &vbeg, KN< int > &vcell) {
+  const int nt = Th.nt, nv = Th.nv;
+  vbeg.resize(nv + 1); vcell.resize(max(nvk*nt, 1));
+  vbeg = 0;
+  for (int k = 0; k < nt; ++k) for (int l = 0; l < nvk; ++l) vbeg[Th(k, l) + 1]++;
+  for (int i = 0; i < nv; ++i) vbeg[i + 1] += vbeg[i];
+  KN< int > fill(nv);
+  fill = 0;
+  for (int k = 0; k < nt; ++k) for (int l = 0; l < nvk; ++l) { int i = Th(k, l); vcell[vbeg[i] + fill[i]++] = k; }
+}
+// the exchange: the records (size rsz) of the old cells whose box (6 numbers in box, widened by margin) meets the
+// box of the new local mesh of each process; returns the received records
+static void Exchange(const std::vector< double > &rec, const std::vector< double > &box, int rsz, const double *bb,
+                     std::vector< double > &rbuf) {
+  int mpisize = 1;
+  MPI_Comm comm = MPI_COMM_WORLD;
+  MPI_Comm_size(comm, &mpisize);
+  std::vector< double > abb(6*mpisize);
+  MPI_Allgather(const_cast< double * >(bb), 6, MPI_DOUBLE, abb.data( ), 6, MPI_DOUBLE, comm);
+  const int nc = box.size( )/6;
+  std::vector< int > scnt(mpisize, 0), sdsp(mpisize, 0), rcnt(mpisize, 0), rdsp(mpisize + 1, 0);
+  std::vector< double > sbuf;
+  for (int r = 0; r < mpisize; ++r) {
+    const double *B = &abb[6*r];
+    sdsp[r] = sbuf.size( );
+    for (int q = 0; q < nc; ++q) {
+      const double *b = &box[6*q];
+      if (b[1] < B[0] || b[0] > B[1] || b[3] < B[2] || b[2] > B[3] || b[5] < B[4] || b[4] > B[5]) continue;
+      sbuf.insert(sbuf.end( ), rec.begin( ) + q*rsz, rec.begin( ) + (q + 1)*rsz);
+    }
+    scnt[r] = sbuf.size( ) - sdsp[r];
+  }
+  MPI_Alltoall(scnt.data( ), 1, MPI_INT, rcnt.data( ), 1, MPI_INT, comm);
+  for (int r = 0; r < mpisize; ++r) rdsp[r + 1] = rdsp[r] + rcnt[r];
+  rbuf.assign(max(rdsp[mpisize], 1), 0.);
+  if (sbuf.empty( )) sbuf.push_back(0.);
+  MPI_Alltoallv(sbuf.data( ), scnt.data( ), sdsp.data( ), MPI_DOUBLE, rbuf.data( ), rcnt.data( ), rdsp.data( ), MPI_DOUBLE, comm);
+  rbuf.resize(rdsp[mpisize]);
+}
+// the number of components (the same on all the processes) and the checks
+static int NbComp(int nvo, const KN_< double > &uo, const KN_< double > &Do, int nvn, const KN_< double > *Dn) {
+  MPI_Comm comm = MPI_COMM_WORLD;
+  int m = nvo ? uo.N( )/nvo : 1, mg = 0, ml = nvo ? m : 0;
+  MPI_Allreduce(&ml, &mg, 1, MPI_INT, MPI_MAX, comm);
+  m = max(mg, 1);
+  int lerr = (Do.N( ) != nvo) ? 1 : ((nvo && uo.N( ) != m*nvo) ? 2 : ((Dn && Dn->N( ) != nvn) ? 3 : 0)), gerr = 0;
+  MPI_Allreduce(&lerr, &gerr, 1, MPI_INT, MPI_MAX, comm);
+  if (gerr == 1) ExecError("remapP1ddm: Do must be P1 on Tho (the partition of unity of the P1 degrees of freedom)");
+  if (gerr == 2) ExecError("remapP1ddm(Tho, uo[], Do[], Th, u[]): uo must be P1 on Tho (or [P1,...,P1])");
+  if (gerr == 3) ExecError("remapP1ddm (meshS): Dn must be P1 on Th (the partition of unity of the new mesh)");
+  return m;
+}
+
+// ---- mesh3
+static void Transfer3(const Fem2D::Mesh3 &Tho, const KN_< double > &uo, const KN_< double > &Do, const Fem2D::Mesh3 &Th,
+                      KN< double > &u) {
+  const int nvo = Tho.nv, nto = Tho.nt, nvn = Th.nv;
+  const int m = NbComp(nvo, uo, Do, nvn, 0);
+  KN< int > vbeg, vtet;
+  Around(Tho, 4, vbeg, vtet);
+  std::vector< R3 > go(4*max(nto, 1));
+  std::vector< double > ho(max(nto, 1));
+  for (int k = 0; k < nto; ++k) {
+    R3 A[4] = {Tho[k][0], Tho[k][1], Tho[k][2], Tho[k][3]};
+    Grad(A, &go[4*k]);
+    double h = 0;
+    for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) h = max(h, (A[i] - A[j]).norme( ));
+    ho[k] = h;
+  }
+  KN< R3 > G(nvo);
+  KN< double > V(nvo);
+  G = R3(0., 0., 0.); V = 0.;
+  for (int k = 0; k < nto; ++k) {
+    R3 A[4] = {Tho[k][0], Tho[k][1], Tho[k][2], Tho[k][3]}, C;
+    for (int l = 0; l < 4; ++l) {
+      Poly P;
+      Tet(P, A);
+      Piece(P, A, &go[4*k], l, 1e-12*ho[k]);
+      double v = Vol(P, C);
+      V[Tho(k, l)] += v; G[Tho(k, l)] += C*v;
+    }
+  }
+  for (int i = 0; i < nvo; ++i) if (V[i] > 0) G[i] /= V[i];
+  // the owned vertices: the limited slopes
+  const int vs = 4 + 4*m;// per vertex of a record: owned, G, then (u, g) per component
+  std::vector< double > vrec(max(nvo, 1)*vs, 0.);
+  {
+    KN< int > markv(nvo);
+    markv = -1;
+    std::vector< R3 > g;
+    for (int iv = 0; iv < nvo; ++iv) {
+      if (Do[iv] < 0.5) continue;
+      Slope(Tho, 4, iv, m, uo, G, vbeg, vtet, markv, false, R3(0., 0., 1.), g);
+      double *w = &vrec[iv*vs];
+      w[0] = 1; w[1] = G[iv].x; w[2] = G[iv].y; w[3] = G[iv].z;
+      for (int c = 0; c < m; ++c) { w[4 + 4*c] = uo[m*iv + c]; w[5 + 4*c] = g[c].x; w[6 + 4*c] = g[c].y; w[7 + 4*c] = g[c].z; }
+    }
+  }
+  // the records of the old tetrahedra with an owned vertex: 12 coordinates, then 4 vertices
+  const int rsz = 12 + 4*vs;
+  std::vector< double > rec, box;
+  for (int k = 0; k < nto; ++k) {
+    bool own = false;
+    for (int l = 0; l < 4; ++l) own = own || Do[Tho(k, l)] > 0.5;
+    if (!own) continue;
+    double b[6] = {1e300, -1e300, 1e300, -1e300, 1e300, -1e300};
+    for (int l = 0; l < 4; ++l) {
+      R3 P(Tho[k][l]);
+      rec.push_back(P.x); rec.push_back(P.y); rec.push_back(P.z);
+      for (int d = 0; d < 3; ++d) { b[2*d] = min(b[2*d], P[d]); b[2*d + 1] = max(b[2*d + 1], P[d]); }
+    }
+    for (int l = 0; l < 4; ++l) rec.insert(rec.end( ), vrec.begin( ) + Tho(k, l)*vs, vrec.begin( ) + (Tho(k, l) + 1)*vs);
+    box.insert(box.end( ), b, b + 6);
+  }
+  double bb[6] = {1e300, -1e300, 1e300, -1e300, 1e300, -1e300};
+  for (int i = 0; i < nvn; ++i) { R3 P(Th(i)); for (int d = 0; d < 3; ++d) { bb[2*d] = min(bb[2*d], P[d]); bb[2*d + 1] = max(bb[2*d + 1], P[d]); } }
+  double eps0 = 1e-9*max(1., max(bb[1] - bb[0], max(bb[3] - bb[2], bb[5] - bb[4])));
+  if (nvn) for (int d = 0; d < 3; ++d) { bb[2*d] -= eps0; bb[2*d + 1] += eps0; }
+  std::vector< double > rbuf;
+  Exchange(rec, box, rsz, bb, rbuf);
+  const int nr = rbuf.size( )/rsz;
+  // the buckets of the received tetrahedra
+  const int ng = max(1, int(cbrt(double(max(nr, 1)))/2) + 1);
+  double hgr[3];
+  for (int d = 0; d < 3; ++d) hgr[d] = max(bb[2*d + 1] - bb[2*d], 1e-300)/ng;
+  auto cell = [&](double x, int d) { return min(ng - 1, max(0, int((x - bb[2*d])/hgr[d]))); };
+  std::vector< std::vector< int > > bucket(ng*ng*ng);
+  std::vector< double > rbox(6*max(nr, 1));
+  for (int q = 0; q < nr; ++q) {
+    const double *p = &rbuf[q*rsz];
+    int i0[3], i1[3];
+    for (int d = 0; d < 3; ++d) {
+      double lo = min(min(p[d], p[3 + d]), min(p[6 + d], p[9 + d])), hi = max(max(p[d], p[3 + d]), max(p[6 + d], p[9 + d]));
+      rbox[6*q + 2*d] = lo; rbox[6*q + 2*d + 1] = hi;
+      i0[d] = cell(lo, d); i1[d] = cell(hi, d);
+    }
+    for (int i = i0[0]; i <= i1[0]; ++i) for (int j = i0[1]; j <= i1[1]; ++j) for (int l = i0[2]; l <= i1[2]; ++l) bucket[i + ng*(j + ng*l)].push_back(q);
+  }
+  KN< double > su(m*nvn), sa(nvn);
+  su = 0.; sa = 0.;
+  std::vector< int > seen(max(nr, 1), -1);
+  for (int kn = 0; kn < Th.nt; ++kn) {
+    R3 An[4] = {Th[kn][0], Th[kn][1], Th[kn][2], Th[kn][3]}, gn[4];
+    Grad(An, gn);
+    double lo[3], hi[3], hn = 0;
+    for (int d = 0; d < 3; ++d) { lo[d] = hi[d] = An[0][d]; for (int l = 1; l < 4; ++l) { lo[d] = min(lo[d], An[l][d]); hi[d] = max(hi[d], An[l][d]); } }
+    for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) hn = max(hn, (An[i] - An[j]).norme( ));
+    const double eps = 1e-12*hn, vK = Th[kn].mesure( );
+    int i0[3], i1[3];
+    for (int d = 0; d < 3; ++d) { i0[d] = cell(lo[d] - 1e-9*hn, d); i1[d] = cell(hi[d] + 1e-9*hn, d); }
+    for (int i = i0[0]; i <= i1[0]; ++i)
+      for (int j = i0[1]; j <= i1[1]; ++j)
+        for (int l = i0[2]; l <= i1[2]; ++l)
+          for (int q : bucket[i + ng*(j + ng*l)]) {
+            if (seen[q] == kn) continue;
+            seen[q] = kn;
+            const double *b = &rbox[6*q];
+            if (b[1] < lo[0] || b[0] > hi[0] || b[3] < lo[1] || b[2] > hi[1] || b[5] < lo[2] || b[4] > hi[2]) continue;
+            const double *p = &rbuf[q*rsz];
+            R3 B[4] = {R3(p[0], p[1], p[2]), R3(p[3], p[4], p[5]), R3(p[6], p[7], p[8]), R3(p[9], p[10], p[11])}, gb[4], C;
+            Grad(B, gb);
+            Poly P;
+            Tet(P, An);
+            InTet(P, B, gb, eps);
+            if (Vol(P, C) <= 1e-14*vK) continue;
+            for (int lo2 = 0; lo2 < 4; ++lo2) {
+              const double *w = p + 12 + lo2*vs;
+              if (w[0] < 0.5) continue;// not an owned vertex of the sender
+              Poly Po = P;
+              Piece(Po, B, gb, lo2, eps);
+              if (Po.nf < 4) continue;
+              const R3 Gv(w[1], w[2], w[3]);
+              for (int ln = 0; ln < 4; ++ln) {
+                Poly Pn = Po;
+                Piece(Pn, An, gn, ln, eps);
+                double a = Vol(Pn, C);
+                if (a <= 0) continue;
+                const int vn = Th(kn, ln);
+                const R3 d = C - Gv;
+                sa[vn] += a;
+                for (int c = 0; c < m; ++c) su[m*vn + c] += a*(w[4 + 4*c] + w[5 + 4*c]*d.x + w[6 + 4*c]*d.y + w[7 + 4*c]*d.z);
+              }
+            }
+          }
+  }
+  u.resize(m*nvn);
+  for (int vn = 0; vn < nvn; ++vn) {
+    if (sa[vn] > 0) { for (int c = 0; c < m; ++c) u[m*vn + c] = su[m*vn + c]/sa[vn]; continue; }
+    int qb = -1, lb = 0;// not covered: the nearest owned vertex received
+    double db = 1e300;
+    for (int q = 0; q < nr; ++q)
+      for (int l = 0; l < 4; ++l) {
+        const double *w = &rbuf[q*rsz + 12 + l*vs];
+        if (w[0] < 0.5) continue;
+        double dd = (R3(w[1], w[2], w[3]) - R3(Th(vn))).norme2( );
+        if (dd < db) { db = dd; qb = q; lb = l; }
+      }
+    for (int c = 0; c < m; ++c) u[m*vn + c] = qb >= 0 ? rbuf[qb*rsz + 12 + lb*vs + 4 + 4*c] : 0.;
+  }
+}
+
+// ---- meshS
+static void TransferS(const Fem2D::MeshS &Tho, const KN_< double > &uo, const KN_< double > &Do, const Fem2D::MeshS &Th,
+                      const KN_< double > &Dn, KN< double > &u) {
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int nvo = Tho.nv, nto = Tho.nt, nvn = Th.nv;
+  const int m = NbComp(nvo, uo, Do, nvn, &Dn);
+  KN< int > vbeg, vtri;
+  Around(Tho, 3, vbeg, vtri);
+  // the old control volumes: areas (|T|/3), centers of gravity, normals
+  KN< R3 > G(nvo), Nv(nvo);
+  KN< double > V(nvo);
+  G = R3(0., 0., 0.); Nv = R3(0., 0., 0.); V = 0.;
+  double hmaxo = 0;
+  for (int k = 0; k < nto; ++k) {
+    R3 A[3] = {Tho[k][0], Tho[k][1], Tho[k][2]};
+    R3 n = (A[1] - A[0]) ^ (A[2] - A[0]);
+    const double aT = 0.5*n.norme( );
+    R3 c = (A[0] + A[1] + A[2])/3.;
+    for (int l = 0; l < 3; ++l) {
+      R3 m1 = (A[l] + A[(l + 1)%3])*0.5, m2 = (A[l] + A[(l + 2)%3])*0.5;
+      int iv = Tho(k, l);
+      V[iv] += aT/3.;
+      G[iv] += (((A[l] + m1 + c)/3. + (A[l] + c + m2)/3.)*0.5)*(aT/3.);
+      Nv[iv] += n;
+      hmaxo = max(hmaxo, (A[(l + 1)%3] - A[l]).norme( ));
+    }
+  }
+  for (int i = 0; i < nvo; ++i) { if (V[i] > 0) G[i] /= V[i]; Nv[i] /= max(Nv[i].norme( ), 1e-300); }
+  double hg;
+  MPI_Allreduce(&hmaxo, &hg, 1, MPI_DOUBLE, MPI_MAX, comm);
+  const double margin = 0.25*hg;// the distance between the 2 discrete surfaces is much smaller than the triangles
+  const int vs = 4 + 4*m;
+  std::vector< double > vrec(max(nvo, 1)*vs, 0.);
+  double Mo[64] = {0};// the old masses (owned control volumes), m <= 63
+  if (m > 63) ExecError("remapP1ddm (meshS): at most 63 components");
+  {
+    KN< int > markv(nvo);
+    markv = -1;
+    std::vector< R3 > g;
+    for (int iv = 0; iv < nvo; ++iv) {
+      if (Do[iv] < 0.5) continue;
+      Slope(Tho, 3, iv, m, uo, G, vbeg, vtri, markv, true, Nv[iv], g);
+      double *w = &vrec[iv*vs];
+      w[0] = 1; w[1] = G[iv].x; w[2] = G[iv].y; w[3] = G[iv].z;
+      for (int c = 0; c < m; ++c) {
+        w[4 + 4*c] = uo[m*iv + c]; w[5 + 4*c] = g[c].x; w[6 + 4*c] = g[c].y; w[7 + 4*c] = g[c].z;
+        Mo[c] += V[iv]*uo[m*iv + c];
+      }
+    }
+  }
+  const int rsz = 9 + 3*vs;
+  std::vector< double > rec, box;
+  for (int k = 0; k < nto; ++k) {
+    bool own = false;
+    for (int l = 0; l < 3; ++l) own = own || Do[Tho(k, l)] > 0.5;
+    if (!own) continue;
+    double b[6] = {1e300, -1e300, 1e300, -1e300, 1e300, -1e300};
+    for (int l = 0; l < 3; ++l) {
+      R3 P(Tho[k][l]);
+      rec.push_back(P.x); rec.push_back(P.y); rec.push_back(P.z);
+      for (int d = 0; d < 3; ++d) { b[2*d] = min(b[2*d], P[d] - margin); b[2*d + 1] = max(b[2*d + 1], P[d] + margin); }
+    }
+    for (int l = 0; l < 3; ++l) rec.insert(rec.end( ), vrec.begin( ) + Tho(k, l)*vs, vrec.begin( ) + (Tho(k, l) + 1)*vs);
+    box.insert(box.end( ), b, b + 6);
+  }
+  double bb[6] = {1e300, -1e300, 1e300, -1e300, 1e300, -1e300};
+  for (int i = 0; i < nvn; ++i) { R3 P(Th(i)); for (int d = 0; d < 3; ++d) { bb[2*d] = min(bb[2*d], P[d]); bb[2*d + 1] = max(bb[2*d + 1], P[d]); } }
+  if (nvn) for (int d = 0; d < 3; ++d) { bb[2*d] -= margin; bb[2*d + 1] += margin; }
+  std::vector< double > rbuf;
+  Exchange(rec, box, rsz, bb, rbuf);
+  const int nr = rbuf.size( )/rsz;
+  const int ng = max(1, int(cbrt(double(max(nr, 1)))/2) + 1);
+  double hgr[3];
+  for (int d = 0; d < 3; ++d) hgr[d] = max(bb[2*d + 1] - bb[2*d], 1e-300)/ng;
+  auto cell = [&](double x, int d) { return min(ng - 1, max(0, int((x - bb[2*d])/hgr[d]))); };
+  std::vector< std::vector< int > > bucket(ng*ng*ng);
+  std::vector< double > rbox(6*max(nr, 1));
+  std::vector< R3 > rN(max(nr, 1));
+  for (int q = 0; q < nr; ++q) {
+    const double *p = &rbuf[q*rsz];
+    R3 P0(p[0], p[1], p[2]), P1(p[3], p[4], p[5]), P2(p[6], p[7], p[8]);
+    R3 n = (P1 - P0) ^ (P2 - P0);
+    rN[q] = n/max(n.norme( ), 1e-300);
+    int i0[3], i1[3];
+    for (int d = 0; d < 3; ++d) {
+      double lo = min(p[d], min(p[3 + d], p[6 + d])) - margin, hi = max(p[d], max(p[3 + d], p[6 + d])) + margin;
+      rbox[6*q + 2*d] = lo; rbox[6*q + 2*d + 1] = hi;
+      i0[d] = cell(lo, d); i1[d] = cell(hi, d);
+    }
+    for (int i = i0[0]; i <= i1[0]; ++i) for (int j = i0[1]; j <= i1[1]; ++j) for (int l = i0[2]; l <= i1[2]; ++l) bucket[i + ng*(j + ng*l)].push_back(q);
+  }
+  KN< double > su(m*nvn), sa(nvn), Vn(nvn);
+  su = 0.; sa = 0.; Vn = 0.;
+  std::vector< int > seen(max(nr, 1), -1);
+  for (int kn = 0; kn < Th.nt; ++kn) {
+    R3 A0(Th[kn][0]), A1(Th[kn][1]), A2(Th[kn][2]);
+    R3 nK = (A1 - A0) ^ (A2 - A0);
+    const double aK = 0.5*nK.norme( );
+    for (int l = 0; l < 3; ++l) Vn[Th(kn, l)] += aK/3.;
+    nK = nK/max(nK.norme( ), 1e-300);
+    R3 f1 = A1 - A0;
+    f1 = f1/max(f1.norme( ), 1e-300);
+    R3 f2 = nK ^ f1;
+    R2 Ak[3] = {R2(0., 0.), R2((A1 - A0, f1), (A1 - A0, f2)), R2((A2 - A0, f1), (A2 - A0, f2))}, gk[3];
+    Grad2(Ak, gk);
+    double lo[3], hi[3];
+    for (int d = 0; d < 3; ++d) { lo[d] = min(A0[d], min(A1[d], A2[d])); hi[d] = max(A0[d], max(A1[d], A2[d])); }
+    int i0[3], i1[3];
+    for (int d = 0; d < 3; ++d) { i0[d] = cell(lo[d], d); i1[d] = cell(hi[d], d); }
+    for (int i = i0[0]; i <= i1[0]; ++i)
+      for (int j = i0[1]; j <= i1[1]; ++j)
+        for (int l = i0[2]; l <= i1[2]; ++l)
+          for (int q : bucket[i + ng*(j + ng*l)]) {
+            if (seen[q] == kn) continue;
+            seen[q] = kn;
+            const double *b = &rbox[6*q];
+            if (b[1] < lo[0] || b[0] > hi[0] || b[3] < lo[1] || b[2] > hi[1] || b[5] < lo[2] || b[4] > hi[2]) continue;
+            if ((nK, rN[q]) < 0.5) continue;// not the same part of the surface
+            const double *p = &rbuf[q*rsz];
+            R2 B[3], gb[3];
+            for (int s = 0; s < 3; ++s) { R3 P = R3(p[3*s], p[3*s + 1], p[3*s + 2]) - A0; B[s] = R2((P, f1), (P, f2)); }
+            Grad2(B, gb);
+            R2 P[24], Q[24], C;
+            int n = 3;
+            for (int s = 0; s < 3; ++s) P[s] = Ak[s];
+            for (int s = 0; s < 3 && n > 2; ++s) { n = Clip2(P, n, gb[s], B[(s + 1)%3], Q); for (int t = 0; t < n; ++t) P[t] = Q[t]; }
+            if (n < 3 || Area2(P, n, C) <= 0) continue;
+            for (int lo2 = 0; lo2 < 3; ++lo2) {
+              const double *w = p + 9 + lo2*vs;
+              if (w[0] < 0.5) continue;// not an owned vertex of the sender
+              R2 Po[24];
+              for (int s = 0; s < n; ++s) Po[s] = P[s];
+              int no = Piece2(Po, n, B, gb, lo2);
+              if (no < 3) continue;
+              const R3 Gv(w[1], w[2], w[3]);
+              for (int ln = 0; ln < 3; ++ln) {
+                R2 Pn[24];
+                for (int s = 0; s < no; ++s) Pn[s] = Po[s];
+                int nn = Piece2(Pn, no, Ak, gk, ln);
+                if (nn < 3) continue;
+                double a = Area2(Pn, nn, C);
+                if (a <= 0) continue;
+                const int vn = Th(kn, ln);
+                const R3 d = A0 + C.x*f1 + C.y*f2 - Gv;
+                sa[vn] += a;
+                for (int c = 0; c < m; ++c) su[m*vn + c] += a*(w[4 + 4*c] + w[5 + 4*c]*d.x + w[6 + 4*c]*d.y + w[7 + 4*c]*d.z);
+              }
+            }
+          }
+  }
+  u.resize(m*nvn);
+  for (int vn = 0; vn < nvn; ++vn) {
+    if (sa[vn] > 0) { for (int c = 0; c < m; ++c) u[m*vn + c] = su[m*vn + c]/sa[vn]; continue; }
+    int qb = -1, lb = 0;// not covered: the nearest owned vertex received
+    double db = 1e300;
+    for (int q = 0; q < nr; ++q)
+      for (int l = 0; l < 3; ++l) {
+        const double *w = &rbuf[q*rsz + 9 + l*vs];
+        if (w[0] < 0.5) continue;
+        double dd = (R3(w[1], w[2], w[3]) - R3(Th(vn))).norme2( );
+        if (dd < db) { db = dd; qb = q; lb = l; }
+      }
+    for (int c = 0; c < m; ++c) u[m*vn + c] = qb >= 0 ? rbuf[qb*rsz + 9 + lb*vs + 4 + 4*c] : 0.;
+  }
+  // the 2 discrete surfaces differ: the same correction on all the new control volumes, the mass of each component
+  // exact (global sums: the owned old control volumes, Do, and the owned new ones, Dn)
+  std::vector< double > loc(2*m + 1, 0.), glo(2*m + 1);
+  for (int c = 0; c < m; ++c) loc[c] = Mo[c];
+  for (int vn = 0; vn < nvn; ++vn) {
+    if (Dn[vn] < 0.5) continue;
+    for (int c = 0; c < m; ++c) loc[m + c] += Vn[vn]*u[m*vn + c];
+    loc[2*m] += Vn[vn];
+  }
+  MPI_Allreduce(loc.data( ), glo.data( ), 2*m + 1, MPI_DOUBLE, MPI_SUM, comm);
+  for (int c = 0; c < m; ++c) {
+    const double du = glo[2*m] > 0 ? (glo[c] - glo[m + c])/glo[2*m] : 0.;
+    for (int vn = 0; vn < nvn; ++vn) u[m*vn + c] += du;
+  }
+}
+}// namespace RemapP1DDM3
+
+// remapP1ddm(Tho, uo[], Do[], Th, u[]) for 3d meshes (the median dual)
+static double RemapP1DDM3d(const Fem2D::Mesh3 *const &pTho, KN_< double > const &uo, KN_< double > const &Do, const Fem2D::Mesh3 *const &pTh, KN< double > *const &pu) {
+  if (!pTho || !pTh) ExecError("remapP1ddm: a mesh3 is not defined");
+  RemapP1DDM3::Transfer3(*pTho, uo, Do, *pTh, *pu);
+  return 0.;
+}
+// remapP1ddm(Tho, uo[], Do[], Th, Dn[], u[]) for surface meshes (the median dual): Dn the P1 partition of unity of Th
+static double RemapP1DDMS(const Fem2D::MeshS *const &pTho, KN_< double > const &uo, KN_< double > const &Do, const Fem2D::MeshS *const &pTh,
+                          KN_< double > const &Dn, KN< double > *const &pu) {
+  if (!pTho || !pTh) ExecError("remapP1ddm: a meshS is not defined");
+  RemapP1DDM3::TransferS(*pTho, uo, Do, *pTh, Dn, *pu);
+  return 0.;
+}
+
 static void Load_Init() {
   Global.Add("adaptmeshddm", "(", new OneOperatorCode<AdaptationDDM>);
   Global.Add("remapP0ddm", "(", new OneOperator5_< double, pmesh, KN_< double >, KN_< double >, pmesh, KN< double > * >(RemapP0DDM));
@@ -3174,6 +4416,11 @@ static void Load_Init() {
   Global.Add("remapP0ddmApply", "(", new OneOperator3_< long, long, KN_< double >, KN< double > * >(RemapP0DDMApply));
   Global.Add("remapP0ddmApply", "(", new OneOperator4_< long, long, KN_< double >, KN< double > *, KN_< long > >(RemapP0DDMApplyG));
   Global.Add("remapP0ddmFree", "(", new OneOperator1_< long, long * >(RemapP0DDMFree));
+  Global.Add("remapP1ddm", "(", new OneOperator5_< double, pmesh, KN_< double >, KN_< double >, pmesh, KN< double > * >(RemapP1DDM));// the dual mesh (2d)
+  Global.Add("interpP1ddm", "(", new OneOperator5_< double, pmesh, KN_< double >, KN_< double >, pmesh, KN< double > * >(InterpP1DDM));// P1 interpolation (2d)
+  Global.Add("interpP2ddm", "(", new OneOperator5_< double, pfes *, KN_< double >, KN_< double >, pfes *, KN< double > * >(InterpP2DDM));// P1/P2 interpolation of fespaces (2d)
+  Global.Add("remapP1ddm", "(", new OneOperator5_< double, const Fem2D::Mesh3 *, KN_< double >, KN_< double >, const Fem2D::Mesh3 *, KN< double > * >(RemapP1DDM3d));// the median dual (3d)
+  Global.Add("remapP1ddm", "(", new OneOperator6_< double, const Fem2D::MeshS *, KN_< double >, KN_< double >, const Fem2D::MeshS *, KN_< double >, KN< double > * >(RemapP1DDMS));// the median dual (meshS)
   if (verbosity > 1 && !mpirank) cout << " load: adaptmesh_ddm (adaptmeshddm)" << endl;
 }
 

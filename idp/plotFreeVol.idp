@@ -174,7 +174,8 @@ macro plotFreeVolbb(BB) { real[int,int] fv2bbt=BB; fv2bx0=min(fv2bbt(0,0),fv2bbt
 real fv2x0,fv2x1,fv2y0,fv2y1,fv2sy,fv2ymid,fv2zbot,fv2sz,fv2dsurf;
 // the cells around the vertices (built once for the mesh): fv2Ka[j*nv+iv] the j-th cell around the vertex iv
 // (j < fv2md, the first one repeated), fv2A the matrix of the mean on the cells around the vertices
-int fv2ntK=-1, fv2md=0;
+int fv2ntK=-1, fv2nvK=-1, fv2md=0;
+real fv2ckK=0;// the mesh of the arrays fv2Ka, fv2A: its numbers of triangles and vertices, a checksum of its vertices
 int[int] fv2Ka(1);
 matrix fv2A;
 // the plotted part of Th (Th, or its triangles in the window) and the restriction of the P1 values to it
@@ -222,7 +223,6 @@ NewMacro fv2Mesh(Tm)
 // zf: the bottom; CF: the colors of the triangles of ThF (real[int], P0: grey under the ground, blue above)
 NewMacro fv2Rideau(Thw, ZG, ZW, zf, ThF, CF)
 {
-  real angleCoin = 30*pi/180;   // the minimal turn of a corner seen from above
   // 1. the boundary line of Thw (the line extract gives from the surfaces: the same vertices), in order
   int nvw = Thw.nv, nL = Thw.nbe;
   int[int] fmv1(nvw), fmv2(nvw);
@@ -242,6 +242,16 @@ NewMacro fv2Rideau(Thw, ZG, ZW, zf, ThF, CF)
     }
     assert(cur == a0);   // back to the start: the line is closed
   }
+  fv2RideauLine(X1, Y1, G1, T1, nL, zf, ThF, CF)
+} EndMacro
+
+// fv2RideauLine(X1, Y1, G1, T1, nL, zf, ThF, CF): the curtain ThF (meshS) under a closed line given by its nL vertices
+// (real[int] of size nL+1, in the view: y dilated): X1, Y1 the position, G1, T1 the heights of the ground and of the
+// water; zf: the bottom; CF: the colors of the triangles of ThF (used by fv2Rideau, and by plotFreeVol2dMPI with the
+// boundary line gathered from the processes)
+NewMacro fv2RideauLine(X1, Y1, G1, T1, nL, zf, ThF, CF)
+{
+  real angleCoin = 30*pi/180;   // the minimal turn of a corner seen from above
   // direct seen from above
   {
     real aire = 0;
@@ -361,7 +371,9 @@ NewMacro fv2Rideau(Thw, ZG, ZW, zf, ThF, CF)
 macro plotFreeVol2d(Th,H,zb,OPT){
   fespace fv2Ph(Th,P0); fespace fv2Vh(Th,P1);
   fv2Ph fv2E=H+zb, fv2Z=zb;
-  if(Th.nt!=fv2ntK) {
+  real fv2ck=0;/* a checksum of the vertices: a new mesh with the same numbers (after an adaptation) */
+  for(int i=0;i<Th.nv;i++) fv2ck+=Th(i).x*(1+0.001*(i%97))+Th(i).y*(2+0.001*(i%89));
+  if(Th.nt!=fv2ntK || Th.nv!=fv2nvK || fv2ck!=fv2ckK) {
     int fv2nv=Th.nv;
     int[int] fv2deg(fv2nv), fv2fill(fv2nv), fv2II(3*Th.nt), fv2JJ(3*Th.nt);
     real[int] fv2CC(3*Th.nt);
@@ -377,7 +389,7 @@ macro plotFreeVol2d(Th,H,zb,OPT){
       }
     for(int iv=0;iv<fv2nv;iv++) for(int j=fv2fill[iv];j<fv2md;j++) fv2Ka[j*fv2nv+iv]=fv2Ka[iv];
     fv2A=[fv2II,fv2JJ,fv2CC];
-    fv2ntK=Th.nt;
+    fv2ntK=Th.nt; fv2nvK=Th.nv; fv2ckK=fv2ck;
     fv2init2=false;/* a new mesh: the plotted part again */
   }
   fv2Vh fv2zv, fv2ev, fv2t, fv2m;
@@ -419,4 +431,209 @@ macro plotFreeVol2d(Th,H,zb,OPT){
   real fv2m0=1.e-3*(fv2x1-fv2x0);/* a margin for bb */
   plot(fv2fG,fv2fW,fv2fR,viso=fvvis,hsv=fvcol,boundary=false,
        bb=[[fv2x0-fv2m0,fv2ymid+(fv2y0-fv2ymid)*fv2sy-fv2m0],[fv2x1+fv2m0,fv2ymid+(fv2y1-fv2ymid)*fv2sy+fv2m0]],OPT);
+}//
+
+// plotFreeVol2dMPI(Th, H, zb, D, {options of plot}): plotFreeVol2d for a distributed solution (FreeFem++-mpi, with
+//   macro_ddm.idp): Th the local mesh of the process (with the overlap, the interfaces of label -111111), H, zb P0 on
+//   Th, D the P0 partition of unity (A.D of a P0 Mat: 1 on the triangles of the process, 0 elsewhere); one window for
+//   all the processes (plot(..., comm=mpiCommWorld)):
+//   - the surfaces of the ground and of the water: each process draws its triangles (D = 1), so the union is the
+//     domain, without hole or double (whatever the overlap, also after an adaptation);
+//   - the heights at the vertices (as plotFreeVol2d: the mean of zb and the min of H+zb on the triangles around the
+//     vertex): from the triangles of each process, the contributions at the vertices shared with other processes
+//     exchanged (found by their coordinates): the same values as on one process;
+//   - the curtain under the boundary of the global domain (one closed line, as plotFreeVol2d): built by the process
+//     0 with the boundary edges of the triangles of all the processes (each edge: in one process);
+//   - the view (window, dilations, bottom): the same on all the processes.
+//   Collective: all the processes call it.
+macro plotFreeVol2dMPI(Th,H,zb,D,OPT){
+  fespace fv2Ph(Th,P0); fespace fv2Vh(Th,P1);
+  fv2Ph fv2E=H+zb, fv2Z=zb, fv2O=(D>0.5);
+  /* a new mesh (or a new partition) on one process: the drawn mesh and the view computed again by all the processes */
+  real fv2ck=0;
+  for(int i=0;i<Th.nv;i++) fv2ck+=Th(i).x*(1+0.001*(i%97))+Th(i).y*(2+0.001*(i%89));
+  for(int k=0;k<Th.nt;k++) fv2ck+=fv2O[][k]*(1+0.001*(k%83));
+  if(Th.nt!=fv2ntK || Th.nv!=fv2nvK || fv2ck!=fv2ckK) { fv2ntK=Th.nt; fv2nvK=Th.nv; fv2ckK=fv2ck; fv2init2=false; }
+  {
+    int fv2nw=!fv2init2, fv2nwa;
+    mpiAllReduce(fv2nw,fv2nwa,mpiCommWorld,mpiMAX);
+    if(fv2nwa) fv2init2=false;
+  }
+  /* the heights at the vertices from the triangles of this process: sum and number of zb, min of H+zb */
+  int fv2nv=Th.nv;
+  real[int] fv2SZ(fv2nv), fv2CN(fv2nv), fv2MN(fv2nv);
+  fv2SZ=0; fv2CN=0; fv2MN=1.e300;
+  int[int] fv2tO(fv2nv), fv2tN(fv2nv);/* a vertex of a triangle of the process, of another triangle */
+  fv2tO=0; fv2tN=0;
+  for(int k=0;k<Th.nt;k++)
+    for(int i=0;i<3;i++) {
+      int iv=Th[k][i];
+      if(fv2O[][k]>0.5) { fv2SZ[iv]+=fv2Z[][k]; fv2CN[iv]+=1; fv2MN[iv]=min(fv2MN[iv],fv2E[][k]); fv2tO[iv]=1; }
+      else fv2tN[iv]=1;
+    }
+  for(int k=0;k<Th.nbe;k++) if(Th.be(k).label==-111111) { fv2tN[Th.be(k)[0]]=1; fv2tN[Th.be(k)[1]]=1; }
+  /* the vertices shared with other processes (of a triangle of the process and of another triangle or of an
+     interface): x, y, sum, number, min sent to all the processes, the contributions of the others added */
+  int fv2ns=0;
+  for(int iv=0;iv<fv2nv;iv++) if(fv2tO[iv] && fv2tN[iv]) fv2ns++;
+  int[int] fv2sv(fv2ns);
+  real[int] fv2sx(fv2ns);
+  {
+    int m=0;
+    for(int iv=0;iv<fv2nv;iv++) if(fv2tO[iv] && fv2tN[iv]) { fv2sv[m]=iv; fv2sx[m]=Th(iv).x; m++; }
+  }
+  int[int] fv2sp(fv2ns);
+  for(int m=0;m<fv2ns;m++) fv2sp[m]=m;
+  sort(fv2sx,fv2sp);/* the shared vertices sorted by x: fv2sv[fv2sp[r]] */
+  real[int] fv2SZo=fv2SZ, fv2CNo=fv2CN, fv2MNo=fv2MN;/* the own contributions (sent) */
+  for(int r=0;r<mpisize;r++) {
+    int n=fv2ns;
+    broadcast(processor(r,mpiCommWorld),n);
+    real[int] fv2B(5*n);
+    if(r==mpirank) for(int m=0;m<n;m++) { int iv=fv2sv[m]; fv2B[5*m]=Th(iv).x; fv2B[5*m+1]=Th(iv).y; fv2B[5*m+2]=fv2SZo[iv]; fv2B[5*m+3]=fv2CNo[iv]; fv2B[5*m+4]=fv2MNo[iv]; }
+    if(n>0) broadcast(processor(r,mpiCommWorld),fv2B);
+    if(r!=mpirank && fv2ns>0)
+      for(int m=0;m<n;m++) {
+        real bx=fv2B[5*m], by=fv2B[5*m+1];
+        /* binary search of bx in fv2sx, then the points of this x */
+        int lo=0, hi=fv2ns-1;
+        while(lo<hi) { int mid=(lo+hi)/2; if(fv2sx[mid]<bx) lo=mid+1; else hi=mid; }
+        for(int q=lo;q<fv2ns;q++) {
+          if(fv2sx[q]!=bx) break;
+          int iv=fv2sv[fv2sp[q]];
+          if(Th(iv).y==by) { fv2SZ[iv]+=fv2B[5*m+2]; fv2CN[iv]+=fv2B[5*m+3]; fv2MN[iv]=min(fv2MN[iv],fv2B[5*m+4]); break; }
+        }
+      }
+  }
+  fv2Vh fv2zv, fv2ev;
+  for(int iv=0;iv<fv2nv;iv++) { fv2zv[][iv]=fv2CN[iv]>0 ? fv2SZ[iv]/fv2CN[iv] : 0.; fv2ev[][iv]=fv2CN[iv]>0 ? fv2MN[iv] : 0.; }
+  if(!fv2init2) {
+    /* the drawn mesh: the triangles of the process (the new boundary edges: label -111111), in the window */
+    fv2Thw=trunc(Th,fv2O>0.5,label=-111111);
+    if(fv2bbset) fv2Thw=trunc(fv2Thw,(x>=fv2bx0)*(x<=fv2bx1)*(y>=fv2by0)*(y<=fv2by1));
+    { fespace fv2Vw(fv2Thw,P1); fv2I=interpolate(fv2Vw,fv2Vh); }/* the restriction of the P1 values (the same vertices) */
+    real[int] fv2bb(4); boundingbox(fv2Thw,fv2bb);
+    /* the view of all the processes */
+    real fv2l;
+    fv2l=fv2bb[0]; mpiAllReduce(fv2l,fv2x0,mpiCommWorld,mpiMIN); fv2l=fv2bb[1]; mpiAllReduce(fv2l,fv2x1,mpiCommWorld,mpiMAX);
+    fv2l=fv2bb[2]; mpiAllReduce(fv2l,fv2y0,mpiCommWorld,mpiMIN); fv2l=fv2bb[3]; mpiAllReduce(fv2l,fv2y1,mpiCommWorld,mpiMAX);
+    fv2ymid=(fv2y0+fv2y1)/2;
+    real[int] fv2zg=fv2I*fv2zv[], fv2zw0=fv2I*fv2ev[];
+    real fv2zmin, fv2zmax;
+    fv2l=fv2zg.min; mpiAllReduce(fv2l,fv2zmin,mpiCommWorld,mpiMIN);
+    for(int i=0;i<fv2zw0.n;i++) fv2zw0[i]=max(fv2zw0[i],fv2zg[i]);
+    fv2l=fv2zw0.max; mpiAllReduce(fv2l,fv2zmax,mpiCommWorld,mpiMAX);
+    fv2zbot=fv2zmin-0.15*(fv2zmax-fv2zmin+1.e-10);
+    fv2dsurf=0.005*(fv2zmax-fv2zbot);
+    fv2sy=max(1.,0.25*(fv2x1-fv2x0)/(fv2y1-fv2y0)); if(fv2sy>1.) fv2sy=fv2round2(fv2sy);
+    fv2sz=max(1.,0.3*max(fv2x1-fv2x0,fv2y1-fv2y0)/(fv2zmax-fv2zbot)); if(fv2sz>1.) fv2sz=fv2round2(fv2sz);
+    if(mpirank==0 && (fv2sz>1. || fv2sy>1.)) cout << "plotFreeVol2dMPI: the view is dilated: z x " << fv2sz << " , y x " << fv2sy << endl;
+    fv2init2=true;
+  }
+  fv2ev[]-=fv2dsurf;
+  /* the surfaces: the mesh fv2Thw moved, in the dilated view */
+  fespace fv2Vw(fv2Thw,P1);
+  fv2Vw fv2zw, fv2ew;
+  fv2zw[]=fv2I*fv2zv[]; fv2ew[]=fv2I*fv2ev[];
+  fv2zw[]*=fv2sz; fv2ew[]*=fv2sz;
+  meshS fv2SG=movemesh23(fv2Thw,transfo=[x,fv2ymid+(y-fv2ymid)*fv2sy,fv2zw]);
+  meshS fv2SW=movemesh23(fv2Thw,transfo=[x,fv2ymid+(y-fv2ymid)*fv2sy,fv2ew]);
+  fespace fv2VG(fv2SG,P1); fespace fv2VW(fv2SW,P1);
+  fv2VG fv2fG=0.5; fv2VW fv2fW=0.2;
+  real fv2m0=1.e-3*(fv2x1-fv2x0);/* a margin for bb */
+  /* the boundary of the global domain: the boundary edges of fv2Thw which are not interfaces (label -111111), in
+     the view (x, y dilated, the heights of the ground and of the water at the 2 ends), sent to the process 0 */
+  int fv2nbl=0;
+  for(int k=0;k<fv2Thw.nbe;k++) if(fv2Thw.be(k).label!=-111111) fv2nbl++;
+  real[int] fv2E8(8*fv2nbl);
+  {
+    int m=0;
+    for(int k=0;k<fv2Thw.nbe;k++) if(fv2Thw.be(k).label!=-111111)
+      for(int e=0;e<2;e++) {
+        int a=fv2Thw.be(k)[e];
+        fv2E8[m++]=fv2Thw(a).x; fv2E8[m++]=fv2ymid+(fv2Thw(a).y-fv2ymid)*fv2sy; fv2E8[m++]=fv2zw[][a]; fv2E8[m++]=fv2ew[][a];
+      }
+  }
+  if(mpirank==0) {
+    /* the edges of all the processes */
+    real[int][int] fv2All(mpisize);
+    fv2All[0].resize(fv2E8.n); fv2All[0]=fv2E8;
+    for(int i=1;i<mpisize;i++) { int n; processor(i,mpiCommWorld) >> n; fv2All[i].resize(n); if(n) processor(i,mpiCommWorld) >> fv2All[i]; }
+    int fv2np=0;
+    for(int i=0;i<mpisize;i++) fv2np+=fv2All[i].n/4;
+    real[int] fv2PX(fv2np), fv2PY(fv2np), fv2PG(fv2np), fv2PT(fv2np);
+    {
+      int m=0;
+      for(int i=0;i<mpisize;i++) for(int j=0;j<fv2All[i].n/4;j++) {
+        fv2PX[m]=fv2All[i][4*j]; fv2PY[m]=fv2All[i][4*j+1]; fv2PG[m]=fv2All[i][4*j+2]; fv2PT[m]=fv2All[i][4*j+3]; m++;
+      }
+    }
+    /* the ends of the edges of several processes (the same coordinates: copies of the same vertex): one number;
+       sorted by x, then the equal points of a group of equal x */
+    int[int] fv2id(fv2np), fv2perm(fv2np);
+    for(int p=0;p<fv2np;p++) fv2perm[p]=p;
+    real[int] fv2px=fv2PX;
+    sort(fv2px,fv2perm);
+    int fv2nq=0;
+    real[int] fv2QX(fv2np), fv2QY(fv2np), fv2QG(fv2np), fv2QT(fv2np);
+    {
+      int g=0;
+      while(g<fv2np) {
+        int h=g;
+        while(h+1<fv2np) { if(fv2px[h+1]==fv2px[g]) h++; else break; }
+        for(int r=g;r<=h;r++) {
+          int p=fv2perm[r], q=-1;
+          for(int r2=g;r2<r;r2++) { int p2=fv2perm[r2]; if(fv2PY[p2]==fv2PY[p]) { q=fv2id[p2]; break; } }
+          if(q<0) { q=fv2nq++; fv2QX[q]=fv2PX[p]; fv2QY[q]=fv2PY[p]; fv2QG[q]=fv2PG[p]; fv2QT[q]=fv2PT[p]; }
+          fv2id[p]=q;
+        }
+        g=h+1;
+      }
+    }
+    /* the edges once, then the closed line, as in fv2Rideau */
+    int fv2ne=fv2np/2;
+    real[int] fv2key(fv2ne);
+    for(int k=0;k<fv2ne;k++) { int a=fv2id[2*k], b=fv2id[2*k+1]; fv2key[k]=real(min(a,b))*fv2nq+max(a,b); }
+    int[int] fv2pe(fv2ne);
+    for(int k=0;k<fv2ne;k++) fv2pe[k]=k;
+    sort(fv2key,fv2pe);
+    int[int] fv2v1(fv2nq), fv2v2(fv2nq);
+    fv2v1=-1; fv2v2=-1;
+    int fv2nL=0;
+    for(int r=0;r<fv2ne;r++) {
+      if(r>0) if(fv2key[r]==fv2key[r-1]) continue;
+      int k=fv2pe[r], a=fv2id[2*k], b=fv2id[2*k+1];
+      if(a==b) continue;
+      if(fv2v1[a]<0) fv2v1[a]=b; else { assert(fv2v2[a]<0); fv2v2[a]=b; }/* one closed line, no pinch */
+      if(fv2v1[b]<0) fv2v1[b]=a; else { assert(fv2v2[b]<0); fv2v2[b]=a; }
+      fv2nL++;
+    }
+    real[int] X1(fv2nL+1), Y1(fv2nL+1), G1(fv2nL+1), T1(fv2nL+1);
+    {
+      int a0=0, prec=-1, cur=a0;
+      while(fv2v1[a0]<0) { a0++; cur=a0; }
+      for(int i=0;i<fv2nL;i++) {
+        assert(cur>=0);/* the boundary line is closed */
+        X1[i]=fv2QX[cur]; Y1[i]=fv2QY[cur]; G1[i]=fv2QG[cur]; T1[i]=fv2QT[cur];
+        int nx=(fv2v1[cur]!=prec) ? fv2v1[cur] : fv2v2[cur];
+        prec=cur; cur=nx;
+      }
+      assert(cur==a0);/* back to the start: the line is closed */
+    }
+    /* the curtain under this line, conform with the surfaces (the same vertices) */
+    meshS fv2R; real[int] fv2cR(1);
+    { fv2RideauLine(X1, Y1, G1, T1, fv2nL, fv2zbot*fv2sz, fv2R, fv2cR) }
+    fespace fv2VR(fv2R,P0);
+    fv2VR fv2fR; fv2fR[]=fv2cR;
+    /* the curtain first: ffglut groups the pieces of the processes by their order (the curtain last on the process 0
+       only was put with the surfaces of the other processes: drawn as edges) */
+    plot(fv2fR,fv2fG,fv2fW,viso=fvvis,hsv=fvcol,boundary=false,comm=mpiCommWorld,
+         bb=[[fv2x0-fv2m0,fv2ymid+(fv2y0-fv2ymid)*fv2sy-fv2m0],[fv2x1+fv2m0,fv2ymid+(fv2y1-fv2ymid)*fv2sy+fv2m0]],OPT);
+  }
+  else {
+    processor(0,mpiCommWorld) << fv2E8.n;
+    if(fv2E8.n) processor(0,mpiCommWorld) << fv2E8;
+    plot(fv2fG,fv2fW,viso=fvvis,hsv=fvcol,boundary=false,comm=mpiCommWorld,
+         bb=[[fv2x0-fv2m0,fv2ymid+(fv2y0-fv2ymid)*fv2sy-fv2m0],[fv2x1+fv2m0,fv2ymid+(fv2y1-fv2ymid)*fv2sy+fv2m0]],OPT);
+  }
 }//

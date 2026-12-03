@@ -115,7 +115,7 @@ Whi u=0,v;
 u[]=vPBC(0,Whi,tgv=1); 
 real eps=1e-10;
 Lap2DDMSolver(Bi,u,v,gmres,eps,vdebug)
-plot(u,fill=1,wait=1);
+
 
 real errg =1,umaxg;
 

@@ -1,0 +1,99 @@
+// the cases of freevol_swtopo1d.edp (walls) and of freevol_swtopo1d_periodic_adapt.edp (periodic, 1DPeriodic...)
+//   (shallow water with topography in 1D, meshL), chosen in the script by macro case() <name>// before
+//   include "swtopo_cases_1D.idp"
+// each case defines: the domain [xp,xp1] and Npx cells, z0 (topography), h0 (H), hu0 (Hu), gr (gravity), Tf (final
+// time), dtplot (plot interval) and bbsw (plot window)
+//   - 1DTiltedLake: a tilted lake, H = x+2 on a flat bottom zb = -1 with walls: the free surface oscillates
+//   - 1DLakeAtRest: a lake at rest on a bump with a dry island: H+zb = 1 must stay (well-balanced test)
+//   - 1DDambreakdrybedObstacle: a dam break on a dry bed with an obstacle
+//   - 1DDambreakdrybed: a dam break on a dry bed, exact solution hexact(t) (Ritter)
+//   - 1DRunupSynolakis: the run-up of a solitary wave on a plane beach (g = 1)
+//   - 1DPeriodicLakeAtRest: a lake at rest on a periodic topography (H+zb = 2, no velocity): it stays at rest,
+//     also across the periodic boundary and after each adaptation
+//   - 1DPeriodicHump: a hump of water in a flow (Hu = 0.5 H) on the periodic topography: it crosses the periodic
+//     boundary, the mass is conserved
+// labels of segment: 1 at x=xp, 2 at x=xp1; labelBC=2: wall
+IFMACRO(case,1DTiltedLake)
+   real dtplot=.1,Tf=10.;
+   macro bbsw() [[0.,-2],[1.,3.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (option bb of plot)
+   real gr=9.81;
+   int Npx=30;
+   real xp=0, xp1=1;
+   func z0 = -1.;func h0 = x+2.;
+   func hu0 = 0.;
+ENDIFMACRO
+IFMACRO(case,1DLakeAtRest)
+   // well-balanced test: a lake at rest on a bump with a dry island, H+zb=1 must stay (velocity 0)
+   real dtplot=.5,Tf=5.;
+   macro bbsw() [[0.,-0.1],[10.,1.6]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (option bb of plot)
+   real gr=9.81;
+   int Npx=100;
+   real xp=0, xp1=10;
+   func z0 = 1.5*exp(-(x-5.)^2) + 0.4*exp(-(x-1.)^2);
+   func h0 = 1.-z0;
+   func hu0 = 0.;
+ENDIFMACRO
+IFMACRO(case,1DDambreakdrybedObstacle)
+   int Npx=1001;
+   real xp=0., xp1=5000.;
+   func z0 = -((x < 618.)*0.
+             + (x >= 618. && x < 653.)*(-0.2143*x + 0.2143*618.)
+             + (x >= 653. && x <= 683.)*(-7.5)
+             + (x > 683.  && x <= 718.)*(0.2143*x - 0.2143*683. - 7.5));
+   func h0 = 25.*(x<=465.465) - z0;
+   real gr=9.81;
+   func hu0 = 0.;
+   real dtplot=1.,Tf=42.;
+   macro bbsw() [[0.,-1.],[2000.,26.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (option bb of plot)
+ENDIFMACRO
+IFMACRO(case,1DDambreakdrybed)
+   int Npx=200;// the dam x=100 on an interface (201 in 2D: the triangles of the dam cut it)
+   real xp=0., xp1=200.;
+   func z0 = 0.;
+   func h0 = 1.*(x<=100.) - z0;
+   real gr=9.81;
+   func hu0 = 0.;
+   real dtplot=1.,Tf=15.1;
+   macro bbsw() [[0.,-0.05],[200.,1.1]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (option bb of plot)
+   // exact solution (Ritter): dam at x=100, H=1 at left, dry bed at right
+   func real hexact(real tt){
+     real c0=sqrt(gr), xi=(x-100.)/max(tt,1.e-30);
+     if (xi <= -c0) return 1.;
+     if (xi >= 2.*c0) return 0.;
+     return (2.*c0-xi)^2/(9.*gr);
+   }
+ENDIFMACRO
+IFMACRO(case,1DRunupSynolakis)
+   int Npx=192;
+   real xp=-75., xp1=20.;
+   real x0c = 19.85, height=1.;
+   func z0 = (x < -x0c) ? -height : (x/x0c);
+   real Am = 0.0185;
+   real Lg = 2.0 / sqrt(3.0*Am/4.0) * acosh( sqrt(20.0) );
+   real xs = x0c + Lg/2.0;
+   func h0 = Am * sqr( 1./cosh( sqrt(0.75*Am)*( x + xs ) ) ) - z0;
+   real gr=1.;
+   func hu0 = sqrt(gr/height) * (h0+z0);
+   real dtplot=10.,Tf=100.;
+   macro bbsw() [[-60.,-0.05],[10.,0.1]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (option bb of plot)
+ENDIFMACRO
+IFMACRO(case,1DPeriodicLakeAtRest)
+   int Npx=50;
+   real xp=0., xp1=10.;
+   func z0 = 0.3*sin(2.*pi*x/xp1) + 0.2*cos(4.*pi*x/xp1);// periodic topography
+   func h0 = 2. - z0;
+   func hu0 = 0.;
+   real gr=9.81;
+   real dtplot=.5,Tf=5.;
+   macro bbsw() [[0.,-0.6],[10.,2.8]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (option bb of plot)
+ENDIFMACRO
+IFMACRO(case,1DPeriodicHump)
+   int Npx=50;
+   real xp=0., xp1=10.;
+   func z0 = 0.3*sin(2.*pi*x/xp1) + 0.2*cos(4.*pi*x/xp1);// periodic topography
+   func h0 = 2. - z0 + 0.5*exp(-((x-0.3*xp1)^2)/2.);
+   func hu0 = 0.5*h0;
+   real gr=9.81;
+   real dtplot=.5,Tf=5.;
+   macro bbsw() [[0.,-0.6],[10.,2.8]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (option bb of plot)
+ENDIFMACRO
