@@ -1,5 +1,5 @@
 /* clang-format off */
-//ff-c++-LIBRARY-dep: mmg [scotch] [mshmet] [libMesh]
+//ff-c++-LIBRARY-dep: mmg [scotch] [mshmet]
 //ff-c++-cpp-dep:
 /* clang-format on */
 
