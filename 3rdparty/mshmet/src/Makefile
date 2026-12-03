@@ -37,7 +37,8 @@ $(SRCDIR)/mshmetlib.c:$(SRCDIR)/compil.date
 $(SRCDIR)/compil.date:	
 	echo "#define COMPIL " '"' `date` '"' > $(SRCDIR)/compil.date
 	
-$(objs):$(header)
+# Makefile in the dependencies: the objects are compiled again when the flags change (CHRONO)
+$(objs):$(header) Makefile
 
 $(OBJDIR)/chrono.o: $(abs_top_builddir)/src/libMesh/chrono.c
 	$(CC) $(OPT64) $(INCDIR) $(CFLAGS) $(CHRONO) -c $< -o $@
