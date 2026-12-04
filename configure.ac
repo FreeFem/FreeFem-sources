@@ -624,6 +624,11 @@ CYGWIN*|MINGW*|MSYS_NT*)
 			# See: https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#coff-relocations-object-only
 		        CXXFLAGS="$CXXFLAGS -Wa,-mbig-obj"
 		    	CFLAGS="$CFLAGS -Wa,-mbig-obj"
+			# libff.dll exports all its global symbols (no .def file) and a DLL exports at most 65535 of them
+			# (16-bit ordinals): without optimization the inline functions and the template instances are
+			# emitted and exported ("export ordinal too large"); -Og expands them where they are used and
+			# keeps the code debuggable
+		        CXXFLAGS="$CXXFLAGS -Og"
 		    fi
 		fi
 
