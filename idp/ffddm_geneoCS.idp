@@ -1879,7 +1879,7 @@ if ((!pr#prfe#prmesh#excluded) && ((!bpara) || (i == mpiRank(pr#prfe#prmesh#comm
 
   int k = EPSSolve(PetscCNeumanntilde, Cweightedop, sparams =
     "-prefix_push extendedharmonicgeneoBEM_ "+
-    "-eps_nev "+nev+" "+
+    (ffddmtau > 0 ? "-eps_threshold_absolute "+ffddmtau+" " : "-eps_nev "+nev+" ")+
     "-eps_type krylovschur "+
     "-eps_target_largest_magnitude "+
     "-eps_gen_non_hermitian "+
