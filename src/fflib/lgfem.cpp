@@ -3100,7 +3100,7 @@ class Plot : public E_F0mps /* [[file:AFunction.hpp::E_F0mps]] */ {
   /// <<number_of_distinct_named_parameters_for_plot>> FFCS: added new parameters for VTK graphics.
   /// See
   /// [[Plot_name_param]] for new parameter names
-  static const int n_name_param = 48; // modified by fujiwara; 46: global, 47: comm (parallel plot)
+  static const int n_name_param = 49; // modified by fujiwara; 46: global, 47: comm (parallel plot), 48: zfactor
 
   Expression bb[4];
 
@@ -3387,8 +3387,10 @@ basicAC_F0::name_and_type Plot::name_param[Plot::n_name_param] = {
   {"global", &typeid(bool)}, // 46: FreeFem++-mpi, several processes: true the local pieces of all the processes of comm
                             // (default mpiCommWorld) gathered and plotted together (as plotD, plotDP0, plotDmesh of
                             // macro_ddm.idp); false (default without comm=) the usual plot (the local piece)
-  {"comm", &typeid(void *)}      // 47: FreeFem++-mpi: the global plot on the processes of this communicator (they all
+  {"comm", &typeid(void *)},     // 47: FreeFem++-mpi: the global plot on the processes of this communicator (they all
                                  // call the plot); default mpiCommSelf: the usual plot (the local piece)
+  {"zfactor", &typeid(double)}   // 48: the z coordinates of the plot are the values times zfactor (a dilated or
+                                 // compressed view, ex. plotFreeVol2d): ffglut writes the values z/zfactor on the axis z
 
 };
 
@@ -4681,6 +4683,7 @@ AnyType Plot::operator( )(Stack s) const {
       //  pdffile and svgfile !!!!
     if (nargs[44]) (theplot << 44L) <= GetAny< string * >((*nargs[44])(s));
     if (nargs[45]) (theplot << 45L) <= GetAny< string * >((*nargs[45])(s));
+    if (nargs[48]) (theplot << 48L) <= GetAny< double >((*nargs[48])(s));
 
     theplot.SendEndArgPlot( );
     }

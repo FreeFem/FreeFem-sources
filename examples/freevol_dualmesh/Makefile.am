@@ -44,6 +44,7 @@ TESTS = freevol_advection_dual/freevol_advectiondm1d.edp \
 	freevol_eulerdm3d.edp \
 	freevol_eulerdm3d_periodic.edp \
 	freevol_eulerdmS_periodic.edp \
+	freevol_euler_dual/freevol_eulerdm2d_without_viscosity_adapt.edp \
 	freevol_gasdmS.edp \
 	freevol_igd_dual/freevol_igddm1d.edp \
 	freevol_igd_dual/freevol_igddm1d_periodic_adapt.edp \
@@ -69,6 +70,8 @@ TESTS = freevol_advection_dual/freevol_advectiondm1d.edp \
 LIST_CONDITIONAL = $(TESTS)
 
 EXTRA_DIST = *.edp freevol_advection_dual/*.edp freevol_igd_dual/*.edp freevol_igd_dual/*.idp \
+	freevol_euler_dual/freevol_eulerdm2d_without_viscosity_adapt.edp \
+	freevol_euler_dual/freevol_eulerdm2d_without_viscosity_adapt_ddm.edp freevol_euler_dual/eulerdm_cases_2D.idp \
 	freevol_swtopo_dual/*.edp freevol_swtopo_dual/*.idp all.edp
 
 all.edp: Makefile

@@ -862,24 +862,30 @@ ENDIFMACRO
             real tmp = ThName.hmax;
             mpiAllReduce(tmp, hmax, ThName#Comm, mpiMAX);
         }
+        /* the neighbors: the processes whose bounding box is at most (overlap + 1) hmax away, so that the overlap
+           layers and the ownership of their vertices see all the elements around them */
+        real margin = hmax;
+IFMACRO(ThName#Overlap)
+        margin = (ThName#Overlap + 1) * hmax;
+ENDIFMACRO
         int between = 0;
         int size = mpiSize(ThName#Comm);
         int rank = mpiRank(ThName#Comm);
         for(int i = 0; i < size; ++i) {
             if(i != rank &&
 IFMACRO(dimension,2)
-            !(bbAll[1 + 4 * i] < bb[0] - hmax
-              || bbAll[0 + 4 * i] > bb[1] + hmax
-              || bbAll[3 + 4 * i] < bb[2] - hmax
-              || bbAll[2 + 4 * i] > bb[3] + hmax)
+            !(bbAll[1 + 4 * i] < bb[0] - margin
+              || bbAll[0 + 4 * i] > bb[1] + margin
+              || bbAll[3 + 4 * i] < bb[2] - margin
+              || bbAll[2 + 4 * i] > bb[3] + margin)
 ENDIFMACRO
 IFMACRO(dimension,3)
-            !(bbAll[1 + 6 * i] < bb[0] - hmax
-              || bbAll[0 + 6 * i] > bb[1] + hmax
-              || bbAll[3 + 6 * i] < bb[2] - hmax
-              || bbAll[2 + 6 * i] > bb[3] + hmax
-              || bbAll[5 + 6 * i] < bb[4] - hmax
-              || bbAll[4 + 6 * i] > bb[5] + hmax)
+            !(bbAll[1 + 6 * i] < bb[0] - margin
+              || bbAll[0 + 6 * i] > bb[1] + margin
+              || bbAll[3 + 6 * i] < bb[2] - margin
+              || bbAll[2 + 6 * i] > bb[3] + margin
+              || bbAll[5 + 6 * i] < bb[4] - margin
+              || bbAll[4 + 6 * i] > bb[5] + margin)
 ENDIFMACRO
                                                  ) {
                 neighbors.resize(neighbors.n + 1);

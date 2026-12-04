@@ -565,6 +565,7 @@ public:
     bool pValue;// value= given in the script (then it also shows or hides the color bar)
     int p0mode;// the field p0=smooth (1) or p0=element (0) of cmm (as the key S), -1: not given
     bool ddmborder;// the field ddmborder=0 of cmm: the borders of label -111111 (the interfaces of a ddm) not drawn
+    R zfactor;// plot(..., zfactor=): z = value*zfactor (a dilated view): the values z/zfactor written on the axis z
     bool fill;
     bool aspectratio;
     bool clean;

@@ -1325,6 +1325,102 @@ void OnePlotMeshD::Draw(OneWindow *win)
         }
         glDisable(GL_POLYGON_OFFSET_FILL);
         win->unsetLighting();
+        //  the iso lines on the colors (key o, as for a P0 function in 2d): the value of the control volume at its
+        //  center, at a dual vertex the mean of the control volumes around it (weighted by the areas of their fan
+        //  triangles at this vertex), linear on the fan triangles (center, side) of each control volume; the iso
+        //  values: N/5 values evenly spaced (keys n, N) or the iso values of the plot (viso=); a global plot of the
+        //  processes (comm=): the means over all the pieces of the plot (the dual vertices matched by their
+        //  coordinates, a control volume of the overlap counted once), so the iso lines continue across the
+        //  interfaces
+        if(win->isolines)
+        {
+            int ndv=xy.N()/2;
+            KN<double> wv(ndv);
+            wv=0.;
+            R3 Pn=plot.Pmin, Px=plot.Pmax;
+            R eps=1e-9*max(max(Px.x-Pn.x,Px.y-Pn.y),1e-30);
+            typedef pair<long long,long long> Key;
+            #define DKEY(P) Key((long long) floor((P).x/eps+0.5),(long long) floor((P).y/eps+0.5))
+            map<Key,pair<R,R> > sum;// dual vertex -> (sum of area*value, sum of areas)
+            set<Key> seen;// the centers of the control volumes already counted
+            for (list<OnePlot *>::iterator p= plot.plots.begin();p != plot.plots.end(); ++p)
+            {
+                OnePlotMeshD *d=dynamic_cast<OnePlotMeshD *>(*p);
+                if(!d || d->val.N()==0) continue;
+                for(int i=0;i<d->nv.N();++i)
+                {
+                    R2 C(d->cxy[2*i],d->cxy[2*i+1]);
+                    if(!seen.insert(DKEY(C)).second) continue;// already counted (overlap)
+                    for(int j=d->first[i];j<d->first[i+1];++j)
+                    {
+                        int jn = j+1<d->first[i+1] ? j+1 : d->first[i];
+                        R2 A=d->V((int) d->cv[j]), B=d->V((int) d->cv[jn]);
+                        R ar=fabs(det(C,A,B))/2.;
+                        pair<R,R> & sa=sum[DKEY(A)], & sb=sum[DKEY(B)];
+                        sa.first+=ar*d->val[i]; sa.second+=ar;
+                        sb.first+=ar*d->val[i]; sb.second+=ar;
+                    }
+                }
+            }
+            for(int a=0;a<ndv;++a)
+            {
+                map<Key,pair<R,R> >::const_iterator q=sum.find(DKEY(V(a)));
+                if(q!=sum.end() && q->second.second>0) wv[a]=q->second.first/q->second.second;
+            }
+            #undef DKEY
+            vector<R> isov;
+            {
+                int N=plot.Viso.N(), ns=max(1,N/5);
+                if(plot.pViso)
+                    for(int i=0;i<N;++i) isov.push_back(plot.Viso[i]);
+                else
+                    for(int k=0;k<ns;++k) isov.push_back(fmn+(k+0.5)*(fmx-fmn)/ns);
+            }
+            //  flat view: the iso lines above the colors
+            bool depth = glIsEnabled(GL_DEPTH_TEST);
+            if(!elev) glDisable(GL_DEPTH_TEST);
+            glDisable(GL_LIGHTING);
+            glLineWidth(1.2*kscreenscale);
+            glColor3f(0.12f,0.12f,0.15f);
+            glBegin(GL_LINES);
+            for(int i=0;i<ncv;++i)
+            {
+                if(cut[i]) continue;
+                R2 C(cxy[2*i],cxy[2*i+1]);
+                for(int j=first[i];j<first[i+1];++j)
+                {
+                    int jn = j+1<first[i+1] ? j+1 : first[i];
+                    int a=(int) cv[j], b=(int) cv[jn];
+                    R2 Pt[3]={C,V(a),V(b)};
+                    R ff[3]={val[i],wv[a],wv[b]};
+                    R tmn=Min(ff[0],ff[1],ff[2]), tmx=Max(ff[0],ff[1],ff[2]);
+                    for(size_t l=0;l<isov.size();++l)
+                    {
+                        R iv=isov[l];
+                        if(iv<tmn || iv>tmx || tmn==tmx) continue;
+                        R2 P[3];
+                        int n=0;
+                        for(int e=0;e<3 && n<2;++e)
+                        {
+                            int p=e, q=(e+1)%3;
+                            if((ff[p]-iv)*(ff[q]-iv)<0 || (ff[p]==iv && ff[q]!=iv))
+                            {
+                                R t=(iv-ff[p])/(ff[q]-ff[p]);
+                                P[n++]=Pt[p]*(1.-t)+Pt[q]*t;
+                            }
+                        }
+                        if(n==2)
+                        {
+                            R z = elev ? iv : 0.;
+                            glVertex3d(P[0].x,P[0].y,z);
+                            glVertex3d(P[1].x,P[1].y,z);
+                        }
+                    }
+                }
+            }
+            glEnd();
+            if(depth) glEnable(GL_DEPTH_TEST);
+        }
     }
     //  the edges of the control volumes (always without values, key m with values)
     if(!val.N() || plot.drawmeshes)
@@ -5173,6 +5269,9 @@ static void GraphTics(R vmin,R vmax,int nbmax,vector<R> & tics,int & prec)
         tics.push_back(k*step+0.);// +0. to remove -0
     R vm=max(fabs(vmin),fabs(vmax));
     prec = min(15,max(2,(int) ceil(log10(vm/step))+1));
+    //  at least the digits of the integer part of the largest tic (100 written 100, not 1e+02)
+    R tm = tics.empty() ? 0. : max(fabs(tics.front()),fabs(tics.back()));
+    if(tm>=1) prec = min(15,max(prec,(int) floor(log10(tm)+1e-9)+1));
 }
 
 inline R GLog(R v,bool lg) { return lg ? log10(v) : v;}
@@ -6517,6 +6616,8 @@ void OneWindow::DrawAxis(const R3 & A,const R3 & B,R vmin,R vmax,const R2 & C,R 
   //  tics and values on the side opposite to C (the center of the plot on the screen), shifted of gap,
   //  the name of the axis at the middle, after the values
     if(!(vmax>vmin)) return;
+    //  plot(..., zfactor=): the coordinate z is the value times zfactor, the axis z shows the values
+    if(theplot && theplot->zfactor>0 && theplot->zfactor!=1 && !strcmp(name,"z")) { vmin/=theplot->zfactor; vmax/=theplot->zfactor;}
     int s=GraphScale(), fh=GraphFontHeight();
     GLdouble x,y,z;
     gluProject(A.x,A.y,A.z,modelMatrix,projMatrix,viewport,&x,&y,&z);
@@ -6951,14 +7052,16 @@ void OneWindow::DrawCut3d()
         GraphText(rx0+(tics[i]-umn)*sc,ry0-8*s-fh,buf,1);
     }
     GraphText(rx0+rw+12*s,ry0-8*s-fh,xyz[iu],0);
-    GraphTics(vmn,vmx,max(2,(int)(rh/(45*s))),tics,prec);
+    //  plot(..., zfactor=): on the axis z the values z/zfactor (the tics computed on the values)
+    R zf = (iv==2 && plot.zfactor>0) ? plot.zfactor : 1.;
+    GraphTics(vmn/zf,vmx/zf,max(2,(int)(rh/(45*s))),tics,prec);
     glBegin(GL_LINES);
-    for(size_t i=0;i<tics.size();++i) { R Y=ry0+(tics[i]-vmn)*sc; glVertex2d(rx0,Y); glVertex2d(rx0-5*s,Y);}
+    for(size_t i=0;i<tics.size();++i) { R Y=ry0+(tics[i]*zf-vmn)*sc; glVertex2d(rx0,Y); glVertex2d(rx0-5*s,Y);}
     glEnd();
     for(size_t i=0;i<tics.size();++i)
     {
         snprintf(buf,sizeof(buf),"%.*g",prec,tics[i]);
-        GraphText(rx0-8*s,ry0+(tics[i]-vmn)*sc-fh/2.,buf,2);
+        GraphText(rx0-8*s,ry0+(tics[i]*zf-vmn)*sc-fh/2.,buf,2);
     }
     GraphText(rx0-8*s-4.5*fh,ry0+rh/2-fh/2.,xyz[iv],2);// on the left of the tics (above the box, it hid the title)
     //  the section: (x,y,z) -> (u, v, (N,P)-c) in the box of the plane
@@ -7946,7 +8049,7 @@ void ThePlot::DrawHelp(OneWindow *win)
     if(fe2s || fes)
         win->Show("   f) fill   n) N) fewer or more iso values   v) values of the colors   m) mesh   B) border",i++);
     if((fe2s || fes) && pretty)
-        win->Show("   o) iso lines on the colors on/off (with fill; P0: the means at the vertices)",i++);
+        win->Show("   o) iso lines on the colors on/off (with fill; P0: the means at the vertices; dual mesh 2d too)",i++);
     if(fe2 && !view3)
     {
         win->Show("   c) cut line and graph of the function: horizontal, vertical, no   <) >) move   shift + left button) segment",i++);
@@ -8385,6 +8488,7 @@ datadim(1), winnum(0), keepPV(0), pNormalT(0)
     pValue=false;
     p0mode=-1;
     ddmborder=true;
+    zfactor=1;
     fill=false;
     aspectratio=false;
     clean=true;
@@ -8512,6 +8616,7 @@ case 20+index: {type dummy; fin >= dummy;} break;
                 case 43: fin >= pNormalT;break;
                 case 44: fin >= pdffile;break;
                 case 45: fin >= svgfile;break;
+                case 48: fin >= zfactor;break;
 
                 default:
                     static int nccc=0;

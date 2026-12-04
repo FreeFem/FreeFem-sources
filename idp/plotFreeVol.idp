@@ -193,11 +193,12 @@ int[int] fv2gb(1);// MPI: fv2gb[k] = 1 if the boundary edge k of fv2Thw is a bor
 int fv2nk=1;// MPI: 0 if the process has no triangle to draw (none of its triangles in the window): empty surfaces
 macro fv2round2(v) (10.^(floor(log10(v))-1)*floor(v/10.^(floor(log10(v))-1)+0.5))// 2 significant digits
 
-// fv2Pts(ax, ay, bx, by, n): the points of the segment from (ax,ay) to (bx,by) cut in n, without the last one,
+// fv2Pts(ax, ay, bx, by, np): the points of the segment from (ax,ay) to (bx,by) cut in np, without the last one,
 // added to the closed contour (FmLX, FmLY, nl) of the curtain
-NewMacro fv2Pts(ax, ay, bx, by, n)
+NewMacro fv2Pts(ax, ay, bx, by, np)
 {
-  for (int r = 0; r < n; r++) { FmLX[nl] = ax + r*(bx - ax)/n; FmLY[nl] = ay + r*(by - ay)/n; nl++; }
+  if (nl + np + 1 > FmLX.n) { FmLX.resize(2*(nl + np + 1)); FmLY.resize(2*(nl + np + 1)); }// a high vertical side
+  for (int r = 0; r < np; r++) { FmLX[nl] = ax + r*(bx - ax)/np; FmLY[nl] = ay + r*(by - ay)/np; nl++; }
 } EndMacro
 // fv2Seg(ax, ay, bx, by, n): one more straight inside line of the curtain, from (ax,ay) to (bx,by), n segments
 NewMacro fv2Seg(ax, ay, bx, by, n)
@@ -233,18 +234,24 @@ NewMacro fv2Mesh(Tm)
 // zf: the bottom; CF: the colors of the triangles of ThF (real[int], P0: grey under the ground, blue above)
 NewMacro fv2Rideau(Thw, ZG, ZW, zf, ThF, CF)
 {
-  // 1. the boundary line of Thw (the line extract gives from the surfaces: the same vertices), in order
-  int nvw = Thw.nv, nL = Thw.nbe;
+  // 1. the boundary line of Thw (the line extract gives from the surfaces: the same vertices), in order; only the
+  // edges on the boundary of Thw (not an internal border of the mesh, ex. the interface x = 0.5 of a case)
+  int nvw = Thw.nv, nbw = Thw.nbe, nL = 0;
+  int[int] fmbe(nbw);
+  for (int k = 0; k < nbw; k++) {
+    int kb = Thw.be(k).Element, eb = Thw.be(k).whoinElement;
+    if (Thw[kb].adj(eb) == kb) fmbe[nL++] = k;
+  }
   int[int] fmv1(nvw), fmv2(nvw);
   fmv1 = -1; fmv2 = -1;
   for (int k = 0; k < nL; k++) {
-    int a = Thw.be(k)[0], b = Thw.be(k)[1];
+    int a = Thw.be(fmbe[k])[0], b = Thw.be(fmbe[k])[1];
     if (fmv1[a] < 0) fmv1[a] = b; else { assert(fmv2[a] < 0); fmv2[a] = b; }   // one closed line, no pinch
     if (fmv1[b] < 0) fmv1[b] = a; else { assert(fmv2[b] < 0); fmv2[b] = a; }
   }
   real[int] X1(nL+1), Y1(nL+1), G1(nL+1), T1(nL+1);
   {
-    int a0 = Thw.be(0)[0], prec = -1, cur = a0;
+    int a0 = Thw.be(fmbe[0])[0], prec = -1, cur = a0;
     for (int i = 0; i < nL; i++) {
       X1[i] = Thw(cur).x; Y1[i] = fv2ymid + (Thw(cur).y - fv2ymid)*fv2sy; G1[i] = ZG[cur]; T1[i] = ZW[cur];
       int nx = (fmv1[cur] != prec) ? fmv1[cur] : fmv2[cur];
@@ -444,7 +451,10 @@ macro fv2Draw(Th,Tm,OPT){
     fv2zbot=fv2zmin-0.15*(fv2zmax-fv2zmin+1.e-10);
     fv2dsurf=0.005*(fv2zmax-fv2zbot);
     fv2sy=max(1.,0.25*(fv2x1-fv2x0)/(fv2y1-fv2y0)); if(fv2sy>1.) fv2sy=fv2round2(fv2sy);
-    fv2sz=max(1.,0.3*max(fv2x1-fv2x0,fv2y1-fv2y0)/(fv2zmax-fv2zbot)); if(fv2sz>1.) fv2sz=fv2round2(fv2sz);
+    fv2sz=max(1.,0.3*max(fv2x1-fv2x0,fv2y1-fv2y0)/(fv2zmax-fv2zbot));
+    /* a height larger than 1.5 times the size of the drawn part (ex. a density ratio of 100 in a gas): compressed */
+    if((fv2zmax-fv2zbot)>1.5*max(fv2x1-fv2x0,fv2y1-fv2y0)) fv2sz=1.5*max(fv2x1-fv2x0,fv2y1-fv2y0)/(fv2zmax-fv2zbot);
+    if(fv2sz!=1.) fv2sz=fv2round2(fv2sz);
     fv2init2=true;
   }
   fv2ev[]-=fv2dsurf;
@@ -461,7 +471,7 @@ macro fv2Draw(Th,Tm,OPT){
   fespace fv2VG(fv2SG,P1); fespace fv2VW(fv2SW,P1); fespace fv2VR(fv2R,P0);
   fv2VG fv2fG=0.5; fv2VW fv2fW=0.2; fv2VR fv2fR; fv2fR[]=fv2cR;
   real fv2m0=1.e-3*(fv2x1-fv2x0);/* a margin for bb */
-  plot(fv2fG,fv2fW,fv2fR,viso=fvvis,hsv=fvcol,boundary=false,
+  plot(fv2fG,fv2fW,fv2fR,viso=fvvis,hsv=fvcol,boundary=false,zfactor=fv2sz,
        bb=[[fv2x0-fv2m0,fv2ymid+(fv2y0-fv2ymid)*fv2sy-fv2m0],[fv2x1+fv2m0,fv2ymid+(fv2y1-fv2ymid)*fv2sy+fv2m0]],OPT);
 }//
 
@@ -623,7 +633,10 @@ macro fv2DrawMPI(Th,Tm,OPT){
     fv2zbot=fv2zmin-0.15*(fv2zmax-fv2zmin+1.e-10);
     fv2dsurf=0.005*(fv2zmax-fv2zbot);
     fv2sy=max(1.,0.25*(fv2x1-fv2x0)/(fv2y1-fv2y0)); if(fv2sy>1.) fv2sy=fv2round2(fv2sy);
-    fv2sz=max(1.,0.3*max(fv2x1-fv2x0,fv2y1-fv2y0)/(fv2zmax-fv2zbot)); if(fv2sz>1.) fv2sz=fv2round2(fv2sz);
+    fv2sz=max(1.,0.3*max(fv2x1-fv2x0,fv2y1-fv2y0)/(fv2zmax-fv2zbot));
+    /* a height larger than 1.5 times the size of the drawn part (ex. a density ratio of 100 in a gas): compressed */
+    if((fv2zmax-fv2zbot)>1.5*max(fv2x1-fv2x0,fv2y1-fv2y0)) fv2sz=1.5*max(fv2x1-fv2x0,fv2y1-fv2y0)/(fv2zmax-fv2zbot);
+    if(fv2sz!=1.) fv2sz=fv2round2(fv2sz);
     fv2init2=true;
   }
   fv2ev[]-=fv2dsurf;
@@ -724,13 +737,13 @@ macro fv2DrawMPI(Th,Tm,OPT){
     fv2VR fv2fR; fv2fR[]=fv2cR;
     /* the curtain first: ffglut groups the pieces of the processes by their order (the curtain last on the process 0
        only was put with the surfaces of the other processes: drawn as edges) */
-    plot(fv2fR,fv2fG,fv2fW,viso=fvvis,hsv=fvcol,boundary=false,comm=mpiCommWorld,
+    plot(fv2fR,fv2fG,fv2fW,viso=fvvis,hsv=fvcol,boundary=false,zfactor=fv2sz,comm=mpiCommWorld,
          bb=[[fv2x0-fv2m0,fv2ymid+(fv2y0-fv2ymid)*fv2sy-fv2m0],[fv2x1+fv2m0,fv2ymid+(fv2y1-fv2ymid)*fv2sy+fv2m0]],OPT);
   }
   else {
     processor(0,mpiCommWorld) << fv2E8.n;
     if(fv2E8.n) processor(0,mpiCommWorld) << fv2E8;
-    plot(fv2fG,fv2fW,viso=fvvis,hsv=fvcol,boundary=false,comm=mpiCommWorld,
+    plot(fv2fG,fv2fW,viso=fvvis,hsv=fvcol,boundary=false,zfactor=fv2sz,comm=mpiCommWorld,
          bb=[[fv2x0-fv2m0,fv2ymid+(fv2y0-fv2ymid)*fv2sy-fv2m0],[fv2x1+fv2m0,fv2ymid+(fv2y1-fv2ymid)*fv2sy+fv2m0]],OPT);
   }
 }//
