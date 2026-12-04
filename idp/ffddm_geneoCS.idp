@@ -1787,9 +1787,7 @@ if ((!pr#prfe#prmesh#excluded) && ((!bpara) || (i == mpiRank(pr#prfe#prmesh#comm
   pr#prfe#K[int] vi(pr#prfe#Dk[i].n), wi(pr#prfe#Dk[i].n), zi(pr#prfe#Dk[i].n), viAug(pr#prfe#AugDk[i].n), wiAug(pr#prfe#AugDk[i].n), viG(pr#prfe#Vhglob.ndof), wiG(pr#prfe#Vhglob.ndof);
 
   func pr#prfe#K[int] localsolver(pr#prfe#K[int] &ui) {
-    viAug = pr#prfe#Auginterp'*ui;
-    wiAug = pr#aR[i]^-1 * viAug;
-    wi = pr#prfe#Auginterp*wiAug;
+    wi = pr#aR[i]^-1 * ui;
     if (pr#prec != "asm") {vi = pr#prfe#Dk[i].*wi;}
     else {vi = wi;}
     return vi;
@@ -1798,11 +1796,9 @@ if ((!pr#prfe#prmesh#excluded) && ((!bpara) || (i == mpiRank(pr#prfe#prmesh#comm
   func pr#prfe#K[int] localsolveradjoint(pr#prfe#K[int] &ui) {
     if (pr#prec != "asm") {vi = pr#prfe#Dk[i].*ui;}
     else {vi = ui;}
-    viAug = pr#prfe#Auginterp'*vi;
-    viAug.im *= -1;
-    wiAug = pr#aR[i]^-1 * viAug;
-    wiAug.im *= -1;
-    wi = pr#prfe#Auginterp*wiAug;
+    vi.im *= -1;
+    wi = pr#aR[i]^-1 * vi;
+    wi.im *= -1;
     return wi;
   }
 

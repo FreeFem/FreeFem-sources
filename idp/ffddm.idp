@@ -520,9 +520,7 @@ if (pr#prfe#prmesh#isincomm)
 		    int[int] Ic = (0:pr#prfe#Vhi.ndof-1);
 		    real[int] Kc(pr#prfe#Vhi.ndof);
 		    Kc = 1;
-		    IFMACRO(!pr#bem)
-		    matrix pr#prfe#Auginterp; /* need to keep Auginterp in bem case, otherwise define it only in scope */
-		    ENDIFMACRO
+		    matrix pr#prfe#Auginterp;
 		    pr#prfe#Auginterp = [Ic,renum,Kc];
 		    pr#prfe#Auginterp.resize(pr#prfe#Vhi.ndof, pr#prfe#AugVhi.ndof);
 		    ENDIFMACRO
@@ -532,13 +530,21 @@ if (pr#prfe#prmesh#isincomm)
 		    ENDIFMACRO
 		    IFMACRO(!pr#myPrecond)
 		    VarfPrec(vPb, pr#prfe#prmesh#AugThi, pr#prfe#AugVhi)
+		    IFMACRO(!pr#bem)
 		    if (pr#prfe#prmesh#inexactCSsplit > 1)
 		      pr#aR[i] = vPb(pr#prfe#AugVhi, pr#prfe#AugVhi,sym=vsym,tgv=vtgvelim,solver=GMRES,commworld=pr#prfe#prmesh#commself);
 		    else
 		      pr#aR[i] = vPb(pr#prfe#AugVhi, pr#prfe#AugVhi,sym=vsym,tgv=vtgv,solver=GMRES,commworld=pr#prfe#prmesh#commself);
-		    ENDIFMACRO
-		    IFMACRO(!pr#bem)
 		    renumbering(pr#aR[i], pr#prfe#Auginterp, eps=-1);
+		    ENDIFMACRO
+		    IFMACRO(pr#bem,1)
+		    int[int] I(1), J(1);
+		    real[int] K(1);
+		    [I,J,K] = pr#prfe#Auginterp;
+		    if (K[K.n-1] == 0)
+		      J.resize(J.n-1);
+		    pr#aR[i] = vPb(pr#prfe#AugVhi, pr#prfe#AugVhi,sym=vsym,tgv=vtgv,renumbering=J,commworld=pr#prfe#prmesh#commself);
+		    ENDIFMACRO
 		    ENDIFMACRO
 		  }
 		  else if (pr#prec != "none")

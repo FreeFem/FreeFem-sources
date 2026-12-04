@@ -210,6 +210,7 @@ struct Data_Bem_Solver
     int maxleafsize,mintargetdepth,minsourcedepth;
     string compressor, initialclustering, clusteringdirections;
     bool recompress, adaptiveclustering, hluinplace;
+    KN<long>* renum;
        
     Data_Bem_Solver()
        : Data_Sparse_Solver(),
@@ -222,7 +223,8 @@ struct Data_Bem_Solver
        initialclustering("default"),
        clusteringdirections(!ff_htoolClusteringdirections?"pca":"boundingbox"),
        adaptiveclustering(ff_htoolAdaptiveclustering),
-       hluinplace(false)
+       hluinplace(false),
+       renum(nullptr)
     
         {epsilon=ff_htoolEpsilon;}
      
@@ -318,6 +320,7 @@ inline void SetEnd_Data_Bem_Solver(Stack stack,Data_Bem_Solver & ds,Expression c
         if (nargs[++kk]) ds.clusteringdirections = *GetAny<string*>((*nargs[kk])(stack));
         if (nargs[++kk]) ds.adaptiveclustering = GetAny<bool>((*nargs[kk])(stack));
         if (nargs[++kk]) ds.hluinplace = GetAny<bool>((*nargs[kk])(stack));
+        if (nargs[++kk]) ds.renum = GetAny<KN<long>* >((*nargs[kk])(stack));
         ffassert(++kk == n_name_param);
     }   
 }
@@ -420,6 +423,26 @@ std::shared_ptr<htool::Cluster<double>> build_clustering(int n, const FESPACE * 
 }
 
 template <class R>
+class Generator_renum : public htool::VirtualGenerator<R>
+{
+    htool::VirtualGenerator<R>& gen;
+    const KN<long>& renum;
+
+    public:
+        Generator_renum(htool::VirtualGenerator<R>& g, const KN<long>& r) : gen(g), renum(r) {}
+
+        void copy_submatrix(int M, int N, const int *const rows, const int *const cols, R *ptr) const
+        {
+            std::vector<int> rows_g(M), cols_g(N);
+            for (int i=0; i<M; i++)
+                rows_g[i] = renum[rows[i]];
+            for (int i=0; i<N; i++)
+                cols_g[i] = renum[cols[i]];
+            gen.copy_submatrix(M, N, rows_g.data(), cols_g.data(), ptr);
+        }
+};
+
+template <class R>
 void buildHmat(HMatrixVirt<R>** Hmat, htool::VirtualGenerator<R>* generatorP,const Data_Bem_Solver& data,
                 std::shared_ptr<htool::Cluster<double>> t, std::shared_ptr<htool::Cluster<double>> s,
                 vector<double> &,vector<double> &,MPI_Comm comm) {
@@ -476,9 +499,11 @@ void creationHMatrixtoBEMForm(const FESpace1 * Uh, const FESpace2 * Vh, const in
     typedef typename std::conditional<TMesh::RdHat::d==1,bemtool::P1_1D,bemtool::P1_2D>::type P1X;
     typedef typename std::conditional<TMesh::RdHat::d==1,bemtool::P2_1D,bemtool::P2_2D>::type P2X;
 
+    KN<long> *renum = ds.renum;
+
     // size of the matrix
-    int m=Uh->NbOfDF;
-    int n=Vh->NbOfDF;
+    int m = !renum ? Uh->NbOfDF : renum->n;
+    int n = !renum ? Vh->NbOfDF : renum->n;
 
     /*
     int VFBEM = typeVFBEM(largs,stack);
@@ -495,6 +520,11 @@ void creationHMatrixtoBEMForm(const FESpace1 * Uh, const FESpace2 * Vh, const in
     const TMesh & ThV =Vh->Th; // colunm
     bool samemesh = ((void*)&Uh->Th == (void*)&Vh->Th);
     bool samespace = samemesh && ((void*)Uh == (void*)Vh);
+
+    if (!samespace && renum) {
+        std::cerr << "Error: renumbering only for square H-matrices." << std::endl;
+        ffassert(0);
+    }
 
     bemtool::Geometry node; bemtool::Geometry nodeX; MeshBemtool mesh; MeshBemtoolX meshV;
     MeshBemtoolX* meshX;
@@ -538,7 +568,7 @@ void creationHMatrixtoBEMForm(const FESpace1 * Uh, const FESpace2 * Vh, const in
     if (SP2) {
         bemtool::Dof<P2> dof(mesh,true);
         for (int i=0; i<m; i++) {
-            const std::vector<bemtool::N2>& jj = dof.ToElt(i);
+            const std::vector<bemtool::N2>& jj = dof.ToElt(renum ? (*renum)[i] : i);
             p = dof(jj[0][0])[jj[0][1]];
             ps[3*i+0] = p[0];
             ps[3*i+1] = p[1];
@@ -548,7 +578,7 @@ void creationHMatrixtoBEMForm(const FESpace1 * Uh, const FESpace2 * Vh, const in
     else if (SRT0) {
         bemtool::Dof<bemtool::RT0_2D> dof(mesh);
         for (int i=0; i<m; i++) {
-            const std::vector<bemtool::N2>& jj = dof.ToElt(i);
+            const std::vector<bemtool::N2>& jj = dof.ToElt(renum ? (*renum)[i] : i);
             p = dof(jj[0][0])[jj[0][1]];
             ps[3*i+0] = p[0];
             ps[3*i+1] = p[1];
@@ -558,9 +588,9 @@ void creationHMatrixtoBEMForm(const FESpace1 * Uh, const FESpace2 * Vh, const in
     else
     for (int i=0; i<m; i++) {
         if (SP1)
-            pp = ThU.vertices[i];
+            pp = ThU.vertices[renum ? (*renum)[i] : i];
         else if (SP0)
-            pp = ThU[i](pbs);
+            pp = ThU[renum ? (*renum)[i] : i](pbs);
         else {
             if (mpirank == 0) std::cerr << "ff-BemTool error: only P0, P1 and P2 discretizations are available for now." << std::endl;
             ffassert(0);
@@ -766,7 +796,14 @@ void creationHMatrixtoBEMForm(const FESpace1 * Uh, const FESpace2 * Vh, const in
             ffassert(0);
 
         // build the Hmat
-        buildHmat(Hmat, generator, ds, t, s, pt, ps, comm);
+
+        if (!renum)
+            buildHmat(Hmat, generator, ds, t, s, pt, ps, comm);
+        else {
+            Generator_renum<R>* generator_renum = new Generator_renum<R>(*generator, *renum);
+            buildHmat(Hmat, generator_renum, ds, t, s, pt, ps, comm);
+            delete generator_renum;
+        }
 
         delete generator;
     }
