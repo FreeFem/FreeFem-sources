@@ -171,7 +171,7 @@ macro plotFreeVol1dDual(Th,H,zb,OPT){
 // bottom BdL.nt/4 equidistant points, vertical lines at the corners seen from above; buildmesh of the part under
 // the ground and of each wet run above it, glued, then folded in 3D: the curtain is conform with the two
 // surfaces (their boundary vertices are vertices of the curtain);
-// z (and y for a thin strip) are dilated for the view (computed at the first call, printed once);
+// z (and y for a thin strip) are dilated for the view (computed at the first call);
 // plotFreeVolbb([[x0,y0],[x1,y1]]) before the first plot (ex. plotFreeVolbb(bbsw) with macro bbsw() [[x0,y0],[x1,y1]]//):
 // only the triangles of Th in the window [x0,x1]x[y0,y1] are plotted (trunc, the mesh is not changed), with the
 // curtain on their boundary (do not give bb= in the options: plotFreeVol2d gives it to ffglut)
@@ -189,6 +189,8 @@ matrix fv2A;
 // the plotted part of Th (Th, or its triangles in the window) and the restriction of the P1 values to it
 mesh fv2Thw;
 matrix fv2I;
+int[int] fv2gb(1);// MPI: fv2gb[k] = 1 if the boundary edge k of fv2Thw is a border of the drawn part (not an interface)
+int fv2nk=1;// MPI: 0 if the process has no triangle to draw (none of its triangles in the window): empty surfaces
 macro fv2round2(v) (10.^(floor(log10(v))-1)*floor(v/10.^(floor(log10(v))-1)+0.5))// 2 significant digits
 
 // fv2Pts(ax, ay, bx, by, n): the points of the segment from (ax,ay) to (bx,by) cut in n, without the last one,
@@ -443,7 +445,6 @@ macro fv2Draw(Th,Tm,OPT){
     fv2dsurf=0.005*(fv2zmax-fv2zbot);
     fv2sy=max(1.,0.25*(fv2x1-fv2x0)/(fv2y1-fv2y0)); if(fv2sy>1.) fv2sy=fv2round2(fv2sy);
     fv2sz=max(1.,0.3*max(fv2x1-fv2x0,fv2y1-fv2y0)/(fv2zmax-fv2zbot)); if(fv2sz>1.) fv2sz=fv2round2(fv2sz);
-    if(fv2sz>1. || fv2sy>1.) cout << "plotFreeVol2d: the view is dilated: z x " << fv2sz << " , y x " << fv2sy << endl;
     fv2init2=true;
   }
   fv2ev[]-=fv2dsurf;
@@ -574,10 +575,41 @@ macro plotFreeVol2dDualMPI(Th,Thstar,H,zb,D,OPT){
 macro fv2DrawMPI(Th,Tm,OPT){
   if(!fv2init2) {
     /* the drawn mesh: the triangles of the process (the new boundary edges: label -111111), in the window */
-    fv2Thw=trunc(Tm,fv2O>0.5,label=-111111);
-    if(fv2bbset) fv2Thw=trunc(fv2Thw,(x>=fv2bx0)*(x<=fv2bx1)*(y>=fv2by0)*(y<=fv2by1));
+    /* the window first, on the local mesh with its overlap: an edge cut by the window is a border of the drawn part,
+       also when the triangle on the other side belongs to another process (then cut first, the edge is not an
+       interface of label -111111: the boundary line of the drawn part stays closed) */
+    /* (the choices of the triangles by P0 functions on their own mesh: the same on all the processes) */
+    fespace fv2Pm(Tm,P0);
+    fv2Pm fv2Wm=1;
+    if(fv2bbset) fv2Wm=(x>=fv2bx0)*(x<=fv2bx1)*(y>=fv2by0)*(y<=fv2by1);/* in the window: the barycenter */
+    int[int] fv2n2o(Tm.nt), fv2n2o1(1), fv2n2o2(1);/* the triangles of fv2Thw -> Tm */
+    for(int k=0;k<Tm.nt;k++) fv2n2o[k]=k;
+    /* no triangle of the process in the window (several processes, a window cutting the domain): nothing to draw
+       (trunc can not give an empty mesh: the surfaces are empty meshS, skipped by the plot of all the processes) */
+    fv2nk=0;
+    for(int k=0;k<Tm.nt;k++) if(fv2Wm[][k]>0.5 && fv2O[][k]>0.5) fv2nk++;
+    fv2Thw=Tm;
+    if(fv2nk && fv2bbset) { fv2Thw=trunc(Tm,fv2Wm>0.5,new2old=fv2n2o1); fv2n2o.resize(fv2n2o1.n); fv2n2o=fv2n2o1; }
+    if(fv2nk) {
+      fespace fv2Pw(fv2Thw,P0);
+      fv2Pw fv2Ow=fv2O;/* the triangles of the process (the barycenters of the same triangles) */
+      fv2Thw=trunc(fv2Thw,fv2Ow>0.5,label=-111111,new2old=fv2n2o2);
+      int[int] fv2n2oc=fv2n2o;
+      fv2n2o.resize(fv2n2o2.n);
+      for(int k=0;k<fv2n2o2.n;k++) fv2n2o[k]=fv2n2oc[fv2n2o2[k]];
+    }
+    /* the borders of the drawn part: a boundary edge is an interface if the triangle on the other side (in Tm) is in
+       the window and belongs to another process (its labels are not used: an adapted local mesh keeps old interfaces
+       of label -111111 inside, a border cut by the window there would keep this label) */
+    fv2gb.resize(fv2Thw.nbe); fv2gb=0;
+    if(fv2nk) for(int k=0;k<fv2Thw.nbe;k++) {
+      int kt=fv2Thw.be(k).Element, e=fv2Thw.be(k).whoinElement, k0=fv2n2o[kt], ee=e;
+      int kk=Tm[k0].adj((ee=e));
+      fv2gb[k]=!(kk>=0 && kk!=k0 && fv2Wm[][kk]>0.5 && fv2O[][kk]<0.5);
+    }
     { fespace fv2Vw(fv2Thw,P1); fv2I=interpolate(fv2Vw,fv2Vh); }/* the P1 values of Th at the vertices of the drawn mesh */
     real[int] fv2bb(4); boundingbox(fv2Thw,fv2bb);
+    if(!fv2nk) fv2bb=[1e300,-1e300,1e300,-1e300];/* no part of the view */
     /* the view of all the processes */
     real fv2l;
     fv2l=fv2bb[0]; mpiAllReduce(fv2l,fv2x0,mpiCommWorld,mpiMIN); fv2l=fv2bb[1]; mpiAllReduce(fv2l,fv2x1,mpiCommWorld,mpiMAX);
@@ -585,14 +617,13 @@ macro fv2DrawMPI(Th,Tm,OPT){
     fv2ymid=(fv2y0+fv2y1)/2;
     real[int] fv2zg=fv2I*fv2zv[], fv2zw0=fv2I*fv2ev[];
     real fv2zmin, fv2zmax;
-    fv2l=fv2zg.min; mpiAllReduce(fv2l,fv2zmin,mpiCommWorld,mpiMIN);
+    fv2l=fv2nk ? fv2zg.min : 1e300; mpiAllReduce(fv2l,fv2zmin,mpiCommWorld,mpiMIN);
     for(int i=0;i<fv2zw0.n;i++) fv2zw0[i]=max(fv2zw0[i],fv2zg[i]);
-    fv2l=fv2zw0.max; mpiAllReduce(fv2l,fv2zmax,mpiCommWorld,mpiMAX);
+    fv2l=fv2nk ? fv2zw0.max : -1e300; mpiAllReduce(fv2l,fv2zmax,mpiCommWorld,mpiMAX);
     fv2zbot=fv2zmin-0.15*(fv2zmax-fv2zmin+1.e-10);
     fv2dsurf=0.005*(fv2zmax-fv2zbot);
     fv2sy=max(1.,0.25*(fv2x1-fv2x0)/(fv2y1-fv2y0)); if(fv2sy>1.) fv2sy=fv2round2(fv2sy);
     fv2sz=max(1.,0.3*max(fv2x1-fv2x0,fv2y1-fv2y0)/(fv2zmax-fv2zbot)); if(fv2sz>1.) fv2sz=fv2round2(fv2sz);
-    if(mpirank==0 && (fv2sz>1. || fv2sy>1.)) cout << "plotFreeVol2dMPI: the view is dilated: z x " << fv2sz << " , y x " << fv2sy << endl;
     fv2init2=true;
   }
   fv2ev[]-=fv2dsurf;
@@ -603,17 +634,18 @@ macro fv2DrawMPI(Th,Tm,OPT){
   fv2zw[]*=fv2sz; fv2ew[]*=fv2sz;
   meshS fv2SG=movemesh23(fv2Thw,transfo=[x,fv2ymid+(y-fv2ymid)*fv2sy,fv2zw]);
   meshS fv2SW=movemesh23(fv2Thw,transfo=[x,fv2ymid+(y-fv2ymid)*fv2sy,fv2ew]);
+  if(!fv2nk) { fv2SG=trunc(fv2SG,0>1); fv2SW=trunc(fv2SW,0>1); }/* nothing to draw: empty surfaces */
   fespace fv2VG(fv2SG,P1); fespace fv2VW(fv2SW,P1);
   fv2VG fv2fG=0.5; fv2VW fv2fW=0.2;
   real fv2m0=1.e-3*(fv2x1-fv2x0);/* a margin for bb */
-  /* the boundary of the global domain: the boundary edges of fv2Thw which are not interfaces (label -111111), in
+  /* the boundary of the global domain: the boundary edges of fv2Thw which are not interfaces (fv2gb), in
      the view (x, y dilated, the heights of the ground and of the water at the 2 ends), sent to the process 0 */
   int fv2nbl=0;
-  for(int k=0;k<fv2Thw.nbe;k++) if(fv2Thw.be(k).label!=-111111) fv2nbl++;
+  for(int k=0;k<fv2Thw.nbe;k++) if(fv2gb[k]) fv2nbl++;
   real[int] fv2E8(8*fv2nbl);
   {
     int m=0;
-    for(int k=0;k<fv2Thw.nbe;k++) if(fv2Thw.be(k).label!=-111111)
+    for(int k=0;k<fv2Thw.nbe;k++) if(fv2gb[k])
       for(int e=0;e<2;e++) {
         int a=fv2Thw.be(k)[e];
         fv2E8[m++]=fv2Thw(a).x; fv2E8[m++]=fv2ymid+(fv2Thw(a).y-fv2ymid)*fv2sy; fv2E8[m++]=fv2zw[][a]; fv2E8[m++]=fv2ew[][a];

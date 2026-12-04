@@ -30,10 +30,13 @@ all-local: all.edp freefem++.pref
 # (a line // NBPROC n) are run by ff-mpirun (TEST_FFPPMPI) on n processes, only with MPI and PETSc (and ParMmg for
 # parmmg3d, parmmgs); the long ones are shortened by a line // PARAM -Tf ... or -nadapt ... (bin/test-driver-ff)
 TESTS_DDM = freevol_advection_primal/freevol_advection2d_ddm_periodic_adaptddm.edp \
+	freevol_igd_primal/freevol_igd2d_ddm_periodic_adaptddm.edp \
 	freevol_swtopo_primal/freevol_swtopo2d_ddm_periodic_adaptddm.edp
 
 TESTS_DDM_PARMMG = freevol_advection_primal/freevol_advection3d_ddm_periodic_adaptddm.edp \
 	freevol_advection_primal/freevol_advectionS_ddm_periodic_adaptddm.edp \
+	freevol_igd_primal/freevol_igd3d_ddm_periodic_adaptddm.edp \
+	freevol_igd_primal/freevol_igdS_ddm_periodic_adaptddm.edp \
 	freevol_swtopo_primal/freevol_swtopo3d_ddm_periodic_adaptddm.edp \
 	freevol_swtopo_primal/freevol_swtopoS_ddm_periodic_adaptddm.edp
 
@@ -54,12 +57,14 @@ TESTS_SEQ = freevol_advection_primal/freevol_advection1d.edp \
 	freevol_euler2d_periodic.edp \
 	freevol_euler3d.edp \
 	freevol_euler3d_periodic.edp \
-	freevol_igd1d.edp \
-	freevol_igd1d_periodic.edp \
-	freevol_igd2d.edp \
-	freevol_igd2d_periodic.edp \
-	freevol_igd3d.edp \
-	freevol_igd3d_periodic.edp \
+	freevol_igd_primal/freevol_igd1d.edp \
+	freevol_igd_primal/freevol_igd1d_periodic_adapt.edp \
+	freevol_igd_primal/freevol_igd2d.edp \
+	freevol_igd_primal/freevol_igd2d_periodic_adapt.edp \
+	freevol_igd_primal/freevol_igd3d.edp \
+	freevol_igd_primal/freevol_igd3d_periodic_adapt.edp \
+	freevol_igd_primal/freevol_igdS.edp \
+	freevol_igd_primal/freevol_igdS_periodic_adapt.edp \
 	freevol_swtopo_primal/freevol_swtopo1d.edp \
 	freevol_swtopo_primal/freevol_swtopo1d_periodic_adapt.edp \
 	freevol_swtopo_primal/freevol_swtopo2d.edp \
@@ -82,7 +87,8 @@ endif MPI
 
 LIST_CONDITIONAL = $(TESTS_SEQ) $(CONDITIONAL_DDM) $(CONDITIONAL_DDM_PARMMG)
 
-EXTRA_DIST = *.edp freevol_advection_primal/*.edp freevol_swtopo_primal/*.edp freevol_swtopo_primal/*.idp all.edp
+EXTRA_DIST = *.edp freevol_advection_primal/*.edp freevol_igd_primal/*.edp freevol_igd_primal/*.idp \
+	freevol_swtopo_primal/*.edp freevol_swtopo_primal/*.idp all.edp
 
 all.edp: Makefile
 	(echo "NoGraphicWindow=true;NoUseOfWait=true;int verbosityy=verbosity;int MEM1234=storageused();"; \

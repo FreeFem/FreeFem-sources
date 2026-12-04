@@ -11,7 +11,7 @@
 //   scheme: P0 unknowns [H,Hu,Hv,Hw,zb], numflux=2 (HLLC), MUSCL (order 2) and Heun in time; the time step the min
 //   on all the processes, the flux balances of the overlap cells exchanged
 //   adaptation (every nadapt iterations):
-//   - ThNew = parmmg3d(Th, H, err=..., requiredTriangle=labPeriodic, owned=Dunity[], periodic=labPeriodic,
+//   - ThNew = parmmg3d(Th, H, err=..., owned=Dunity[], periodic=labPeriodic,
 //     periodicLayers=order, nobalancing=1) (Dunity: the P0 partition of unity; the part of the local mesh owned by
 //     the process and the communicators of its interface vertices built by parmmg3d): as adaptmesh, the metric of mshmet on H (isotropic, the same at an interface vertex on all its
 //     processes), the local meshes adapted by ParMmg; the cells near the periodic sides sent to process 0, where the
@@ -83,7 +83,7 @@ plot(eta, cmm=name + " periodic: H+zb at t = 0 | ddmborder=0", wait=1, comm=mpiC
 int it;
 for (it = 0; t < Tf - 1e-10; it++) {
   if (adapt && it > 0 && it % nadapt == 0) {
-    mesh3 ThNew = parmmg3d(Th, H, err=erru, hmin=hmin, hmax=hmax, requiredTriangle=labPeriodic,
+    mesh3 ThNew = parmmg3d(Th, H, err=erru, hmin=hmin, hmax=hmax,
                            owned=Dunity[], periodic=labPeriodic, periodicLayers=order, nobalancing=1);
     DmeshReconstruct(ThNew);
     real[int] HNew(1), HBCNew(1);

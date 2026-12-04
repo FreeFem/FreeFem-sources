@@ -72,7 +72,7 @@ real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut 
 int it;
 for (it = 0; t < Tf - 1e-10; it++) {
   if (adapt && it > 0 && it % nadapt == 0) { // adaptation to H
-    mesh3 ThNew = parmmg3d(Th, H, err=erru, hmin=hmin, hmax=hmax, requiredTriangle=labPeriodic,
+    mesh3 ThNew = parmmg3d(Th, H, err=erru, hmin=hmin, hmax=hmax,
                            owned=A.D, periodic=labPeriodic, periodicLayers=(2*order-1), nobalancing=1);
     DmeshReconstruct(ThNew);
     real[int] UNew(1), UBCNew(1);

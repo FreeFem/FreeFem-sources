@@ -1,0 +1,69 @@
+// isentropic gas dynamics in 2D (mesh) by finite volumes on the dual mesh of F. Bouchut:
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, p = kappa rho^gamma (parameters=[gamma,kappa])
+//   data (macro case, here 2DVortex; the data of the cases: igddm_cases_2D.idp, included after macro case());
+//   labBC (in each case): [label,type,...], type 0 Dirichlet, 1 Neumann (default), 2 wall
+//   - 2DSquareDambreak: gamma = 2, kappa = 9.81/2 (the shallow water system, rho = H), the square [-100,100]^2 (100
+//     segments per side), a column at rest (rho = 2 in the disk of radius 25 centered at (30, 0), 1 outside), wall
+//     on x = 100, Neumann on the other sides, up to t = 20
+//   - 2DVortex: gamma = 1.4, kappa = 1, the isentropic vortex centered at (-3, 0), transported at the velocity (1, 0)
+//     in [-5,5]^2 (30 segments per side), Dirichlet (the exact solution, updated in time) on x = -5 and x = 5,
+//     Neumann on y = -5 and y = 5, up to t = 3
+//   scheme: fvscheme(..., eq="igddm") on the control volumes of the dual mesh (Thstar = builddualmesh(Th), found by
+//   fvscheme from the mesh of the unknowns), P1 unknowns (one value per vertex = per control volume), MUSCL
+//   (order 2), numflux=2, limiter=1, and Heun in time
+//   1D: freevol_igddm1d.edp (meshL), 3D: freevol_igddm3d.edp (mesh3)
+//   the plots: rho as a volume above a flat ground on the control volumes (plotFreeVol2dDual; key m: the edges of
+//   the control volumes)
+// options: none (the case: macro case() in the script), -nw: no plot
+include "getARGV.idp"
+// cases: 2DSquareDambreak, 2DVortex
+macro case() 2DVortex//
+include "igddm_cases_2D.idp"// the data of the case (gamma, kappa, the mesh, rho0, rhou0, rhov0, Tf, labBC, ...)
+// plotFreeVol2dDual(Th, Thstar, rho, 0, {options of plot}): rho as a volume above a flat ground on the control
+// volumes, see plotFreeVol.idp (the window bbsw cuts the domain at y = 0: through the center of the column and of
+// the vortex)
+include "plotFreeVol.idp"
+plotFreeVolbb(bbsw)
+
+meshdual Thstar=builddualmesh(Th);// the dual mesh: the control volumes of the scheme (fvscheme finds it from the mesh Th of the unknowns), and the plots
+fespace VhK(Th,[P1,P1,P1]);
+fespace Vh(Th,P1);
+VhK [H,Hu,Hv]=[rho0,rhou0,rhov0],[HBC,HuBC,HvBC]=[0,0,0],[Hr,Hur,Hvr]=[0,0,0];
+VhK [Hp,Hup,Hvp];// for the Heun scheme
+
+plotFreeVol2dDual(Th,Thstar,H,0,{cmm="rho at t=0 (" + Thstar.ncv + " control volumes) | p0=element",wait=0,value=0})
+
+real[int] params=[gamma,kappa];//sets the exponent gamma and the coefficient kappa of the polytropic gas law
+fvscheme FV([H,Hu,Hv],order=2,eq="igddm",labelBC=labBC,limiter=1,numflux=2,parameters=params);
+
+real t = 0, dt, dtsub, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    IFMACRO(case,2DVortex)
+    // time dependent boundary values: the exact solution at the vertices of the boundary edges
+    for (int ib=0; ib<Th.nbe; ++ib) {
+      int kib=Th.be(ib).Element;           // the triangle of the boundary edge
+      int ee, iib=Th.be(ib).whoinElement;  // the edge in this triangle
+      if (Th[kib].adj((ee=iib)) != kib) continue;// an internal border: not on the boundary
+      int jv=Th.be(ib)[0];
+      x=Th(jv).x;
+      y=Th(jv).y;
+      HBC[][3*jv]=rhoexact(t);
+      HBC[][3*jv+1]=rhoexact(t)*uxexact(t);
+      HBC[][3*jv+2]=rhoexact(t)*uyexact(t);
+    }
+    ENDIFMACRO
+    dtsub = fluxupdate(FV, [H,Hu,Hv], [Hr,Hur,Hvr], [HBC,HuBC,HvBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plotFreeVol2dDual(Th,Thstar,H,0,{cmm="rho at t="+t+", dt="+dt+" | p0=element",wait=0,value=0})
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

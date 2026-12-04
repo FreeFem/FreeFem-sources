@@ -800,9 +800,15 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
   if (nargs[33]) {
     plocalParameter = GetAny< KNM< double > * >((*nargs[33])(stack));
   }
-    if (prequiredTriangle && prequiredTriangle->N( ) > 0) {
-      // a sorted copy (the array of the user is not reordered: it can be used again, e.g. as periodic=)
-      KN< long > requiredTriangle(*prequiredTriangle);
+    // the required faces: the labels of requiredTriangle= and, with periodic=, the periodic labels (frozen here,
+    // remeshed afterwards by the periodic passes, as in mmg3d(..., periodic=))
+    std::vector< long > reqTriLabs;
+    if (prequiredTriangle) for (int i = 0; i < prequiredTriangle->N( ); ++i) reqTriLabs.push_back((*prequiredTriangle)[i]);
+    if (nargs[36]) { KN< long > *pp = GetAny< KN< long > * >((*nargs[36])(stack)); for (int i = 0; i < pp->N( ); ++i) reqTriLabs.push_back((*pp)[i]); }
+    if (reqTriLabs.size( ) > 0) {
+      // a sorted copy (the arrays of the user are not reordered)
+      KN< long > requiredTriangle((long)reqTriLabs.size( ));
+      for (long i = 0; i < (long)reqTriLabs.size( ); ++i) requiredTriangle[i] = reqTriLabs[i];
       std::sort(requiredTriangle + 0, requiredTriangle + requiredTriangle.N());
       int nt;
       if ( PMMG_Get_meshSize(mesh,NULL,NULL,NULL,&nt,NULL,NULL) !=1 ) {
@@ -926,6 +932,34 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
   int commSize = 1;
   MPI_Comm_size(comm, &commSize);
   const bool movePeriodic = communicators != NULL && pperiodic && pperiodic->N( ) > 0 && commSize > 1;
+  // the sizes wanted at the vertices of the periodic sides (the metric given, isotropic): ParMmg keeps these sides
+  // (required) and the periodic pass would take the length of their old edges as the size; x, y, z, size of these
+  // vertices, gathered on process 0 in distributed mode (the process of the periodic pass)
+  std::vector< double > sideXM;
+  if (pperiodic && pperiodic->N( ) >= 2 && pperiodic->N( ) % 2 == 0) {
+    std::vector< double > loc;
+    if (pmetric && pmetric->N( ) == Th.nv)
+      for (int i = 0; i < Th.nbe; ++i) {
+        long lab = Th.be(i).lab;
+        bool isp = false;
+        for (int q = 0; q < pperiodic->N( ); ++q) isp = isp || (*pperiodic)[q] == lab;
+        if (!isp) continue;
+        for (int j = 0; j < 3; ++j) {
+          int v = Th(Th.be(i)[j]);
+          loc.push_back(Th(v).x); loc.push_back(Th(v).y); loc.push_back(Th(v).z); loc.push_back((*pmetric)[v]);
+        }
+      }
+    if (communicators != NULL && commSize > 1) {
+      int rk = 0, n = loc.size( );
+      MPI_Comm_rank(comm, &rk);
+      std::vector< int > cnt(commSize, 0), dsp(commSize + 1, 0);
+      MPI_Gather(&n, 1, MPI_INT, cnt.data( ), 1, MPI_INT, 0, comm);
+      if (rk == 0) { for (int r = 0; r < commSize; ++r) dsp[r + 1] = dsp[r] + cnt[r]; sideXM.resize(std::max(dsp[commSize], 1)); }
+      MPI_Gatherv(loc.data( ), n, MPI_DOUBLE, sideXM.data( ), cnt.data( ), dsp.data( ), MPI_DOUBLE, 0, comm);
+      if (rk == 0) sideXM.resize(dsp[commSize]);
+    }
+    else sideXM.swap(loc);
+  }
   KN< long > *pneighbors = nullptr;
   if (nargs[35]) {
     pneighbors = GetAny< KN< long > * >((*nargs[35])(stack));
@@ -998,6 +1032,15 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
       double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
       for (const XYZ &X : P.xyz) for (int d = 0; d < 3; ++d) { lo[d] = std::min(lo[d], X[d]); hi[d] = std::max(hi[d], X[d]); }
       const double ext = std::max(hi[0] - lo[0], std::max(hi[1] - lo[1], hi[2] - lo[2])), tol = 1e-9*std::max(ext, 1e-300);
+      {// the sizes wanted at the vertices of the periodic sides given back (the same vertices: the sides were required)
+        PointGrid Gs(tol);
+        std::vector< double > ms;
+        for (size_t q = 0; q + 3 < sideXM.size( ); q += 4) {
+          XYZ X = {sideXM[q], sideXM[q + 1], sideXM[q + 2]};
+          if (Gs.Find(X) < 0) { Gs.Add(X); ms.push_back(sideXM[q + 3]); }
+        }
+        RestoreSideSizes3(P, plabs, Gs, ms);
+      }
       RemeshParams3 prm = {arg(25, stack, 0.), arg(26, stack, 0.), arg(28, stack, 0.), arg(29, stack, 0.), -1L, false};
       int nok = 0, nfall = 0;
       PeriodicPasses3(P, plabs, 2L, (int)labi, reqlabs, prm, tol, nok, nfall);
@@ -1411,7 +1454,7 @@ basicAC_F0::name_and_type parmmgs_Op::name_param[] = {
 {"verbose"           , &typeid(long)},/*!< [-1..10], verbosity of mmgs */
 {"nbpass"            , &typeid(long)},/*!< [n], 1: the interfaces frozen; 3 (default): bands around them remeshed twice */
 {"nblayer"           , &typeid(long)},/*!< [n], the number of layers of the bands (4) */
-{"periodic"          , &typeid(KN<long>*)},/*!< [val], labels of the periodic boundaries: frozen, the cells near them on process 0 */
+{"periodic"          , &typeid(KN<long>*)},/*!< [val], labels of the periodic boundaries: remeshed in pairs, the cells near them on process 0 */
 {"periodicLayers"    , &typeid(long)},/*!< [n], with periodic=: the number of layers of cells kept on process 0 (the overlap, 2) */
 {"angle"             , &typeid(bool)},/*!< [0/1], the angle detection (ridges) of mmgs (0: off) */
 {"owned"             , &typeid(KN< double > *)}/*!< P0 or P1 on Th (the partition of unity A.D): Th with overlap, the owned part adapted */
@@ -1438,9 +1481,10 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
   if (nargs[8]) req = *GetAny< KN< long > * >((*nargs[8])(stack));
   for (int i = 0; i < req.N( ); ++i) labi = std::max(labi, req[i]);
   { long g; MPI_Allreduce(&labi, &g, 1, MPI_LONG, MPI_MAX, comm); labi = g + 1; }
-  // periodic=: the periodic boundaries frozen in all the passes (mmgs can not remesh them in pairs: they stay the
-  // translation of each other), and the cells near them on process 0 at the rebalancing (as macro ThPeriodicity of
-  // macro_ddm.idp: the 2 sides of a periodic boundary in the same local mesh, overlap included)
+  // periodic=: the periodic boundaries required in the passes between the processes (no requiredEdge= needed), then
+  // remeshed in pairs by the periodic pass below (the 2 sides discretized in the same way: one the translation of
+  // the other), and the cells near them on process 0 at the rebalancing (as macro ThPeriodicity of macro_ddm.idp:
+  // the 2 sides of a periodic boundary in the same local mesh, overlap included)
   std::vector< long > plabs;
   if (nargs[12]) { KN< long > *pp = GetAny< KN< long > * >((*nargs[12])(stack)); for (int i = 0; i < pp->N( ); ++i) plabs.push_back((*pp)[i]); }
   const long periodicLayers = std::max(0L, arg(13, stack, 2L));
@@ -1503,6 +1547,28 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
   else for (int i = 0; i < P.nv( ); ++i) P.met[i] = metsol[i];
   SyncInterfaceSizes(P, labi, comm, tol);// the same size at an interface vertex on all its processes
   if (verbosity > 1) cout << "  -- parmmgs rank " << rank << ": metric, " << P.nt( ) << " triangles, " << P.blab.size( ) << " edges" << endl;
+  // the sizes wanted at the vertices of the periodic sides: the passes keep these sides (required) and mmgs sets the size
+  // at a required vertex from the length of its old edges; x, y, z, size of these vertices on all the processes (the
+  // triangles move between the processes), given back before each periodic pass
+  PointGrid Gs(tol);
+  std::vector< double > ms;
+  if (plabs.size( )) {
+    std::vector< double > loc, all;
+    for (int i = 0; i < (int)P.blab.size( ); ++i) {
+      if (std::find(plabs.begin( ), plabs.end( ), (long)P.blab[i]) == plabs.end( )) continue;
+      for (int j = 0; j < 2; ++j) { int v = P.bed[2*i + j]; for (int d = 0; d < 3; ++d) loc.push_back(P.xyz[v][d]); loc.push_back(P.met[v]); }
+    }
+    int n = loc.size( );
+    std::vector< int > cnt(size, 0), dsp(size + 1, 0);
+    MPI_Allgather(&n, 1, MPI_INT, cnt.data( ), 1, MPI_INT, comm);
+    for (int r = 0; r < size; ++r) dsp[r + 1] = dsp[r] + cnt[r];
+    all.resize(std::max(dsp[size], 1));
+    MPI_Allgatherv(loc.data( ), n, MPI_DOUBLE, all.data( ), cnt.data( ), dsp.data( ), MPI_DOUBLE, comm);
+    for (int q = 0; q + 3 < dsp[size]; q += 4) {
+      XYZ X = {all[q], all[q + 1], all[q + 2]};
+      if (Gs.Find(X) < 0) { Gs.Add(X); ms.push_back(all[q + 3]); }
+    }
+  }
   RemeshParams prm = {hmin, nargs[5] ? hmax : 0., arg(6, stack, 0.), arg(7, stack, 0.), arg(9, stack, -1L), arg(14, stack, false) != 0};
   // pass 1: each process remeshes its part, the interfaces frozen
   int lerr = 0;
@@ -1556,6 +1622,7 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
   if (plabs.size( ) % 2) ExecError("parmmgs: periodic= must give pairs of labels [A1, B1, A2, B2, ...]");
   for (size_t ip = 0; ip + 1 < plabs.size( ); ip += 2) {
     const int la = plabs[ip], lb = plabs[ip + 1];
+    RestoreSideSizesS(P, plabs, Gs, ms);// the sizes wanted at the vertices of the periodic sides (not their old edges)
     std::vector< char > vm(P.nv( ), 0);
     for (int i = 0; i < (int)P.blab.size( ); ++i) if (P.blab[i] == la || P.blab[i] == lb) vm[P.bed[2*i]] = vm[P.bed[2*i + 1]] = 1;
     std::vector< char > act;

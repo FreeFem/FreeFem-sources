@@ -1004,6 +1004,17 @@ DualFan::DualFan(dualmesh *pdm, bool primal) {
     be.push_back(dvbe(1L, e));
     belab.push_back(dbelab[e]);
   }
+  // the copies of a vertex (the same coordinates: the center at a vertex where several parts of the border meet, one
+  // copy by part, the triangles built with the first one) merged into one vertex: the edges of the border of each part
+  // are then edges of its triangles (a pinched vertex), otherwise a copy in no triangle (the mesh not valid)
+  map< pair< double, double >, long > first;
+  vector< long > canon(v.size( ));
+  for (size_t k = 0; k < v.size( ); ++k) {
+    pair< map< pair< double, double >, long >::iterator, bool > r = first.insert(make_pair(make_pair(v[k].x, v[k].y), (long)k));
+    canon[k] = r.first->second;
+  }
+  for (size_t k = 0; k < t.size( ); ++k) t[k] = canon[t[k]];
+  for (size_t k = 0; k < be.size( ); ++k) be[k] = canon[be[k]];
 }
 
 // dualmeshfan(Thstar) or dualmeshfan(Thstar, 1): with the edges of the primal mesh (label

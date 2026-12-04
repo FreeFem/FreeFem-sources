@@ -45,13 +45,14 @@ TESTS = freevol_advection_dual/freevol_advectiondm1d.edp \
 	freevol_eulerdm3d_periodic.edp \
 	freevol_eulerdmS_periodic.edp \
 	freevol_gasdmS.edp \
-	freevol_igddm.edp \
-	freevol_igddm2d_periodic.edp \
-	freevol_igddm1d.edp \
-	freevol_igddm1d_periodic.edp \
-	freevol_igddm3d.edp \
-	freevol_igddm3d_periodic.edp \
-	freevol_igddmS_periodic.edp \
+	freevol_igd_dual/freevol_igddm1d.edp \
+	freevol_igd_dual/freevol_igddm1d_periodic_adapt.edp \
+	freevol_igd_dual/freevol_igddm2d.edp \
+	freevol_igd_dual/freevol_igddm2d_periodic_adapt.edp \
+	freevol_igd_dual/freevol_igddm3d.edp \
+	freevol_igd_dual/freevol_igddm3d_periodic_adapt.edp \
+	freevol_igd_dual/freevol_igddmS.edp \
+	freevol_igd_dual/freevol_igddmS_periodic_adapt.edp \
 	freevol_swtopo_dual/freevol_swtopodm1d.edp \
 	freevol_swtopo_dual/freevol_swtopodm1d_periodic_adapt.edp \
 	freevol_swtopo_dual/freevol_swtopodm2d.edp \
@@ -67,7 +68,8 @@ TESTS = freevol_advection_dual/freevol_advectiondm1d.edp \
 
 LIST_CONDITIONAL = $(TESTS)
 
-EXTRA_DIST = *.edp freevol_advection_dual/*.edp freevol_swtopo_dual/*.edp freevol_swtopo_dual/*.idp all.edp
+EXTRA_DIST = *.edp freevol_advection_dual/*.edp freevol_igd_dual/*.edp freevol_igd_dual/*.idp \
+	freevol_swtopo_dual/*.edp freevol_swtopo_dual/*.idp all.edp
 
 all.edp: Makefile
 	(echo "NoGraphicWindow=true;NoUseOfWait=true;int verbosityy=verbosity;int MEM1234=storageused();"; \

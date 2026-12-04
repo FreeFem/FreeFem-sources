@@ -355,11 +355,36 @@ static Mesh3 *ToMesh3(const VPiece &P, int labi) {
   for (int i = 0; i < nbe; ++i) { int iv[3] = {bv[3*i], bv[3*i + 1], bv[3*i + 2]}; b[i].set(v, iv, bl[i]); }
   return new Mesh3(nv, nt, nbe, v, t, b, 1, 1);
 }
+// the sizes wanted at the vertices of the periodic sides (the labels plabs): G their coordinates, m their sizes (taken
+// before a remeshing with these sides required: mmg3d sets the size at a required vertex from the length of its old
+// edges, so the periodic passes would keep the old sides)
+static void SideSizes3(const VPiece &P, const std::vector< long > &plabs, PointGrid &G, std::vector< double > &m) {
+  for (int i = 0; i < (int)P.blab.size( ); ++i) {
+    if (std::find(plabs.begin( ), plabs.end( ), (long)P.blab[i]) == plabs.end( )) continue;
+    for (int j = 0; j < 3; ++j) {
+      int v = P.bf[3*i + j];
+      if (G.Find(P.xyz[v]) < 0) { G.Add(P.xyz[v]); m.push_back(P.met[v]); }
+    }
+  }
+}
+// these sizes given back at the vertices of the periodic sides of P (the same vertices: the sides were required)
+static void RestoreSideSizes3(VPiece &P, const std::vector< long > &plabs, const PointGrid &G, const std::vector< double > &m) {
+  for (int i = 0; i < (int)P.blab.size( ); ++i) {
+    if (std::find(plabs.begin( ), plabs.end( ), (long)P.blab[i]) == plabs.end( )) continue;
+    for (int j = 0; j < 3; ++j) {
+      int v = P.bf[3*i + j], g = G.Find(P.xyz[v]);
+      if (g >= 0) P.met[v] = m[g];
+    }
+  }
+}
 // the periodic passes of mmg3d / parmmg3d on a piece P (one process): for each pair of plabs, the band of nlayer layers
 // around its 2 sides, PeriodicPair3, glued back; nok: the pairs not unfolded, nfall: the fallbacks
 static void PeriodicPasses3(VPiece &P, const std::vector< long > &plabs, long nlayer, int labi, const std::vector< long > &reqlabs,
                             const RemeshParams3 &prm, double tol, int &nok, int &nfall) {
   nok = nfall = 0;
+  PointGrid Gs(tol);// the sizes wanted at the vertices of the periodic sides: given back after each pass (the sides of
+  std::vector< double > ms;// the other pairs are required in a pass, mmg3d sets their sizes from their old edges)
+  SideSizes3(P, plabs, Gs, ms);
   for (size_t ip = 0; ip + 1 < plabs.size( ); ip += 2) {
     const int la = plabs[ip], lb = plabs[ip + 1];
     std::vector< char > vm(P.nv( ), 0), act;
@@ -373,6 +398,7 @@ static void PeriodicPasses3(VPiece &P, const std::vector< long > &plabs, long nl
     if (!ok) nok++;
     if (fall) nfall++;
     P = Merge3(F, Bn, tol, labi);
+    RestoreSideSizes3(P, plabs, Gs, ms);
     if (verbosity > 1) cout << "  -- mmg3d periodic pass " << la << "-" << lb << ": " << B.nt( ) << " tetrahedra -> " << Bn.nt( )
                             << (ok ? "" : " (not unfolded: the band touches itself, the sides stay frozen)")
                             << (fall == 1 ? ", remeshed again with nomove" : fall == 2 ? ", kept (mmg3d result not valid)" : "") << endl;

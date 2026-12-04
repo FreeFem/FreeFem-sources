@@ -1,0 +1,119 @@
+// the cases of freevol_igddm1d.edp (Riemann problems, Neumann) and of freevol_igddm1d_periodic_adapt.edp (periodic,
+//   1DPeriodic...) (isentropic gas dynamics in 1D on the dual mesh, meshL: P1 unknowns, one control volume by
+//   vertex, p = kappa rho^gamma), chosen in the script by macro case() <name>// before include "igddm_cases_1D.idp";
+//   the Riemann problems are the ones of igd_cases_1D.idp of freevol_igd_primal (P0 unknowns)
+// each case defines: gamma, kappa (the pressure law), the domain [xp,xp1], Tf (final time) and dtplot (plot
+// interval); the Riemann problems: x0 (the discontinuity), rhoL, uL | rhoR, uR (Neumann at both ends: the waves
+// stay inside); the periodic cases: Npx (segments), rho0 and rhou0 (the initial data)
+// the Riemann problems (macro riemanncase defined) also get their exact solution, at the end of this file: the
+// intermediate state rhos, us (bisection on the wave curves: rarefaction or shock), and riemann(xi) which sets
+// rexa, uexa (and returns rexa) at xi = (x-x0)/t, and exact(r,xx,tt) which sets r[i] = rho(xx[i],tt)
+//   - 1DDambreak: gamma = 2, kappa = 9.81/2 (the shallow water system, rho = H), on [0,200], x0 = 100, rhoL = 2,
+//     rhoR = 1, uL = uR = 0, up to t = 10
+//   - 1DShockTube: gamma = 1.4, kappa = 1, on [0,1], x0 = 0.5, rhoL = 1, rhoR = 0.125, uL = uR = 0, up to t = 0.15
+//     (a rarefaction to the left, a shock to the right)
+//   - 1DVacuum: gamma = 1.4, kappa = 1, on [0,2], x0 = 1, rhoL = rhoR = 1, uL = -7, uR = 7, up to t = 0.08 (two
+//     rarefactions which separate fast: vacuum in the middle, positivity of rho)
+//   - 1DCollision: gamma = 1.4, kappa = 1, on [0,1], x0 = 0.5, rhoL = rhoR = 1, uL = 1, uR = -1, up to t = 0.15
+//     (two shocks)
+//   - 1DPeriodicConstant: a constant state (rho = 1, u = 1) on [0,2] periodic: it stays constant, also after each
+//     adaptation
+//   - 1DPeriodicWave: a periodic wave rho = 1+0.2 sin(2 pi x/L), u = 1 on [0,L], L = 2, up to t = 0.5: the mass
+//     and the momentum are conserved exactly, also by the adaptations
+IFMACRO(case,1DDambreak)
+   macro riemanncase() 1//
+   // gamma=2, kappa=g/2: the shallow water system (rho = H)
+   real gamma=2., kappa=9.81/2.;
+   real xp=0., xp1=200., x0=100., rhoL=2., uL=0., rhoR=1., uR=0., Tf=10., dtplot=Tf/10;
+ENDIFMACRO
+IFMACRO(case,1DShockTube)
+   macro riemanncase() 1//
+   // a rarefaction to the left, a shock to the right
+   real gamma=1.4, kappa=1.;
+   real xp=0., xp1=1., x0=0.5, rhoL=1., uL=0., rhoR=0.125, uR=0., Tf=0.15, dtplot=Tf/10;
+ENDIFMACRO
+IFMACRO(case,1DVacuum)
+   macro riemanncase() 1//
+   // two rarefactions which separate fast: vacuum in the middle (positivity of rho)
+   real gamma=1.4, kappa=1.;
+   real xp=0., xp1=2., x0=1., rhoL=1., uL=-7., rhoR=1., uR=7., Tf=0.08, dtplot=Tf/10;
+ENDIFMACRO
+IFMACRO(case,1DCollision)
+   macro riemanncase() 1//
+   // two flows which collide: two shocks
+   real gamma=1.4, kappa=1.;
+   real xp=0., xp1=1., x0=0.5, rhoL=1., uL=1., rhoR=1., uR=-1., Tf=0.15, dtplot=Tf/10;
+ENDIFMACRO
+IFMACRO(case,1DPeriodicConstant)
+   real gamma=1.4, kappa=1.;
+   real xp=0., xp1=2., Tf=0.5, dtplot=Tf/10;
+   int Npx=50;
+   func rho0 = 1.;
+   func rhou0 = 1.;
+ENDIFMACRO
+IFMACRO(case,1DPeriodicWave)
+   real gamma=1.4, kappa=1.;
+   real xp=0., xp1=2., Tf=0.5, dtplot=Tf/10;
+   int Npx=50;
+   func rho0 = 1. + 0.2*sin(2.*pi*x/xp1);
+   func rhou0 = rho0;// u = 1
+ENDIFMACRO
+IFMACRO(riemanncase)
+// ---- the exact solution of the Riemann problem
+func real pres(real r) { return kappa*r^gamma; }
+func real cson(real r) { return sqrt(gamma*kappa*r^(gamma-1.)); }
+func real rhoofc(real c) { return (c^2/(gamma*kappa))^(1./(gamma-1.)); }
+// velocity change across the wave from the state rk to r (rarefaction if r<rk, shock otherwise)
+func real gwave(real r, real rk) {
+   if (r <= rk) return 2./(gamma-1.)*(cson(r)-cson(rk));
+   return sqrt((pres(r)-pres(rk))*(r-rk)/(r*rk));
+}
+real rhos=0., us=0.;// the intermediate state
+{
+   real a=0., b=10.*max(rhoL,rhoR)+10.;
+   if (gwave(0.,rhoL)+gwave(0.,rhoR)+uR-uL >= 0.) { rhos=0.; us=0.; }// vacuum
+   else {
+      for (int i=0; i<200; i++) { real m=(a+b)/2; if (gwave(m,rhoL)+gwave(m,rhoR)+uR-uL > 0.) b=m; else a=m; }
+      rhos=(a+b)/2; us=uL-gwave(rhos,rhoL);
+   }
+}
+real rexa, uexa;// the exact solution at xi = (x-x0)/t, set by riemann(xi)
+func real riemann(real xi) {
+   real cL=cson(rhoL), cR=cson(rhoR);
+   if (rhos<=0.) {// vacuum: two rarefactions down to rho=0
+      if (xi <= uL-cL) { rexa=rhoL; uexa=uL; }
+      else if (xi <= uL+2./(gamma-1.)*cL) { uexa=2./(gamma+1.)*(cL+(gamma-1.)/2.*uL+xi); rexa=rhoofc(uexa-xi); }
+      else if (xi < uR-2./(gamma-1.)*cR) { rexa=0.; uexa=0.; }
+      else if (xi < uR+cR) { uexa=2./(gamma+1.)*(-cR+(gamma-1.)/2.*uR+xi); rexa=rhoofc(xi-uexa); }
+      else { rexa=rhoR; uexa=uR; }
+      return rexa;
+   }
+   real cs=cson(rhos);
+   if (xi <= us) {// left of the contact: the 1-wave
+      if (rhos > rhoL) {// shock
+         real s=(rhos*us-rhoL*uL)/(rhos-rhoL);
+         if (xi < s) { rexa=rhoL; uexa=uL; } else { rexa=rhos; uexa=us; }
+      } else {// rarefaction
+         if (xi <= uL-cL) { rexa=rhoL; uexa=uL; }
+         else if (xi >= us-cs) { rexa=rhos; uexa=us; }
+         else { uexa=2./(gamma+1.)*(cL+(gamma-1.)/2.*uL+xi); rexa=rhoofc(uexa-xi); }
+      }
+   } else {// the 2-wave
+      if (rhos > rhoR) {
+         real s=(rhos*us-rhoR*uR)/(rhos-rhoR);
+         if (xi > s) { rexa=rhoR; uexa=uR; } else { rexa=rhos; uexa=us; }
+      } else {
+         if (xi >= uR+cR) { rexa=rhoR; uexa=uR; }
+         else if (xi <= us+cs) { rexa=rhos; uexa=us; }
+         else { uexa=2./(gamma+1.)*(-cR+(gamma-1.)/2.*uR+xi); rexa=rhoofc(xi-uexa); }
+      }
+   }
+   return rexa;
+}
+// the exact density at the time tt at the points xx: r[i] = rho(xx[i],tt) (the initial data at tt = 0)
+func int exact(real[int] & r, real[int] & xx, real tt) {
+  for (int i=0;i<xx.n;i++) r[i] = tt>0 ? riemann((xx[i]-x0)/tt) : (xx[i]<x0 ? rhoL : rhoR);
+  return 0;
+}
+cout << "exact intermediate state: rho* = " << rhos << " , u* = " << us << endl;
+ENDIFMACRO

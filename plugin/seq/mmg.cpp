@@ -766,11 +766,15 @@ AnyType mmg_Op<Mesh3>::operator( )(Stack stack) const {
     for (const XYZ &X : P.xyz) for (int d = 0; d < 3; ++d) { lo[d] = std::min(lo[d], X[d]); hi[d] = std::max(hi[d], X[d]); }
     const double ext = std::max(hi[0] - lo[0], std::max(hi[1] - lo[1], hi[2] - lo[2])), tol = 1e-9*std::max(ext, 1e-300);
     RemeshParams3 prm = {arg(20, stack, 0.), arg(21, stack, 0.), arg(23, stack, 0.), arg(24, stack, 0.), arg(1, stack, -1L), arg(4, stack, false) != 0};
+    PointGrid Gs(tol);// the sizes of the metric at the vertices of the periodic sides (given back after the remeshing)
+    std::vector< double > ms;
+    SideSizes3(P, plabs, Gs, ms);
     VPiece Pn;
     int fall = 0, nok = 0, nfall = 0;
     RemeshSafe3(P, reqlabs, prm, Pn, fall);
     if (verbosity > 1 && fall) cout << "  -- mmg3d periodic: " << (fall == 1 ? "remeshed again with nomove" : "the mesh kept (mmg3d result not valid)") << endl;
     P = Pn;
+    RestoreSideSizes3(P, plabs, Gs, ms);
     PeriodicPasses3(P, plabs, std::max(0L, arg(34, stack, 2L)), labi, reqlabs, prm, tol, nok, nfall);
     Mesh3 *Th_P = ToMesh3(P, labi);
     Th_P->BuildGTree( );
@@ -990,11 +994,15 @@ AnyType mmg_Op<MeshS>::operator( )(Stack stack) const {
     for (const XYZ &X : P.xyz) for (int d = 0; d < 3; ++d) { lo[d] = std::min(lo[d], X[d]); hi[d] = std::max(hi[d], X[d]); }
     const double ext = std::max(hi[0] - lo[0], std::max(hi[1] - lo[1], hi[2] - lo[2])), tol = 1e-9*std::max(ext, 1e-300);
     RemeshParams prm = {arg(15, stack, 0.), arg(16, stack, 0.), arg(18, stack, 0.), arg(19, stack, 0.), arg(1, stack, -1L), arg(4, stack, false) != 0};
+    PointGrid Gs(tol);// the sizes of the metric at the vertices of the periodic sides (given back after each remeshing)
+    std::vector< double > ms;
+    SideSizesS(P, plabs, Gs, ms);
     SPiece Pn;
     int fall = 0;
     RemeshSafe(P, reqlabs, prm, Pn, fall);
     if (verbosity > 1 && fall) cout << "  -- mmgs periodic: " << (fall == 1 ? "remeshed again with nomove" : "the mesh kept (mmgs result not valid)") << endl;
     P = Pn;
+    RestoreSideSizesS(P, plabs, Gs, ms);
     const long nblayer = std::max(0L, arg(28, stack, 4L));
     for (size_t ip = 0; ip + 1 < plabs.size( ); ip += 2) {
       const int la = plabs[ip], lb = plabs[ip + 1];
@@ -1006,6 +1014,7 @@ AnyType mmg_Op<MeshS>::operator( )(Stack stack) const {
       int ok = 1;
       if (B.nt( )) { ok = PeriodicPair(B, la, lb, labi, reqlabs, prm, tol, Bn, fall); if (!ok) Bn = B; }
       P = MergeS(F, Bn, tol, labi);
+      RestoreSideSizesS(P, plabs, Gs, ms);// (the sides of the other pairs were required in the pass)
       if (verbosity > 1) cout << "  -- mmgs periodic pass " << la << "-" << lb << ": " << B.nt( ) << " triangles -> " << Bn.nt( )
                               << (ok ? "" : " (not unfolded: the band touches itself, the sides stay frozen)")
                               << (fall == 1 ? ", remeshed again with nomove" : fall == 2 ? ", kept (mmgs result not valid)" : "") << endl;

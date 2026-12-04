@@ -1,0 +1,67 @@
+// isentropic gas dynamics in 2D (mesh) by finite volumes, periodic, with mesh adaptation:
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, p = kappa rho^gamma
+//   gamma = 1.4, kappa = 1 (parameters=[gamma,kappa]), in the box [-L,L]^2, up to t = Tf (2L: one period)
+//   data (macro case, here 2DPeriodicVortex; the data of the cases: igd_cases_2D.idp, included after macro case()):
+//   - 2DPeriodicVortex: the isentropic vortex of freevol_igd2d.edp (2DVortex), centered at (-3, 0), transported at
+//     the velocity (1, 0); at t = 2L (one period) the vortex is back at its initial position
+//   periodic in x and y: fvscheme(..., periodic=[[1,x],[3,x],[2,y],[4,y]]) glues the edges of the borders 1 and 3
+//   with the same x (2 and 4: the same y), they become interior edges (conservative flux, the order 2 slopes see
+//   the other side)
+//   scheme: P0 unknowns [rho, rho u, rho v], MUSCL (order 2) and Heun in time
+//   adaptation (every nadapt iterations): Th = adaptmesh(Th, rho, rho u, rho v, ..., periodic=...) (the boundary
+//   vertices match), [rho, rho u, rho v] (the 3 components together: the same limiter) and the boundary data
+//   transferred by remapP0 (mass and momentum conserved, no new extremum)
+//   the plots: rho as a volume above a flat ground (plotFreeVol2d)
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 40), -nadapt (20), -err (0.02), -hmin (0.1),
+//          -hmax (0.5), -L (5), -Tf (2L), -order (2 or 1), -nw: no plot
+include "getARGV.idp"
+// cases: 2DPeriodicVortex
+macro case() 2DPeriodicVortex//
+include "igd_cases_2D.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, rhou0, rhov0, Tf, labBC, ...)
+// plotFreeVol2d(Th, rho, 0, {options of plot}): rho as a volume above a flat ground, see plotFreeVol.idp (the window
+// bbsw cuts the domain at y = 0: through the center of the vortex)
+include "plotFreeVol.idp"
+plotFreeVolbb(bbsw)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "igd 2D adapted" : "igd 2D fixed";
+int order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.02), hmin = getARGV("-hmin", 0.1), hmax = getARGV("-hmax", 0.5);
+Tf = getARGV("-Tf", Tf);
+real CFL = .5;
+fespace PhK(Th, [P0,P0,P0]);
+PhK [H,Hu,Hv] = [rho0,rhou0,rhov0], [HBC,HuBC,HvBC] = [0,0,0], [Hr,Hur,Hvr] = [0,0,0], [Hp,Hup,Hvp];
+real[int] params = [gamma, kappa];
+fvscheme FV([H,Hu,Hv], order=order, eq="igd", labelBC=labBC, limiter=1, numflux=2, parameters=params,
+            periodic=[[1,x],[3,x],[2,y],[4,y]]);
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plotFreeVol2d(Th,H,0,{cmm=name + " periodic: rho at t = 0 (" + Th.nt + " triangles) | p0=element",wait=1,value=0})
+real t = 0, dt, dtsub;
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to rho and the momentum
+    mesh Tho = Th;                          // the old mesh and the old values
+    fespace Pho3(Tho, [P0,P0,P0]);
+    Pho3 [Ho,Huo,Hvo], [HBCo,HuBCo,HvBCo];
+    Ho[] = H[]; HBCo[] = HBC[];             // the same mesh: copies of the arrays
+    Th = adaptmesh(Th, H, Hu, Hv, err=erru, hmin=hmin, hmax=hmax, nbvx=100000, periodic=[[1,x],[3,x],[2,y],[4,y]]);
+    [H,Hu,Hv] = [0,0,0]; [HBC,HuBC,HvBC] = [0,0,0];// on the new mesh
+    int Rmap = 0;
+    remapP0Build(Tho, Th, Rmap);            // the transfer operator: the geometry once
+    remapP0Apply(Rmap, Ho[], H[]);          // limited affine reconstruction, the 3 components together
+    remapP0Apply(Rmap, HBCo[], HBC[]);
+    remapP0Free(Rmap);
+    [Hr,Hur,Hvr] = [0,0,0]; [Hp,Hup,Hvp] = [0,0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu,Hv], [Hr,Hur,Hvr], [HBC,HuBC,HvBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plotFreeVol2d(Th,H,0,{cmm=name + " periodic: rho at t = " + t + " (" + Th.nt + " triangles) | p0=element",wait=0,value=0})
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

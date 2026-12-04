@@ -59,6 +59,28 @@ static void FromMeshS(const MeshS &Th, const KN< double > &met, SPiece &P) {
   }
 }
 struct RemeshParams { double hmin, hmax, hausd, hgrad; long verbose; bool angle; };
+// the sizes wanted at the vertices of the periodic sides (the edges of the labels plabs): G their coordinates, m their
+// sizes (taken before a remeshing with these sides required: mmgs sets the size at a required vertex from the length of
+// its old edges, so the periodic passes would keep the old sides)
+static void SideSizesS(const SPiece &P, const std::vector< long > &plabs, PointGrid &G, std::vector< double > &m) {
+  for (int i = 0; i < (int)P.blab.size( ); ++i) {
+    if (std::find(plabs.begin( ), plabs.end( ), (long)P.blab[i]) == plabs.end( )) continue;
+    for (int j = 0; j < 2; ++j) {
+      int v = P.bed[2*i + j];
+      if (G.Find(P.xyz[v]) < 0) { G.Add(P.xyz[v]); m.push_back(P.met[v]); }
+    }
+  }
+}
+// these sizes given back at the vertices of the periodic sides of P (the same vertices: the sides were required)
+static void RestoreSideSizesS(SPiece &P, const std::vector< long > &plabs, const PointGrid &G, const std::vector< double > &m) {
+  for (int i = 0; i < (int)P.blab.size( ); ++i) {
+    if (std::find(plabs.begin( ), plabs.end( ), (long)P.blab[i]) == plabs.end( )) continue;
+    for (int j = 0; j < 2; ++j) {
+      int v = P.bed[2*i + j], g = G.Find(P.xyz[v]);
+      if (g >= 0) P.met[v] = m[g];
+    }
+  }
+}
 // a piece remeshed by mmgs: the edges of the labels reqlabs required, the size of the metric at the vertices; out: the
 // new piece, the size interpolated by mmgs at the new vertices; the edges of mmgs: those of the user (label != 0) and
 // those on the boundary of the piece

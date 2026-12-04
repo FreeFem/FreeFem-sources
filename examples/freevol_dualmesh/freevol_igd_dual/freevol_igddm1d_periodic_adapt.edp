@@ -1,0 +1,70 @@
+// isentropic gas dynamics in 1D (meshL) by finite volumes on the median dual mesh, periodic, with mesh adaptation:
+//   rho_t + (rho u)_x = 0, (rho u)_t + (rho u^2 + p)_x = 0, p = kappa rho^gamma
+//   gamma = 1.4, kappa = 1 (parameters=[gamma,kappa]), on [0,L], L = 2, up to t = Tf (0.5)
+//   data (macro case, here 1DPeriodicWave; the data of the cases: igddm_cases_1D.idp, included after macro case()):
+//   - 1DPeriodicConstant: a constant state (rho = 1, u = 1): it stays constant
+//   - 1DPeriodicWave: a periodic wave rho = 1+0.2 sin(2 pi x/L), u = 1: the mass and the momentum are conserved
+//     exactly, also by the adaptations
+//   periodic: fvscheme(..., periodic=[[1],[2]]): the control volumes of the linked vertices are one control
+//   volume (no flux on the periodic boundary pieces, U and the flux balance are the means on the class weighted by
+//   the volumes)
+//   scheme: P1 unknowns [rho, rho u] (one value per vertex = the mean on its control volume), eq="igddm", MUSCL
+//   (order 2) and Heun in time
+//   adaptation (every nadapt iterations): Th = adaptmesh(Th, rho, ...) (meshL), Thstar = builddualmesh(Th)
+//   (fvscheme finds it and rebuilds itself), the 2 components transferred together by remapP1 (a limited affine
+//   reconstruction on the old control volumes, the same limiter for all the components, integrated exactly on
+//   the new ones: the sums |C_i| U_i conserved, no new extremum), and the boundary data by the same operator
+// options: -adapt (1, or 0: fixed mesh), -n (segments, 50), -nadapt (20), -err (0.005),
+//          -hmin (0.005), -hmax (0.1), -Tf (0.5), -order (2 or 1), -nw: no plot
+load "msh3"
+include "getARGV.idp"
+// cases: 1DPeriodicConstant, 1DPeriodicWave
+macro case() 1DPeriodicWave//
+include "igddm_cases_1D.idp"// the data of the case (gamma, kappa, the domain, Npx, rho0, rhou0, Tf, dtplot)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "igd 1D dual adapted" : "igd 1D dual fixed";
+int n = getARGV("-n", Npx), order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.005), hmin = getARGV("-hmin", 0.005), hmax = getARGV("-hmax", 0.1);
+Tf = getARGV("-Tf", Tf);
+real CFL = .5;
+meshL Th = segment(n, [xp+(xp1-xp)*x, 0, 0]);// labels: 1 at x = xp, 2 at x = xp1
+meshdualL Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes of the scheme
+fespace VhK(Th, [P1,P1]);
+fespace Vh(Th, P1);
+fespace Phstar(Thstar, P0);                 // one value per control volume (plots)
+VhK [H,Hu] = [rho0, rhou0], [HBC,HuBC] = [0,0], [Hr,Hur] = [0,0];
+VhK [Hp,Hup];
+real[int] params = [gamma, kappa];
+int[int] labBC = [1,1, 2,1];               // no effect on the periodic ends
+fvscheme FV([H,Hu], order=order, eq="igddm", labelBC=labBC, limiter=1, numflux=2, parameters=params,
+            periodic=[[1],[2]]);
+{ Vh rho = H; Phstar ws; ws[] = rho[]; plot(ws, cmm=name + " periodic: t = 0 (" + Thstar.ncv + " control volumes)", wait=1); }
+real t = 0, dt, dtsub;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to rho
+    meshL Tho = Th;                          // the old mesh and the old values
+    fespace VhoK(Tho, [P1,P1]);
+    VhoK [Ho,Huo], [HBCo,HuBCo];
+    Ho[] = H[]; HBCo[] = HBC[];             // the same mesh: copies of the arrays
+    Th = adaptmesh(Th, H, err=erru, hmin=hmin, hmax=hmax, verbosity=0);
+    Thstar = builddualmesh(Th);             // the dual of the new mesh: fvscheme finds it
+    [H,Hu] = [0,0]; [HBC,HuBC] = [0,0];    // on the new mesh
+    int Rmap = 0;
+    remapP1Build(Tho, Th, Rmap);             // the geometry once: the intersections of the old and new pieces
+    remapP1Apply(Rmap, Ho[], H[]);           // the 2 components together (the same limiter)
+    remapP1Apply(Rmap, HBCo[], HBC[]);       // the boundary values [HBC,HuBC], in the same way
+    remapP1Free(Rmap);
+    [Hr,Hur] = [0,0]; [Hp,Hup] = [0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu], [Hr,Hur], [HBC,HuBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) { { Vh rho = H; Phstar ws; ws[] = rho[]; plot(ws, cmm=name + " periodic: t = " + t + " (" + Thstar.ncv + " control volumes)", wait=0); } tplot = min(tplot + dtplot, Tf); }
+}

@@ -4,7 +4,7 @@
 //   distribution: MatCreate with macro ThPeriodicity()labPeriodic// (macro_ddm.idp): the cells near the periodic
 //   sides on process 0, so fvscheme(..., periodic=...) glues the 2 sides in one local mesh
 //   adaptation (every nadapt iterations):
-//   - ThNew = parmmg3d(Th, u, err=..., requiredTriangle=labPeriodic, owned=Dunity[], periodic=labPeriodic,
+//   - ThNew = parmmg3d(Th, u, err=..., owned=Dunity[], periodic=labPeriodic,
 //     periodicLayers=order, nobalancing=1) (Dunity: the P0 partition of unity): the part of the local mesh owned by
 //     the process and the communicators of its interface vertices built by parmmg3d; as adaptmesh, the metric of
 //     mshmet on u (isotropic, computed on the local mesh with overlap, the same at an interface vertex on all its
@@ -73,7 +73,7 @@ plot(u, cmm=name + " periodic: initial data | ddmborder=0", wait=1, comm=mpiComm
 int it;
 for (it = 0; t < Tf - 1e-10; it++) {
   if (adapt && it > 0 && it % nadapt == 0) {
-    mesh3 ThNew = parmmg3d(Th, u, err=erru, hmin=hmin, hmax=hmax, requiredTriangle=labPeriodic,
+    mesh3 ThNew = parmmg3d(Th, u, err=erru, hmin=hmin, hmax=hmax,
                            owned=Dunity[], periodic=labPeriodic, periodicLayers=order, nobalancing=1);
     DmeshReconstruct(ThNew);
     real[int] uNew(1), V1New(1), V2New(1), V3New(1), uBCNew(1);

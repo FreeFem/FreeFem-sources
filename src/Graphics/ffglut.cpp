@@ -6921,9 +6921,19 @@ void OneWindow::DrawCut3d()
     //  surfaces whose functions are colors only, as plotFreeVol2d: the section is the profile, on the whole panel)
     bool withgraph = x1-x0 > 520*s && !SurfaceColorsOnly();
     R xs1 = withgraph ? x0+0.5*(x1-x0) : x1;
+    //  a surface mesh (meshS) without volume: the section is a curve (drawn by DrawCut3dSurface)
+    bool surface=false, volume=false;
+    for (list<OnePlot *>::iterator i= plot.plots.begin();i != plot.plots.end(); ++i)
+    {
+        if(dynamic_cast<OnePlotFES *>(*i) || dynamic_cast<OnePlotMeshS *>(*i) || dynamic_cast<OnePlotMeshDS *>(*i)) surface=true;
+        if(dynamic_cast<OnePlotFE3 *>(*i) || dynamic_cast<OnePlotMeshD3 *>(*i) || dynamic_cast<OnePlotMesh3 *>(*i)) volume=true;
+    }
     //  the box of the plane in the panel, same scale in the 2 directions
     R umn=Pn[iu], umx=Px[iu], vmn=Pn[iv], vmx=Px[iv];
     if(!(umx>umn) || !(vmx>vmn)) return;
+    //  the section of a surface: a margin above the box (the curve at the top of the surface, ex. plotFreeVol2d,
+    //  is not drawn on the frame)
+    if(surface && !volume && iv==2) vmx += 0.1*(vmx-vmn);
     R sc=min((xs1-x0)/(umx-umn),(y1-y0)/(vmx-vmn));
     R rw=(umx-umn)*sc, rh=(vmx-vmn)*sc;
     R rx0=x0+((xs1-x0)-rw)/2, ry0=y0+((y1-y0)-rh)/2;
@@ -6965,15 +6975,8 @@ void OneWindow::DrawCut3d()
     GLdouble m[16]={0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1};// column-major
     m[4*iu+0]=1; m[4*iv+1]=1; m[4*a+2]=1; m[14]=-c;
     glLoadMatrixd(m);
-    {   //  a surface mesh (meshS) without volume: the section is a curve, the graph of the functions along it
-        bool surface=false, volume=false;
-        for (list<OnePlot *>::iterator i= plot.plots.begin();i != plot.plots.end(); ++i)
-        {
-            if(dynamic_cast<OnePlotFES *>(*i) || dynamic_cast<OnePlotMeshS *>(*i) || dynamic_cast<OnePlotMeshDS *>(*i)) surface=true;
-            if(dynamic_cast<OnePlotFE3 *>(*i) || dynamic_cast<OnePlotMeshD3 *>(*i) || dynamic_cast<OnePlotMesh3 *>(*i)) volume=true;
-        }
-        if(surface && !volume) { DrawCut3dSurface(N,c,a,iu,iv,rx0,rw,xs1,ry0,rh,withgraph); return;}
-    }
+    //  a surface mesh without volume: the section is a curve, the graph of the functions along it
+    if(surface && !volume) { DrawCut3dSurface(N,c,a,iu,iv,rx0,rw,xs1,ry0,rh,withgraph); return;}
     bool withfunction=false;
     for (list<OnePlot *>::iterator i= plot.plots.begin();i != plot.plots.end(); ++i)
     {
