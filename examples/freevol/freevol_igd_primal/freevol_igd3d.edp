@@ -1,0 +1,44 @@
+// isentropic gas dynamics in 3D (mesh3) by finite volumes: a minimal example (a few seconds), to check that the 3D
+//   version works
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, p = kappa rho^gamma
+//   gamma = 1.4, kappa = 1 (parameters=[gamma,kappa]), walls on the 6 faces
+//   data (macro case, here 3DBall; the data of the cases: igd_cases_3D.idp, included after macro case()):
+//   - 3DBall: a ball of dense gas (rho = 2 in the ball of radius 0.5, 1 outside, at rest) in the box
+//     [-1,1]^3 (10 segments per side), up to t = 0.3
+//   - 3DShockTube: the shock tube 1DShockTube of freevol_igd1d.edp in the bar [0,1]x[0,0.02]^2 (200 segments), up to
+//     t = 0.15
+//   scheme: fvscheme(..., eq="igd"), the same command as in 1D and 2D: the dimension is given by the mesh of
+//   [rho,rhou,rhov,rhow]; P0 unknowns, MUSCL (order 2) and Heun in time
+// options: none (the case: macro case() in the script), -nw: no plot
+load "msh3"
+include "getARGV.idp"
+// cases: 3DBall, 3DShockTube
+macro case() 3DBall//
+include "igd_cases_3D.idp"// the data of the case (gamma, kappa, the mesh, rho0, rhou0, rhov0, rhow0, Tf, labBC, ...)
+fespace PhK(Th,[P0,P0,P0,P0]);
+fespace Ph(Th,P0);
+PhK [H,Hu,Hv,Hw]=[rho0,rhou0,rhov0,rhow0],[HBC,HuBC,HvBC,HwBC]=[0,0,0,0],[Hr,Hur,Hvr,Hwr]=[0,0,0,0];
+PhK [Hp,Hup,Hvp,Hwp];// for the Heun scheme
+{ Ph rho=H; plot(rho,cmm="rho at t=0",fill=true,value=true,wait=0); }
+
+real[int] params=[gamma,kappa];
+fvscheme FV([H,Hu,Hv,Hw],order=2,eq="igd",labelBC=labBC,limiter=1,numflux=2,parameters=params);
+
+real t = 0, dt, dtsub, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu,Hv,Hw], [Hr,Hur,Hvr,Hwr], [HBC,HuBC,HvBC,HwBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    Ph rho=H;
+    plot(rho,cmm="rho at t="+t,fill=true,value=true,wait=0);
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

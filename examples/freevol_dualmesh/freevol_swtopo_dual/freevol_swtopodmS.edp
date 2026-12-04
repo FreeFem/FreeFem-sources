@@ -1,0 +1,61 @@
+// shallow water with topography on a surface (meshS) by finite volumes on the dual mesh (median):
+//   H_t + div_S(H u) = 0, (H u)_t + div_S(H u (x) u + g H^2/2 I) = -g H grad_S(zb) (u and the momentum tangent to
+//   the surface, the gravity normal to it, zb the topography measured along the normal, given: an unknown of
+//   fvscheme not modified); like freevol_swtopoS.edp on the primal mesh
+//   g = 1, on the unit sphere (Sphere20 of MeshSurface.idp, refined icosahedron, no pole), up to t = Tf (1;
+//   3DSHump: 3, 3DSWave: pi)
+//   the median dual of the meshS (meshdualS Thstar = builddualmesh(Th)), fvscheme finds it from Th
+//   unknowns [H,Hu,Hv,Hw,zb] in P1 (one value per vertex = per control volume): the momentum is tangent (in the
+//   plane of the control volume, whose normal is the average of the normals of the triangles around the vertex); on
+//   an interface, the neighbour state is rotated into the plane of the control volume (the rotation that maps its
+//   normal onto ours), and the momentum flux is rotated into the plane of the neighbour
+//   data (macro case, here 3DSWave; the data of the cases: swtopodm_cases_3DS.idp, included after macro case()):
+//   - 3DSLakeAtRest: a lake at rest, H + zb = 1 with a topography bump: must stay exact (zero velocity)
+//   - 3DSHump: a hump of water spreading over the topography (mass conserved)
+//   - 3DSWave: a wave propagating on the sphere: a small hump of water at the north pole (no topography, at rest)
+//     gives a circular wave that crosses the equator near t = pi/2 (speed sqrt(g H) = 1) and refocuses at the
+//     south pole near t = pi
+//   the geostrophic flow (Williamson test case 2, Coriolis): freevol_swtopodmS_3DSRotation.edp; the tide (Coriolis
+//   and the attraction of the Moon over one day): freevol_swtopodmS_3DSTide.edp
+//   scheme: fvscheme(..., eq="swtopodm"), P1 unknowns, MUSCL (order 2) and Heun in time
+// options: -n (10: Sphere20(1, n), 20 n^2 triangles), -order (2 or 1), -Tf (1; 3DSHump: 3, 3DSWave: pi), -nw: no
+//          plot
+load "msh3"
+include "MeshSurface.idp"
+include "getARGV.idp"
+// cases: 3DSLakeAtRest, 3DSHump, 3DSWave
+macro case() 3DSWave//
+int order = getARGV("-order", 2);
+include "swtopodm_cases_3DS.idp"// the data of the case (the mesh Th, z0, h0, hu0, hv0, hw0, gr, Tf, ...)
+Tf = getARGV("-Tf", Tf);
+meshdualS Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes of the scheme
+fespace Vh(Th, P1);
+fespace Phstar(Thstar, P0);                // the functions on the control volumes (w = u: exact)
+Vh zb = z0, H = h0, Hu = hu0, Hv = hv0, Hw = hw0;
+Vh H0 = H, Hp, Hup, Hvp, Hwp, Hr=0, Hur=0, Hvr=0, Hwr=0, zbr=0, HBC=0, HuBC=0, HvBC=0, HwBC=0, zbBC=0;
+real[int] params = [gr];
+fvscheme FV([H,Hu,Hv,Hw,zb], eq="swtopodm", parameters=params, order=order);
+Phstar w0 = H;                             // on the control volumes (w = u: exact)
+real mass0 = int2d(Thstar)(w0), mass1; // the sums |C_i| u_i
+real t = 0, dt, dtsub, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+Vh eta = H + zb;
+{ Phstar w = eta; plot(w, value=1, cmm="sphere (dual mesh): H + zb at t = 0", wait=1); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  Hp[] = H[]; Hup[] = Hu[]; Hvp[] = Hv[]; Hwp[] = Hw[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu,Hv,Hw,zb], [Hr,Hur,Hvr,Hwr,zbr], [HBC,HuBC,HvBC,HwBC,zbBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[]; Hu[] -= dt*Hur[]; Hv[] -= dt*Hvr[]; Hw[] -= dt*Hwr[];
+    if (l == 1) t += dt;
+    if (l == 2) {
+      H[] += Hp[]; H[] *= .5; Hu[] += Hup[]; Hu[] *= .5; Hv[] += Hvp[]; Hv[] *= .5; Hw[] += Hwp[]; Hw[] *= .5;
+    }
+  }
+  if (t > tplot - 1e-10) {
+    eta = H + zb;
+    { Phstar w = eta; plot(w, value=1, cmm="sphere (dual mesh): H + zb at t = " + t, wait=0); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

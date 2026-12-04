@@ -1,0 +1,128 @@
+// advection in 3D (mesh3) by finite volumes, periodic, parallel (PETSc) with parallel mesh adaptation, no global mesh:
+//   the parallel version of freevol_advection3d_periodic_adapt.edp (u_t + div(V u) = 0, V = (1, 0.5, 0.25), up to
+//   t = 1)
+//   distribution: MatCreate with macro ThPeriodicity()labPeriodic// (macro_ddm.idp): the cells near the periodic
+//   sides on process 0, so fvscheme(..., periodic=...) glues the 2 sides in one local mesh
+//   adaptation (every nadapt iterations):
+//   - ThNew = parmmg3d(Th, u, err=..., owned=Dunity[], periodic=labPeriodic,
+//     periodicLayers=order, nobalancing=1) (Dunity: the P0 partition of unity): the part of the local mesh owned by
+//     the process and the communicators of its interface vertices built by parmmg3d; as adaptmesh, the metric of
+//     mshmet on u (isotropic, computed on the local mesh with overlap, the same at an interface vertex on all its
+//     processes), the local meshes adapted by ParMmg; the cells near the periodic sides sent to process 0, where the
+//     periodic faces are remeshed (the 2 faces of a pair kept the translation of each other); nobalancing=1: the
+//     band on process 0 is kept (the redistribution of ParMmg fails on these unbalanced meshes)
+//   - DmeshReconstruct(ThNew), remapP0ddmBuild + remapP0ddmApply: u and the velocity transferred (mass conserved
+//     exactly), DmeshCopy(ThNew, Th), MatCreate (fvscheme rebuilds itself)
+//   at the end (sums over the processes, partition of unity): the mass, the L2 norm, the L2 error with respect to
+//   the exact solution, the computing times
+//   the cells near the periodic sides are all on process 0: with the coarse default mesh, 2 processes
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 16), -nadapt (20), -err (0.05), -hmin (0.06),
+//          -hmax (0.1), -order (2 or 1), -nw: no plot
+//   coarse meshes: -n >= 9 with -order 2 (the band of 1 + (1 + overlap) layers along the periodic sides of
+//   macro_ddm.idp must not cover the whole mesh)
+// run: ff-mpirun -np 2 freevol_advection3d_ddm_periodic_adaptddm.edp -wg
+// NBPROC 2
+// PARAM -nadapt 100
+load "PETSc"// PETSc plugin
+load "parmmg"// parmmg3d: parallel mmg3d
+load "adaptmesh_ddm"// remapP0ddmBuild, remapP0ddmApply: parallel conservative transfer
+macro dimension()3// EOM
+include "macro_ddm.idp"// additional DDM functions
+include "getARGV.idp"
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "3D adapted" : "3D fixed";
+int n = getARGV("-n", 16), order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.05), hmin = getARGV("-hmin", 0.06), hmax = getARGV("-hmax", 0.1);
+// the periodic initial data (the Gaussian and its neighboring images)
+func real gp(real xx, real yy, real zz) {
+  real s = 0;
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++)
+    s += exp(-((xx-0.5-i)^2+(yy-0.5-j)^2+(zz-0.5-k)^2)/0.03);
+  return s;
+}
+macro ThOverlap()order// EOM overlap of 2 cells (order 2)
+macro ThNewOverlap()order// EOM the same for the adapted mesh
+int[int] labPeriodic = [1, 3, 2, 4, 5, 6];
+macro ThPeriodicity()labPeriodic// EOM the cells near the periodic sides on one process
+mesh3 Th = cube(n, n, n);                  // labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+Mat A;
+MatCreate(Th, A, P0);                      // Th: the local mesh (with overlap)
+fespace Ph(Th, P0);
+// the integral over the global domain (sum over the processes, partition of unity: each cell counted once):
+// the mass, the L2 norm, the L2 error
+Ph Dunity;
+Dunity[] = A.D;
+NewMacro intddm(uu, m)
+{
+  real ml = int3d(Th)(Dunity*uu);
+  mpiAllReduce(ml, m, mpiCommWorld, mpiSUM);
+} EndMacro
+Ph u = gp(x, y, z), up, ur = 0, uBC = 0;
+Ph V1 = 1, V2 = 0.5, V3 = 0.25;            // constant velocity
+int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];   // no effect on the periodic sides; the interfaces (-111111): Neumann
+fvscheme FV([V1,V2,V3], eq="advection", labelBC=labBC, numflux=2, order=order,
+            periodic=[[1,x,z],[3,x,z],[2,y,z],[4,y,z],[5,x,y],[6,x,y]]);// rebuilt after each adaptation
+real mass0, l20;
+intddm(u, mass0)
+intddm(u^2, l20)
+l20 = sqrt(l20);
+real t = 0, dt, dtsub, dtl, CFL = 0.9, Tf = 1.;
+real t0 = mpiWtime();                      // the total computing time
+real dtplot = .1, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(u, cmm=name + " periodic: initial data | ddmborder=0", wait=1, comm=mpiCommWorld);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) {
+    mesh3 ThNew = parmmg3d(Th, u, err=erru, hmin=hmin, hmax=hmax,
+                           owned=Dunity[], periodic=labPeriodic, periodicLayers=order, nobalancing=1);
+    DmeshReconstruct(ThNew);
+    real[int] uNew(1), V1New(1), V2New(1), V3New(1), uBCNew(1);
+    int Rmap = 0;
+    remapP0ddmBuild(Th, Dunity[], ThNew, Rmap);// the parallel conservative transfer: the geometry once
+    remapP0ddmApply(Rmap, u[], uNew);      // then applied to each field
+    remapP0ddmApply(Rmap, V1[], V1New);
+    remapP0ddmApply(Rmap, V2[], V2New);
+    remapP0ddmApply(Rmap, V3[], V3New);
+    remapP0ddmApply(Rmap, uBC[], uBCNew);
+    remapP0ddmFree(Rmap);
+    DmeshCopy(ThNew, Th);
+    Mat Adapt;
+    MatCreate(Th, Adapt, P0);
+    A = Adapt;
+    Dunity = 0;
+    Dunity[] = A.D;
+    u = 0; u[] = uNew;
+    V1 = 0; V1[] = V1New;
+    V2 = 0; V2[] = V2New;
+    V3 = 0; V3[] = V3New;
+    uBC = 0; uBC[] = uBCNew;
+    up = 0; ur = 0;
+  }
+  up[] = u[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [u], [ur], [uBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(A, ur[], scaled=true);        // ur of the overlap cells: the one of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    u[] -= dt*ur[];
+    if (l == 1) t += dt;
+    if (l == 2) { u[] += up[]; u[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {plot(u, cmm=name + " periodic: solution at t = "+t+" | ddmborder=0", wait=0, comm=mpiCommWorld); tplot = min(tplot + dtplot, Tf);}
+}
+// the results: sums over the processes (partition of unity)
+real mass, l2, errl2, umin, umax, uminl = u[].min, umaxl = u[].max;
+mpiAllReduce(uminl, umin, mpiCommWorld, mpiMIN);
+mpiAllReduce(umaxl, umax, mpiCommWorld, mpiMAX);
+intddm(u, mass)
+intddm(u^2, l2) l2 = sqrt(l2);
+func uex = gp(x - t - floor(x - t), y - 0.5*t - floor(y - 0.5*t), z - 0.25*t - floor(z - 0.25*t));// the initial data translated by t*(1, 0.5, 0.25) (periodic)
+intddm((u-uex)^2, errl2) errl2 = sqrt(errl2);
+if (!mpirank) {
+  cout << name << " periodic (" << mpisize << " processes, parmmg3d): t = " << t << " , " << it << " steps , mass = " << mass
+       << " (error " << mass-mass0 << ") , min u = " << umin << " , max u = " << umax << " , L2 norm = " << l2 << endl;
+  cout << "L2 norm: initial " << l20 << " , final " << l2 << " , ratio " << l2/l20
+       << " ; L2 error with the exact solution " << errl2 << endl;
+  cout << "computing time: total " << mpiWtime()-t0 << " s" << endl;
+}
+plot(u, cmm=name + " periodic: solution at t = "+t+" | ddmborder=0", wait=0, comm=mpiCommWorld);

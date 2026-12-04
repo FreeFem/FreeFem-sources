@@ -1,0 +1,30 @@
+remapP1ddm(Tho, uo[], Do[], Th, u[]) : parallel remapP1 (load
+  "adaptmesh_ddm", MPI) between distributed local 2D meshes: the P1
+  unknowns of the dual finite volumes (one value per vertex = the mean on
+  its control volume, the dual of F. Bouchut of builddualmesh); Do = 1 on
+  the vertices of Tho owned by this process (the partition of unity A.D of
+  a P1), 0 elsewhere; uo consistent on the overlap (after the exchange); Th
+  the new local mesh (after DmeshReconstruct, with an overlap of 3 layers).
+  The limited affine reconstruction of each owned old control volume is
+  integrated exactly on the new control volumes: sum |C_i| u_i conserved
+  exactly, no new extremum, m components together (the same limiter: a lake
+  at rest H + zb stays at rest). The values of the overlap vertices of Th
+  are set again by exchange(A, u[], scaled=true) (A on the new mesh).
+  Example: mesh ThNew = adaptmeshddm(Th, u, owned=part[], comm=mpiCommWorld);
+           DmeshReconstruct(ThNew);       // macro ThNewOverlap()3// EOM
+           real[int] un(1); remapP1ddm(Th, u[], D[], ThNew, un);
+           DmeshCopy(ThNew, Th); MatCreate(Th, A, P1); u = 0; u[] = un;
+           exchange(A, u[], scaled=true);
+remapP1ddm(Tho, uo[], Do[], Th, u[]) for mesh3 (after parmmg3d) and
+remapP1ddm(Tho, uo[], Do[], Th, Dn[], u[]) for meshS (after parmmgs, Dn =
+  A.D of a P1 on the new mesh): the median dual (the part of C_v in a
+  cell: where the barycentric coordinate of v is the largest); each old
+  cell with an owned vertex is sent with the values and slopes of its owned
+  vertices, its pieces intersected exactly with the new ones. mesh3: sum
+  |C_i| u_i conserved exactly; meshS: the old triangles projected on the
+  planes of the new ones, the mean on the new control volumes, then the
+  mass of each component corrected by the same value on all of them (the
+  2 discrete surfaces have different areas): the mass is exact and H + zb
+  stays constant (a lake at rest stays at rest).
+  Several fields between the same meshes: remapP1ddmBuild, remapP1ddmApply,
+  remapP1ddmFree. See examples/freevol_dualmesh/freevol_*_dual/*_ddm_periodic_adaptddm.edp.

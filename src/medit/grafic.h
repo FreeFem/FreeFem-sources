@@ -225,10 +225,21 @@ typedef struct scene {
   GLuint glist, nlist;     /* geometry lists */
   GLuint grid;
   GLuint picklist;
+  /* overlay: the data of the other scenes (same mesh) in this scene (key U) */
+#define MAX_OVER 8
+  GLuint olist[MAX_OVER];
+  ubyte otyp[MAX_OVER]; /* 0 lines (vectors, iso-lines), 1 surfaces (iso-surfaces) */
+  ubyte overlay;
   int *matsort;
   short idwin, idmesh; /* window, mesh id */
   short master, slave;
   ubyte item; /* display items */
+  ubyte axes; /* graduated axes x, y (and z) with the values (key j) */
+  /* 2d: cut line (key c, as in ffglut): 0 no, 1 horizontal, 2 vertical, 3 segment cutA cutB
+     (shift + left button); the 1d graph of the solution along the line at the bottom */
+  ubyte cut2d, cutdrag;
+  float cutpos;
+  double cutA[2], cutB[2];
   ubyte mode; /* render mode */
   ubyte type;
   ubyte isotyp;

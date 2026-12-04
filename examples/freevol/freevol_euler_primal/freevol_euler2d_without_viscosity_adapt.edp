@@ -1,0 +1,92 @@
+// the Euler system of gas dynamics in 2D (mesh) by finite volumes, without viscosity, with mesh adaptation:
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, E_t + div((E + p) u) = 0,
+//   p = (gamma-1)(E - rho |u|^2/2)
+//   gamma = 1.4 (parameters=[gamma]; 2DForwardStep: gamma = 1 + Rg/Cv), up to t = Tf (the final time of the case)
+//   data (macro case, here 2DDoubleMach; the data of the cases: euler_cases_2D.idp, included after macro case()):
+//   - 2DRiemann: a 2D Riemann problem (4 states) on the unit square, Neumann, Tf = 0.3
+//   - 2DDoubleMach: the double Mach reflection on [0,4]x[0,1], Tf = 0.2
+//   - 2DRarefactionVacuum: a 1D rarefaction wave with vanishing temperature and density on the unit square,
+//     Tf = 0.12
+//   - 2DForwardStep: the supersonic forward-facing step (Mach 3 in a wind tunnel, Woodward and Colella 1984) on
+//     [0,3]x[0,1] with a step, Tf = 4, numflux HLL
+//   (with the viscous terms: 2DViscousShockTube of freevol_euler2d_with_viscosity.edp; the vortex: 2DPeriodicVortex
+//   of freevol_euler2d_periodic_adapt.edp)
+//   scheme: the model is loaded by fvscheme from eq="euler" (plugin FreeVol_euler, 1D/2D/3D), P0 unknowns, MUSCL
+//   (order 2) and Heun in time
+//   1D: freevol_euler1d.edp (meshL), 3D: freevol_euler3d.edp (mesh3)
+//   adaptation (every nadapt iterations): Th = adaptmesh(Th, rho, ...) on the P0 density, then [rho, rho u, rho v, E]
+//   (the 4 components together: the same limiter) and the boundary data transferred by remapP0 (mass, momentum and
+//   energy conserved, no new extremum); fvscheme rebuilds itself; 2DForwardStep: the inflow state in
+//   [HBC,HuBC,HvBC,EBC] transferred by remapP0 too (a constant: exact)
+//   the plots: rho (P0) in 3D (plot(H, dim=3, fill=1)), with the number of triangles
+// options: -adapt (1, or 0: fixed mesh), -nadapt (20), -err (0.01), -hmin (L/500), -hmax (L/30) (L: the largest
+//          side of the bounding box of the domain), -Tf (the final time of the case), -nw: no plot
+//   (PARAM: the options of make check, bin/test-driver-ff: a short computation)
+// PARAM -Tf 0.01
+include "getARGV.idp"
+// cases: 2DRiemann, 2DDoubleMach, 2DRarefactionVacuum, 2DForwardStep
+macro case() 2DForwardStep//
+include "euler_cases_2D.idp"// the data of the case (gamma, the mesh Th, rho0, rhou0, rhov0, E0, Tf, labBC, nfl, ...)
+Tf=getARGV("-Tf",Tf);// option -Tf: another final time (a short computation for make check: // PARAM -Tf ...)
+real Ldom;
+{ real[int] bb(4); boundingbox(Th, bb); Ldom = max(bb[1]-bb[0], bb[3]-bb[2]); }// the size of the domain
+bool adapt = getARGV("-adapt", 1);
+int nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.01), hmin = getARGV("-hmin", Ldom/500), hmax = getARGV("-hmax", Ldom/30);
+
+fespace PhK(Th,[P0,P0,P0,P0]);
+PhK [H,Hu,Hv,E]=[rho0,rhou0,rhov0,E0],[HBC,HuBC,HvBC,EBC]=[0,0,0,0],[Hr,Hur,Hvr,Er]=[0,0,0,0];
+PhK [Hp,Hup,Hvp,Ep];// for the Heun scheme
+IFMACRO(case,2DForwardStep)
+[HBC,HuBC,HvBC,EBC]=[rhoBC,rhouBC,rhovBC,EBC0];// the inflow state
+ENDIFMACRO
+
+real[int] params=[gamma];//sets the exponent of the gas law
+fvscheme FV([H,Hu,Hv,E],order=2,eq="euler",labelBC=labBC,numflux=nfl,limiter=1,parameters=params);
+plot(H, dim=3, fill=1, value=1, wait=0, cmm="rho at t = 0 (" + Th.nt + " triangles)");
+
+real t = 0, dt, dtsub, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    mesh Tho = Th;                          // the old mesh and the old values
+    fespace PhoK(Tho, [P0,P0,P0,P0]);
+    PhoK [Ho,Huo,Hvo,Eo], [HBCo,HuBCo,HvBCo,EBCo];
+    Ho[] = H[]; HBCo[] = HBC[];             // the same mesh: copies of the arrays
+    Th = adaptmesh(Th, H, err=erru, hmin=hmin, hmax=hmax, nbvx=100000);
+    [H,Hu,Hv,E] = [0,0,0,0]; [HBC,HuBC,HvBC,EBC] = [0,0,0,0];// on the new mesh
+    int Rmap = 0;
+    remapP0Build(Tho, Th, Rmap);            // the transfer operator: the geometry once
+    remapP0Apply(Rmap, Ho[], H[]);          // limited affine reconstruction, the 4 components together
+    remapP0Apply(Rmap, HBCo[], HBC[]);
+    remapP0Free(Rmap);
+    [Hr,Hur,Hvr,Er] = [0,0,0,0]; [Hp,Hup,Hvp,Ep] = [0,0,0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    IFMACRO(case,2DDoubleMach)
+    // time dependent boundary values: the Dirichlet data in the cells of the boundary edges
+    for (int ib=0; ib<Th.nbe; ++ib) {
+      int kib=Th.be(ib).Element;           // the triangle of the boundary edge
+      int ee, iib=Th.be(ib).whoinElement;  // the edge in this triangle
+      if (Th[kib].adj((ee=iib)) != kib) continue;// an internal border: not on the boundary
+      x=.5*(Th.be(ib)[0].x+Th.be(ib)[1].x);
+      y=.5*(Th.be(ib)[0].y+Th.be(ib)[1].y);
+      HBC[][4*kib]=rhoDir;
+      HBC[][4*kib+1]=rhoDir*uxDir;
+      HBC[][4*kib+2]=rhoDir*uyDir;
+      HBC[][4*kib+3]=.5*rhoDir*(uxDir^2+uyDir^2)+rhoDir*eiDir;
+    }
+    ENDIFMACRO
+    dtsub = fluxupdate(FV, [H,Hu,Hv,E], [Hr,Hur,Hvr,Er], [HBC,HuBC,HvBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plot(H, dim=3, fill=1, value=1, wait=0, cmm="rho at t = "+t+", dt = "+dt+" (" + Th.nt + " triangles)");
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

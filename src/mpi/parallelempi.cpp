@@ -2587,6 +2587,50 @@ void f_end_parallele()
     if(verbosity> 2 || (verbosity>1&&mpirank ==0)) cout << "FreeFem++-mpi finalize correctly .\n" << flush ;
     else if(verbosity>5)  cout << '.' << endl ;
 }
+// parallel plot (plot(..., comm=), lgfem.cpp): the MPI communications on the communicator of the plot (comm: a
+// MPI_Comm*, the comm= of plot; null: MPI_COMM_WORLD)
+extern FILE *ThePlotStream;
+extern void (*ff_plot_comm_rank_size)(void *comm, int &rank, int &size);
+extern void (*ff_plot_allgather_long)(const long *mine, long n, long *all, void *comm);
+extern void (*ff_plot_gather_bytes)(const std::string &mine, std::vector< std::string > &all, void *comm);
+static MPI_Comm ffPlotComm(void *comm) { return comm ? *(MPI_Comm *)comm : MPI_COMM_WORLD; }
+static void ffPlotCommRankSize(void *comm, int &rank, int &size)
+{
+  MPI_Comm_rank(ffPlotComm(comm), &rank);
+  MPI_Comm_size(ffPlotComm(comm), &size);
+}
+static void ffPlotAllgatherLong(const long *mine, long n, long *all, void *comm)
+{
+  MPI_Allgather((void *)mine, (int)n, MPI_LONG, all, (int)n, MPI_LONG, ffPlotComm(comm));
+}
+// the bytes of all the processes of the communicator on the one which sends to ffglut (the one with ThePlotStream,
+// process 0 of MPI_COMM_WORLD; if it is not in the communicator: its process 0, nothing is plotted); all[r]: the bytes
+// of process r of the communicator, on that process only
+static void ffPlotGatherBytes(const std::string &mine, std::vector< std::string > &all, void *comm)
+{
+  MPI_Comm c = ffPlotComm(comm);
+  int rank, size;
+  MPI_Comm_rank(c, &rank);
+  MPI_Comm_size(c, &size);
+  int me = ThePlotStream ? rank : -1, root = -1;
+  MPI_Allreduce(&me, &root, 1, MPI_INT, MPI_MAX, c);
+  if (root < 0) root = 0;
+  int n = (int)mine.size();
+  std::vector< int > cnt(size, 0), dsp(size + 1, 0);
+  MPI_Gather(&n, 1, MPI_INT, cnt.data(), 1, MPI_INT, root, c);
+  std::vector< char > buf;
+  if (rank == root) {
+    for (int r = 0; r < size; r++) dsp[r + 1] = dsp[r] + cnt[r];
+    buf.resize(dsp[size] + 1);
+  }
+  MPI_Gatherv((void *)mine.data(), n, MPI_CHAR, buf.data(), cnt.data(), dsp.data(), MPI_CHAR, root, c);
+  all.clear();
+  if (rank == root) {
+    all.resize(size);
+    for (int r = 0; r < size; r++) all[r].assign(buf.data() + dsp[r], cnt[r]);
+  }
+}
+
 void f_initparallele(int &argc, char **& argv)
 {
   /// FFCS: MPI_Init() needs to be called earlier (in ffcs/src/server.cpp)
@@ -2601,6 +2645,9 @@ void f_initparallele(int &argc, char **& argv)
   if(verbosity> 2 || (verbosity>1&&mpirank ==0))
   cout << "initparallele rank " <<  mpirank << " on " << mpisize << endl;
   ff_atend(f_end_parallele); // set end MPI //
+  ff_plot_comm_rank_size = ffPlotCommRankSize;    // plot(..., comm=)
+  ff_plot_allgather_long = ffPlotAllgatherLong;
+  ff_plot_gather_bytes = ffPlotGatherBytes;
 }
 
 double ffMPI_Wtime() {return MPI_Wtime();}

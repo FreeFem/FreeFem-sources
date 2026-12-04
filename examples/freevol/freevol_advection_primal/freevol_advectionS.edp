@@ -1,0 +1,40 @@
+// advection on a surface (meshS) by finite volumes: u_t + div_S(V u) = 0 on the unit sphere, V = (-y, x, 0),
+//   up to t = 1
+//   data: a Gaussian rotated around the z axis; the sphere: Sphere20 of MeshSurface.idp (refined icosahedron, no pole)
+//   scheme: fvscheme(..., eq="advection") (the same command in 1D, 2D, 3D: on a meshS, 3 components [V1,V2,V3]
+//   tangent to the surface; on an edge, the normal velocity with the mean of the conormals of the 2 triangles: the
+//   same flux for both, the mass is conserved), P0 unknown, MUSCL (order 2) and Heun in time
+//   at the end: the mass and the L2 error with respect to the exact solution
+// options: -n (10: Sphere20(1, n), 20 n^2 triangles), -order (2 or 1), -nw: no plot
+include "MeshSurface.idp"
+include "getARGV.idp"
+int n = getARGV("-n", 10), order = getARGV("-order", 2);
+meshS Th = Sphere20(1., n, 1, 0);          // the sphere of radius 1
+fespace Ph(Th, P0);
+real xc = 1/sqrt(2.), yc = 0, zc = 1/sqrt(2.), w2 = 0.1;
+func u0 = exp(-((x-xc)^2+(y-yc)^2+(z-zc)^2)/w2);
+Ph u = u0, up, ur = 0, uBC = 0;
+Ph V1 = -y, V2 = x, V3 = 0;                // rotation around the z axis (3 components, tangent to the sphere)
+fvscheme FV([V1,V2,V3], eq="advection", numflux=2, order=order);
+real mass0 = int2d(Th)(u);
+real t = 0, dt, dtsub, CFL = 0.9, Tf = 1.;
+real dtplot = .1, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(u, cmm="S: initial data (" + Th.nt + " triangles)", wait=1);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  up[] = u[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [u], [ur], [uBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    u[] -= dt*ur[];
+    if (l == 1) t += dt;
+    if (l == 2) { u[] += up[]; u[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {plot(u, cmm="S: solution at t = " + t + " (" + Th.nt + " triangles)", wait=0); tplot = min(tplot + dtplot, Tf);}
+}
+// the exact solution: u0 rotated by the angle t around the z axis
+func uex = exp(-((cos(t)*x+sin(t)*y-xc)^2+(-sin(t)*x+cos(t)*y-yc)^2+(z-zc)^2)/w2);
+real err = sqrt(int2d(Th)((u-uex)^2));
+cout << "S: t = " << t << " , " << it << " steps , " << Th.nt << " triangles , mass = " << int2d(Th)(u)
+     << " (initial " << mass0 << ") , max u = " << u[].max << " , L2 error = " << err << endl;
+plot(u, cmm="S: solution at t = " + t + " (" + Th.nt + " triangles)", wait=1);

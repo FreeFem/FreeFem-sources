@@ -1,0 +1,58 @@
+// the cases of freevol_swtopo3d.edp (walls) and of freevol_swtopo3d_periodic_adapt.edp,
+//   freevol_swtopo3d_ddm_periodic_adaptddm.edp (periodic, 3DPeriodic...) (shallow water with topography in 3D,
+//   mesh3), chosen in the script by macro case() <name>// before include "swtopo_cases_3D.idp" (getARGV.idp
+//   included before: options of the cases)
+// each case defines: the mesh Th, z0 (topography), h0 (H), hu0 (Hu), gr (gravity), Tf (final time), dtplot (plot
+// interval) and labBC ([label,type,...], type 2 wall)
+//   - 3DLakeAtRest: a lake at rest, H+zb = 1 on a bump, with a dry region: must stay at rest (well-balanced)
+//   - 3DBallDambreak: a ball of fluid collapsing in a box with walls (mass, positivity, symmetry x,y,z -> y,z,x)
+//   - 3DDambreakdrybed: the dam break on a dry bed of freevol_swtopo1d.edp in a bar (Ritter)
+//   - 3DPeriodicLakeAtRest: a lake at rest on a periodic topography (H+zb = 2, no velocity): it stays at rest,
+//     also across the periodic sides and after each adaptation (option -n: segments per side, 16)
+//   - 3DPeriodicHump: a bump of H in a flow (Hu = 0.5 H) on the periodic topography: the mass is conserved
+//     (option -n)
+IFMACRO(case,3DLakeAtRest)
+   real Tf=1., gr=9.81, dtplot=Tf/10;
+   int Npx=8;
+   mesh3 Th = cube(Npx,Npx,Npx);
+   func z0 = 1.2*exp(-((x-.5)^2+(y-.5)^2+(z-.5)^2)/.05);// dry where z0 > 1
+   func h0 = 1.-z0;
+   func hu0 = 0.;
+   int[int] labBC=[1,2,2,2,3,2,4,2,5,2,6,2];// walls on the 6 faces of the cube
+ENDIFMACRO
+IFMACRO(case,3DBallDambreak)
+   real Tf=.15, gr=9.81, dtplot=Tf/10;
+   int Npx=30;
+   mesh3 Th = cube(Npx,Npx,Npx,[2*x-1,2*y-1,2*z-1]);
+   func z0 = 0.;
+   func h0 = 1.+((x^2+y^2+z^2)<.25);
+   func hu0 = 0.;
+   int[int] labBC=[1,2,2,2,3,2,4,2,5,2,6,2];// walls on the 6 faces of the cube
+ENDIFMACRO
+IFMACRO(case,3DDambreakdrybed)
+   real Tf=15.1, gr=9.81, dtplot=Tf/10;
+   int Npx=200;
+   mesh3 Th = cube(Npx,1,1,[200*x,4*y,4*z]);
+   func z0 = 0.;
+   func h0 = 1.*(x<=100.);
+   func hu0 = 0.;
+   int[int] labBC=[1,2,2,2,3,2,4,2,5,2,6,2];// walls on the 6 faces of the cube
+ENDIFMACRO
+IFMACRO(case,3DPeriodicLakeAtRest)
+   real Tf=.2, gr=9.81, dtplot=Tf/10;
+   int Npx=getARGV("-n",16);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   func z0 = 0.3*sin(2.*pi*x)*cos(2.*pi*y) + 0.2*cos(2.*pi*z);// periodic topography
+   func h0 = 2. - z0;
+   func hu0 = 0.;
+   int[int] labBC=[1,2, 2,2, 3,2, 4,2, 5,2, 6,2];// walls: no effect on the periodic sides
+ENDIFMACRO
+IFMACRO(case,3DPeriodicHump)
+   real Tf=.2, gr=9.81, dtplot=Tf/10;
+   int Npx=getARGV("-n",16);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   func z0 = 0.3*sin(2.*pi*x)*cos(2.*pi*y) + 0.2*cos(2.*pi*z);// periodic topography
+   func h0 = 2. - z0 + 0.5*exp(-((x-0.3)^2+(y-0.5)^2+(z-0.5)^2)/0.02);
+   func hu0 = 0.5*h0;
+   int[int] labBC=[1,2, 2,2, 3,2, 4,2, 5,2, 6,2];// walls: no effect on the periodic sides
+ENDIFMACRO

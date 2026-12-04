@@ -1,0 +1,68 @@
+// the cases of freevol_swtopodmS.edp (the unit sphere, 3DS...) and of freevol_swtopodmS_periodic_adapt.edp,
+//   freevol_swtopodmS_ddm_periodic_adaptddm.edp (a periodic surface, 3DSPeriodic...) (shallow water with
+//   topography on a surface on the dual mesh, meshS: P1 unknowns, one control volume by vertex), chosen in the
+//   script by macro case() <name>// before include "swtopodm_cases_3DS.idp" (getARGV.idp included before: options
+//   of the cases; the sphere: MeshSurface.idp included before); the same cases as swtopo_cases_3DS.idp of
+//   freevol_swtopo_primal (P0 unknowns)
+// each case defines: the mesh Th, z0 (topography), h0 (H), hu0, hv0, hw0 (the momentum H u, tangent to the
+// surface), gr (gravity), Tf (final time), dtplot (plot interval) and, for the periodic surface, labBC and hxy (the
+// surface z = h(x,y))
+//   - 3DSLakeAtRest: a lake at rest, H + zb = 1 with a topography bump: must stay exact (zero velocity)
+//   - 3DSHump: a hump of water spreading over the topography (mass conserved)
+//   - 3DSWave: a wave from the north pole, refocusing at the south pole near t = pi
+//   - 3DSPeriodicLakeAtRest: a lake at rest (H + zb = 1) on the graph z = h(x,y) over [0,1]^2, h periodic: it stays
+//     at rest across the periodic borders and after the adaptations (options -n: segments per side, 32; -a: the
+//     amplitude of h, 0.1)
+//   - 3DSPeriodicHump: a bump of H on the lake on the periodic surface: the mass is conserved (options -n, -a)
+
+// ------------------------------ the unit sphere (Sphere20 of MeshSurface.idp, no boundary) ------------------------------
+IFMACRO(case,3DSLakeAtRest)
+   int Npx=getARGV("-n",10);
+   meshS Th = Sphere20(1., Npx, 1, 0);// the sphere of radius 1, 20 Npx^2 triangles
+   real gr=1., Tf=1., dtplot=Tf/12;
+   func z0 = 0.2*exp(-((x-1/sqrt(2.))^2+y^2+(z-1/sqrt(2.))^2)/0.1);// a topography bump
+   func h0 = 1 - z0;
+   func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
+ENDIFMACRO
+IFMACRO(case,3DSHump)
+   int Npx=getARGV("-n",10);
+   meshS Th = Sphere20(1., Npx, 1, 0);
+   real gr=1., Tf=3., dtplot=Tf/12;
+   func z0 = 0.2*exp(-((x-1/sqrt(2.))^2+y^2+(z-1/sqrt(2.))^2)/0.1);// a topography bump
+   func h0 = 1 - z0 + 0.3*exp(-((x+1/sqrt(2.))^2+y^2+(z-1/sqrt(2.))^2)/0.05);
+   func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
+ENDIFMACRO
+IFMACRO(case,3DSWave)
+   int Npx=getARGV("-n",10);
+   meshS Th = Sphere20(1., Npx, 1, 0);
+   real gr=1., Tf=pi, dtplot=Tf/12;
+   func z0 = 0.;
+   func h0 = 1 + 0.1*exp(-(x^2+y^2+(z-1)^2)/0.02);// a small hump of water at the north pole
+   func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
+ENDIFMACRO
+
+// ------------------------------ the periodic surface z = h(x,y) over [0,1]^2 ------------------------------
+IFMACRO(case,3DSPeriodicLakeAtRest)
+   int Npx=getARGV("-n",32);
+   real a=getARGV("-a",0.1);// the amplitude of h (-a 0: the plane z = 0)
+   func h = a*(sin(2*pi*x) + cos(2*pi*y)) + 0.5*a*sin(2*pi*x)*sin(2*pi*y);// periodic
+   func real hxy(real X, real Y) { return a*(sin(2*pi*X) + cos(2*pi*Y)) + 0.5*a*sin(2*pi*X)*sin(2*pi*Y); }// h at a point
+   meshS Th = square3(Npx, Npx, [x, y, h]);// labels 1 bottom, 2 right, 3 top, 4 left
+   real gr=1., Tf=.2, dtplot=Tf/10;
+   func z0 = 0.1*cos(2*pi*x)*sin(2*pi*y);// periodic topography
+   func h0 = 1 - z0;
+   func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
+   int[int] labBC = [1,2, 2,2, 3,2, 4,2];// walls: no effect on the periodic borders
+ENDIFMACRO
+IFMACRO(case,3DSPeriodicHump)
+   int Npx=getARGV("-n",32);
+   real a=getARGV("-a",0.1);// the amplitude of h (-a 0: the plane z = 0)
+   func h = a*(sin(2*pi*x) + cos(2*pi*y)) + 0.5*a*sin(2*pi*x)*sin(2*pi*y);// periodic
+   func real hxy(real X, real Y) { return a*(sin(2*pi*X) + cos(2*pi*Y)) + 0.5*a*sin(2*pi*X)*sin(2*pi*Y); }// h at a point
+   meshS Th = square3(Npx, Npx, [x, y, h]);// labels 1 bottom, 2 right, 3 top, 4 left
+   real gr=1., Tf=.2, dtplot=Tf/10;
+   func z0 = 0.1*cos(2*pi*x)*sin(2*pi*y);// periodic topography
+   func h0 = 1 - z0 + 0.2*exp(-((x-0.3)^2+(y-0.5)^2)/0.01);
+   func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
+   int[int] labBC = [1,2, 2,2, 3,2, 4,2];// walls: no effect on the periodic borders
+ENDIFMACRO

@@ -1,0 +1,19 @@
+interpP1ddm(Tho, uo[], Do[], Th, u[]) : parallel P1 interpolation (load
+  "adaptmesh_ddm", MPI) between distributed local 2D meshes, the parallel
+  version of u = uo for P1 finite element functions (no global mesh): uo P1
+  on the old local mesh Tho, consistent on the overlap, m components
+  [P1,...,P1] (uo[m*i+c]); Do = 1 on the vertices of Tho owned by this
+  process (the partition of unity A.D of a P1), 0 elsewhere; Th the new
+  local mesh, with its overlap (after DmeshReconstruct): all its vertices
+  get their value, no exchange needed; u P1 on Th, m components.
+  Each process sends its old triangles with an owned vertex and their
+  vertex values to the processes whose new local mesh meets them (bounding
+  boxes); each new vertex is located in them and the P1 function evaluated:
+  exact for a P1 function (as the sequential interpolation). A new vertex
+  outside the old mesh takes the nearest triangle (barycentric coordinates
+  clamped to [0,1]).
+  Example: mesh ThNew = adaptmeshddm(Th, u, owned=part[], comm=mpiCommWorld);
+           DmeshReconstruct(ThNew);       // macro ThNewOverlap()3// EOM
+           fespace VhN(ThNew, [P1,P1]); VhN [n1, n2];
+           interpP1ddm(Th, u1[], A.D, ThNew, n1[]);   // [u1,u2] in [P1,P1]
+  See also remapP1ddm (conservative transfer of the dual finite volumes).

@@ -1,0 +1,90 @@
+// the cases of freevol_igd2d.edp (walls, Dirichlet, Neumann) and of freevol_igd2d_periodic_adapt.edp,
+//   freevol_igd2d_ddm_periodic_adaptddm.edp (periodic, 2DPeriodic...) (isentropic gas dynamics in 2D, mesh,
+//   p = kappa rho^gamma), chosen in the script by macro case() <name>// before include "igd_cases_2D.idp"
+//   (getARGV.idp included before: options of the cases)
+// each case defines: gamma, kappa (the pressure law), the mesh Th, rho0, rhou0, rhov0 (the initial data), Tf (final
+// time), dtplot (plot interval), bbsw (plot window) and labBC ([label,type,...], type 0 Dirichlet, 1 Neumann
+// (default), 2 wall)
+//   - 2DCircleHump: gamma = 2, kappa = 9.81/2 (the shallow water system, rho = H), the disk of radius R (-R, 10;
+//     -h: the mesh size on the circle, 0.5), a hump of water at rest rho = 1+0.2 exp(-((x-x0)^2+y^2)/4) off the
+//     center (-x0, 0), wall on the circle (-bc 2; -bc 1: Neumann), up to t = 5
+//   - 2DSquareHump: gamma = 2, kappa = 9.81/2, the square [-100,100]^2 (100 segments per side), a hump at rest
+//     rho = 1+exp(-((x-30)^2+y^2)/100), wall on x = 100, Neumann on the other sides, up to t = 20
+//   - 2DVortex: gamma = 1.4, kappa = 1, the isentropic vortex centered at (-3, 0), transported at the velocity (1, 0)
+//     in [-5,5]^2 (30 segments per side), Dirichlet (the exact solution rhoexact, uxexact, uyexact) on x = -5 and
+//     x = 5, Neumann on y = -5 and y = 5, up to t = 3
+//   - 2DPeriodicVortex: the same vortex in the box [-L,L]^2 (-L, 5; -n: segments per side, 40), periodic in x and y,
+//     up to t = 2L (one period: the vortex is back at its initial position)
+IFMACRO(case,2DCircleHump)
+   real gamma=2., kappa=9.81/2.;
+   real R=getARGV("-R",10.), hm=getARGV("-h",0.5), xg=getARGV("-x0",0.);
+   border C(t=0,2*pi){x=R*cos(t); y=R*sin(t); label=1;}
+   mesh Th=buildmesh(C(int(2*pi*R/hm)));
+   real dtplot=.1,Tf=5.;
+   macro bbsw() [[-20.,-20.],[20.,20.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+   func rho0 = 1.+0.2*exp(-((x-xg)^2+y^2)/4.);// a hump of water at rest, off the center
+   func rhou0 = 0.; func rhov0 = 0.;
+   // boundary conditions: the circle (label 1), wall by default; -bc 1: Neumann
+   int bc=getARGV("-bc",2);
+   int[int] labBC=[1,bc];
+ENDIFMACRO
+IFMACRO(case,2DSquareHump)
+   real gamma=2., kappa=9.81/2.;
+   real dtplot=.1,Tf=20.;
+   macro bbsw() [[-100.,0.],[100.,100.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+   int Npx=100,Npy=Npx;
+   real xp=30.,yp=0.,R=100.;
+   real aa=-R,bb=R,cc=-R,dd=R;
+   border AB(t=aa,bb){x=t; y=cc;label=1;};
+   border BC(t=cc,dd){x=bb; y=t;label=2;};
+   border CD(t=bb,aa){x=t; y=dd;label=3;};
+   border DA(t=dd,cc){x=aa; y=t;label=4;};
+   mesh Th = buildmesh(AB(Npx)+BC(Npy)+CD(Npx)+DA(Npy),splitpbedge=1);
+   func rho0 = exp(-(x-xp)^2/100.-(y-yp)^2/100.) + 1.;
+   func rhou0 = 0.; func rhov0 = 0.;
+   // boundary conditions: wall on x = R (label 2), Neumann on y = -R, y = R, x = -R (labels 1, 3, 4)
+   int[int] labBC=[1,1,2,2,3,1,4,1];
+ENDIFMACRO
+IFMACRO(case,2DVortex)
+   real gamma=1.4, kappa=1.;
+   real dtplot=.1,Tf=3.;
+   macro bbsw() [[-5.,0.],[5.,5.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+   int Npx=30;
+   real L=5.,Haut=5.;
+   border aa(t=0.,1.){x=L*(2.*t-1.);y=-Haut;label=1;};
+   border bb(t=0.,1.){x=L;y=Haut*(2.*t-1.);label=2;};
+   border cc(t=0.,1.){x=L*(1.-2.*t);y=Haut;label=3;};
+   border dd(t=0.,1.){x=-L;y=Haut*(1.-2.*t);label=4;};
+   mesh Th=buildmesh(aa(Npx)+bb(Npx)+cc(Npx)+dd(Npx),splitpbedge=1);
+ENDIFMACRO
+IFMACRO(case,2DPeriodicVortex)
+   real gamma=1.4, kappa=1.;
+   real L = getARGV("-L", 5.), Tf = 2.*L, dtplot=.5;
+   int Npx = getARGV("-n", 40);
+   macro bbsw() [[-5.,0.],[5.,5.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+   border aa(t=0., 1.){x=L*(2.*t-1.); y=-L; label=1;};
+   border bb(t=0., 1.){x=L; y=L*(2.*t-1.); label=2;};
+   border cc(t=0., 1.){x=L*(1.-2.*t); y=L; label=3;};
+   border dd(t=0., 1.){x=-L; y=L*(1.-2.*t); label=4;};
+   mesh Th = buildmesh(aa(Npx)+bb(Npx)+cc(Npx)+dd(Npx), splitpbedge=1);   // the same vertices on the opposite borders
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1];     // no effect on the periodic borders
+ENDIFMACRO
+IFMACRO(case,2DVortex)
+   macro VORTEX()1// EOM
+ENDIFMACRO
+IFMACRO(case,2DPeriodicVortex)
+   macro VORTEX()1// EOM
+ENDIFMACRO
+IFMACRO(VORTEX)
+   // the exact solution at the time targ: the vortex centered at (-3+targ, 0) (periodic in x, of period 2L)
+   func real posxv(real targ) { real px = x + 3. - targ + 4.*L; int nx = int(px/(2.*L)); px = px - nx*2.*L; if (px > L) px = px - 2.*L; return px; }
+   func real rhoexact(real targ) { real px = posxv(targ); return (1.-(gamma-1.)*5.^2/(8.*gamma*pi^2)*exp(1.-px^2-y^2))^(1./(gamma-1.)); }
+   func real uxexact(real targ) { real px = posxv(targ); return 1.+5./(2.*pi)*exp(.5*(1.-px^2-y^2))*(-y); }
+   func real uyexact(real targ) { real px = posxv(targ); return 5./(2.*pi)*exp(.5*(1.-px^2-y^2))*px; }
+   func rho0 = rhoexact(0.);
+   func rhou0 = rhoexact(0.)*uxexact(0.); func rhov0 = rhoexact(0.)*uyexact(0.);
+ENDIFMACRO
+IFMACRO(case,2DVortex)
+   // boundary conditions: Neumann on y = -Haut, y = Haut (labels 1, 3), Dirichlet (the exact solution) on x = L, x = -L (labels 2, 4)
+   int[int] labBC=[1,1,2,0,3,1,4,0];
+ENDIFMACRO

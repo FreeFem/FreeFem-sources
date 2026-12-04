@@ -1,0 +1,42 @@
+parmmgs(Th, u [, v, ...], ...) : parallel adaptation of a DISTRIBUTED
+  surface mesh (meshS) by mmgs (load "parmmg", MPI; ParMmg treats only
+  tetrahedra). Th: the local mesh of each process WITH overlap and
+  owned=part[] (part: P0, the partition of unity A.D, as adaptmeshddm):
+  the triangles > 0.5 adapted, the metric computed on the whole local
+  mesh; or, without owned=, Th WITHOUT overlap, the interfaces between
+  the processes: boundary edges of label -111111 (trunc(Th, Dunity > 0.5,
+  label=-111111)); u, v, ...: functions or
+  expressions on Th (any finite element space; [ux, uy, uz]: one scale
+  for the vector, as adaptmesh). Returns the adapted local mesh without
+  overlap, the interfaces of label -111111, for DmeshReconstruct.
+  The metric: as mmgs(Th, u, ...) (the hessian in the tangent plane,
+  isotropic), the error relative to the global scale of each solution,
+  the same size at an interface vertex on all its processes (the
+  smallest); or metric= a size per vertex.
+  pass 1: each process remeshes its part by mmgs, the interfaces frozen;
+  passes 2 and 3 (nbpass=3): the bands of nblayer layers around the
+  frozen edges, cut by a recursive bisection in a rotated frame (pass 2)
+  then by connected components (pass 3), sent and remeshed (as
+  adaptmeshddm); then the periodic pass, the rebalancing (recursive
+  bisection of the barycentres). Each result of mmgs is checked (flipped
+  triangles, vertices too close): if not valid, mmgs again with nomove,
+  else the piece kept.
+  Options: err= (0.01), normalization= (1), hmin=, hmax=, hausd=, hgrad=,
+    requiredEdge= (labels of required edges), verbose=, comm=
+    (mpiCommWorld), metric=, nbpass= (3; 1: the interfaces frozen only),
+    nblayer= (4), angle= (0: the angle detection of mmgs off);
+    periodic=[A1, B1, A2, B2, ...]: pairs of periodic sides (B the
+    translation of A): the band of nblayer layers around A and B sent to
+    process 0, unfolded, remeshed with A free, folded back: the 2 sides
+    discretized in the same way; periodicLayers= (2): the cells near
+    the periodic sides kept on process 0 (the overlap of the periodic
+    exchanges); owned= (P0 on Th): the owned triangles (see above).
+  The mass of a P0 field: remapP0ddm on meshS (see help("remapP0ddm")).
+  Example: Ph part = Dunity;
+           int[int] labPeriodic = [1, 3, 2, 4];
+           meshS ThNew = parmmgs(Th, u, err=0.03, hmin=0.02, hmax=0.1,
+                                 hausd=0.001, periodic=labPeriodic,
+                                 owned=part[]);
+           DmeshReconstruct(ThNew);
+           Mat Adapt; MatCreate(ThNew, Adapt, P0); real[int] Dn = Adapt.D;
+           int R = 0; remapP0ddmBuild(Th, Dunity[], ThNew, Dn, R);

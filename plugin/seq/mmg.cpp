@@ -1,12 +1,18 @@
 /* clang-format off */
-//ff-c++-LIBRARY-dep: mmg [scotch]
+//ff-c++-LIBRARY-dep: mmg [scotch] [mshmet]
 //ff-c++-cpp-dep:
 /* clang-format on */
 
 #include "ff++.hpp"
-#include "memory.h"
+#include <cstring>// memcpy, ... (not "memory.h": the one of libMesh with [libMesh])
 #include "mmg/libmmg.h"
 #include "GenericMesh.hpp"
+#include "mshmetS.hpp"// mmgs(Th, u, ...): the metric of the solutions on a meshS (shared with mshmet)
+#include "mmgsS.hpp"// mmgs(Th, ..., periodic=): the periodic pass (shared with parmmgs)
+#include "mmg3S.hpp"// mmg3d(Th, ..., periodic=): the periodic pass in 3d (shared with parmmg3d)
+#ifdef WITH_mshmet
+#include "mshmet3.hpp"// mmg3d(Th, u, ...): the metric of the solutions on a mesh3 by the mshmet library
+#endif
 
 using namespace Fem2D;
 
@@ -344,7 +350,9 @@ template<class ffmesh>
 class mmg_Op : public E_F0mps {
  public:
   Expression eTh;
-  static const int n_name_param = std::is_same<ffmesh,Mesh3>::value ? 30 : 24;
+  std::vector< Expression > sol;// mmgs(Th, u, v, ...): the solutions which give the metric (their components)
+  std::vector< int > grp;// grp[k]: the solution of the component k (a vector: one solution, as adaptmesh)
+  static const int n_name_param = std::is_same<ffmesh,Mesh3>::value ? 35 : std::is_same<ffmesh,MeshS>::value ? 29 : 24;
   static basicAC_F0::name_and_type name_param[];
   Expression nargs[n_name_param];
 
@@ -375,7 +383,14 @@ class mmg_Op : public E_F0mps {
     }
 
     args.SetNameParam(n_name_param, name_param, nargs);
-
+    for (int i = 1; i < args.size( ); i++) {// the solutions (mmgs, mmg3d): expressions of any finite element space
+      if (args[i].left( ) == atype< E_Array >( )) {// [ux, uy, uz]: each component a solution (as adaptmesh)
+        const E_Array *a = dynamic_cast< const E_Array * >(args[i].LeftValue( ));
+        ffassert(a);
+        for (int j = 0; j < a->size( ); j++) { sol.push_back(to< double >((*a)[j])); grp.push_back(i - 1); }
+      }
+      else { sol.push_back(to< double >(args[i])); grp.push_back(i - 1); }
+    }
   }
 
   AnyType operator( )(Stack stack) const;
@@ -414,7 +429,45 @@ basicAC_F0::name_and_type mmg_Op<Mesh3>::name_param[] = {
 //{"rmc"               , &typeid(double)},/*!< [-1/val], Remove small connex componants in level-set mode */
 {"requiredTriangle"  , &typeid(KN<long>*)},/*!< [val], References of surfaces with required triangles */
 {"requiredVertex"    , &typeid(KN<long>*)},/*!< [val], Indices of required vertices */
-{"localParameter"    , &typeid(KNM<double>*)}/*!< [val], Local parameters on given surfaces */
+{"localParameter"    , &typeid(KNM<double>*)},/*!< [val], Local parameters on given surfaces */
+{"err"               , &typeid(double)},/*!< [val], mmg3d(Th, u, ...): the error of the metric of the solutions (0.01) */
+{"aniso"             , &typeid(bool)},/*!< [0/1], mmg3d(Th, u, ...): an anisotropic metric */
+{"normalization"     , &typeid(bool)},/*!< [1/0], mmg3d(Th, u, ...): the error relative to max|u| */
+{"periodic"          , &typeid(KN<long>*)},/*!< [val], pairs of labels [A1, B1, ...] of periodic boundaries: remeshed, the 2 sides discretized in the same way */
+{"nblayer"           , &typeid(long)}/*!< [n], periodic=: the number of layers of the bands around the periodic sides (2) */
+};
+
+template<>
+basicAC_F0::name_and_type mmg_Op<MeshS>::name_param[] = {
+{"metric"            , &typeid(KN< double > *)},
+{"verbose"           , &typeid(long)},/*!< [-1..10], Tune level of verbosity */
+{"mem"               , &typeid(long)},/*!< [n/-1], Set memory size to n Mbytes or keep the default value */
+{"debug"             , &typeid(bool)},/*!< [1/0], Turn on/off debug mode */
+{"angle"             , &typeid(bool)},/*!< [1/0], Turn on/off angle detection */
+{"iso"               , &typeid(bool)},/*!< [1/0], Level-set meshing */
+{"keepRef"           , &typeid(bool)},/*!< [1/0], Preserve the initial domain references in level-set mode */
+{"localParameter"    , &typeid(KNM<double>*)},/*!< [val], Local parameters on given surfaces */
+{"noinsert"          , &typeid(bool)},/*!< [1/0], Avoid/allow point insertion */
+{"noswap"            , &typeid(bool)},/*!< [1/0], Avoid/allow edge or face flipping */
+{"nomove"            , &typeid(bool)},/*!< [1/0], Avoid/allow point relocation */
+{"nreg"              , &typeid(bool)},/*!< [0/1], Disabled/enabled normal regularization */
+{"renum"             , &typeid(bool)},/*!< [1/0], Turn on/off point relocation with Scotch */
+{"nosizreq"          , &typeid(bool)},/*!< [0/1], Allow/avoid overwritten of sizes at required points (advanced usage) */
+{"angleDetection"    , &typeid(double)},/*!< [val], Value for angle detection */
+{"hmin"              , &typeid(double)},/*!< [val], Minimal mesh size */
+{"hmax"              , &typeid(double)},/*!< [val], Maximal mesh size */
+{"hsiz"              , &typeid(double)},/*!< [val], Constant mesh size */
+{"hausd"             , &typeid(double)},/*!< [val], Control global Hausdorff distance (on all the boundary surfaces of the mesh) */
+{"hgrad"             , &typeid(double)},/*!< [val], Control gradation */
+{"hgradreq"          , &typeid(double)},/*!< [val], Control required gradation */
+{"ls"                , &typeid(double)},/*!< [val], Value of level-set */
+{"requiredEdge"      , &typeid(KN<long>*)},/*!< [val], References of boundaries with required edges */
+{"requiredVertex"    , &typeid(KN<long>*)},/*!< [val], Indices of required vertices */
+{"err"               , &typeid(double)},/*!< [val], mmgs(Th, u, ...): the error of the metric of the solutions (0.01) */
+{"aniso"             , &typeid(bool)},/*!< [0/1], mmgs(Th, u, ...): an anisotropic metric (one solution) */
+{"normalization"     , &typeid(bool)},/*!< [1/0], mmgs(Th, u, ...): the error relative to max|u| */
+{"periodic"          , &typeid(KN<long>*)},/*!< [val], pairs of labels [A1, B1, ...] of periodic boundaries: remeshed, the 2 sides discretized in the same way */
+{"nblayer"           , &typeid(long)}/*!< [n], periodic=: the number of layers of the bands around the periodic sides (4) */
 };
 
 template<class Mesh>
@@ -452,6 +505,23 @@ class mmg_ff : public OneOperator {
     // to remove ambiguity with mmg3-v4
 
   E_F0 *code(const basicAC_F0 &args) const { return new mmg_Op<ffmesh>(args, t[0]->CastTo(args[0])); }
+};
+
+// mmgs(Th [, u, v, ...], ...): with solutions (expressions of any finite element space, as adaptmesh), the metric is
+// computed from their hessians in the tangent planes (mshmetS.hpp, the same as mshmet(Th, u, v, ...))
+class mmgs_ff : public OneOperator {
+ public:
+  mmgs_ff( ) : OneOperator(atype< const MeshS* >( ), ArrayOfaType(atype< const MeshS* >( ), true)) {}
+  E_F0 *code(const basicAC_F0 &args) const { return new mmg_Op<MeshS>(args, t[0]->CastTo(args[0])); }
+};
+
+// mmg3d(Th [, u, v, ...], ...): with solutions (expressions of any finite element space, as adaptmesh), the metric
+// is the one of mshmet(Th, u, v, ...) (the mshmet library, mshmet3.hpp)
+class mmg3d_ff : public OneOperator {
+ public:
+  mmg3d_ff( ) : OneOperator(atype< const Mesh3* >( ), ArrayOfaType(atype< const Mesh3* >( ), true)) {pref=10;}
+  // pref: to remove ambiguity with mmg3-v4
+  E_F0 *code(const basicAC_F0 &args) const { return new mmg_Op<Mesh3>(args, t[0]->CastTo(args[0])); }
 };
 
 template<>
@@ -524,7 +594,8 @@ AnyType mmg_Op<Mesh>::operator( )(Stack stack) const {
       }
     }
     if (prequiredEdge && prequiredEdge->N( ) > 0) {
-      const KN< long > &requiredEdge = *prequiredEdge;
+      // a sorted copy (the array of the user is not reordered: it can be used again, e.g. as periodic=)
+      KN< long > requiredEdge(*prequiredEdge);
       std::sort(requiredEdge + 0, requiredEdge + requiredEdge.N());
       int na;
       if ( MMG2D_Get_meshSize(mesh,NULL,NULL,NULL,&na) !=1 ) {
@@ -640,6 +711,76 @@ AnyType mmg_Op<Mesh3>::operator( )(Stack stack) const {
   if (nargs[29]) {
     plocalParameter = GetAny< KNM< double > * >((*nargs[29])(stack));
   }
+  KN< double > metsol;// mmg3d(Th, u, v, ...): the metric of the solutions, as mshmet(Th, u, v, ...)
+  if (this->sol.size( )) {
+#ifdef WITH_mshmet
+    if (nargs[0]) ExecError("mmg3d: the solutions and metric= can not be given together");
+    if (nargs[5] && arg(5, stack, false)) ExecError("mmg3d: the solutions can not be given with iso=1 (level set)");
+    if (nargs[8]) ExecError("mmg3d: the solutions can not be given with lag= (lagrangian mode)");
+    R3 Pmin(Th(0)), Pmax(Th(0));// the default hmax: the diameter of the mesh (as adaptmesh)
+    for (int i = 1; i < nv; i++) {
+      R3 P(Th(i));
+      Pmin = R3(min(Pmin.x, P.x), min(Pmin.y, P.y), min(Pmin.z, P.z));
+      Pmax = R3(max(Pmax.x, P.x), max(Pmax.y, P.y), max(Pmax.z, P.z));
+    }
+    const double hmin = arg(20, stack, 1e-100), hmax = arg(21, stack, (Pmax - Pmin).norme( ));
+    KN< double > tabsol;
+    MshmetM3Values(stack, Th, this->sol, tabsol);
+    int nnu = arg(32, stack, true);
+    if (nnu == 1) {// as adaptmesh: a scale per solution (a vector: the max of its norm)
+      std::vector< double > gmax;
+      MshmetGroupMax(tabsol, grp, gmax);
+      MshmetGroupScale(tabsol, grp, gmax);
+      nnu = 0;
+    }
+    MshmetM3Metric(Th, tabsol, this->sol.size( ), nnu, !arg(31, stack, false), hmin, hmax, arg(30, stack, 0.01), metsol);
+    pmetric = &metsol;
+#else
+    ExecError("mmg3d(Th, u, ...): the plugin mmg is compiled without the mshmet library");
+#endif
+  }
+  // periodic=[A1, B1, A2, B2, ...]: the periodic boundaries remeshed too (as mmgs(..., periodic=)): mmg3d on the whole
+  // mesh with the periodic faces required, then for each pair the band of nblayer layers around its 2 sides unfolded
+  // (the tetrahedra near B translated onto A), remeshed by mmg3d with the side A as an interior surface (not
+  // required), folded back: the 2 sides discretized in the same way (B: the exact translation of A); an isotropic
+  // metric (a size per vertex); the options used: hmin, hmax, hausd, hgrad, verbose, angle (off by default here); the
+  // result of each mmg3d checked (Mmg3S::RemeshSafe3)
+  if (nargs[33]) {
+    using namespace Mmg3S;
+    KN< long > *pp = GetAny< KN< long > * >((*nargs[33])(stack));
+    std::vector< long > plabs;
+    for (int i = 0; i < pp->N( ); ++i) plabs.push_back((*pp)[i]);
+    if (plabs.size( ) % 2) ExecError("mmg3d: periodic= must give pairs of labels [A1, B1, A2, B2, ...]");
+    if (!pmetric || pmetric->N( ) != nv) ExecError("mmg3d: periodic= needs an isotropic metric (solutions or metric= with a size per vertex)");
+    if ((nargs[5] && arg(5, stack, false)) || nargs[8]) ExecError("mmg3d: periodic= can not be given with iso=1 or lag=");
+    long labi = 0;
+    for (int i = 0; i < Th.nbe; ++i) labi = std::max(labi, (long)Th.be(i).lab);
+    std::vector< long > reqlabs;
+    if (prequiredTriangle) for (int i = 0; i < prequiredTriangle->N( ); ++i) { reqlabs.push_back((*prequiredTriangle)[i]); labi = std::max(labi, (long)(*prequiredTriangle)[i]); }
+    labi++;
+    reqlabs.push_back(labi);
+    for (long l : plabs) if (std::find(reqlabs.begin( ), reqlabs.end( ), l) == reqlabs.end( )) reqlabs.push_back(l);
+    VPiece P;
+    FromMesh3(Th, *pmetric, P);
+    double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+    for (const XYZ &X : P.xyz) for (int d = 0; d < 3; ++d) { lo[d] = std::min(lo[d], X[d]); hi[d] = std::max(hi[d], X[d]); }
+    const double ext = std::max(hi[0] - lo[0], std::max(hi[1] - lo[1], hi[2] - lo[2])), tol = 1e-9*std::max(ext, 1e-300);
+    RemeshParams3 prm = {arg(20, stack, 0.), arg(21, stack, 0.), arg(23, stack, 0.), arg(24, stack, 0.), arg(1, stack, -1L), arg(4, stack, false) != 0};
+    PointGrid Gs(tol);// the sizes of the metric at the vertices of the periodic sides (given back after the remeshing)
+    std::vector< double > ms;
+    SideSizes3(P, plabs, Gs, ms);
+    VPiece Pn;
+    int fall = 0, nok = 0, nfall = 0;
+    RemeshSafe3(P, reqlabs, prm, Pn, fall);
+    if (verbosity > 1 && fall) cout << "  -- mmg3d periodic: " << (fall == 1 ? "remeshed again with nomove" : "the mesh kept (mmg3d result not valid)") << endl;
+    P = Pn;
+    RestoreSideSizes3(P, plabs, Gs, ms);
+    PeriodicPasses3(P, plabs, std::max(0L, arg(34, stack, 2L)), labi, reqlabs, prm, tol, nok, nfall);
+    Mesh3 *Th_P = ToMesh3(P, labi);
+    Th_P->BuildGTree( );
+    Add2StackOfPtr2FreeRC(stack, Th_P);
+    return Th_P;
+  }
 
   MMG5_pMesh mesh;
   MMG5_pSol sol;
@@ -683,7 +824,8 @@ AnyType mmg_Op<Mesh3>::operator( )(Stack stack) const {
       }
     }
     if (prequiredTriangle && prequiredTriangle->N( ) > 0) {
-      const KN< long > &requiredTriangle = *prequiredTriangle;
+      // a sorted copy (the array of the user is not reordered: it can be used again, e.g. as periodic=)
+      KN< long > requiredTriangle(*prequiredTriangle);
       std::sort(requiredTriangle + 0, requiredTriangle + requiredTriangle.N());
       int nt;
       if ( MMG3D_Get_meshSize(mesh,NULL,NULL,NULL,&nt,NULL,NULL) !=1 ) {
@@ -800,6 +942,88 @@ AnyType mmg_Op<MeshS>::operator( )(Stack stack) const {
   if (nargs[23]) {
     prequiredVertex = GetAny< KN< long > * >((*nargs[23])(stack));
   }
+  KN< double > metsol;// mmgs(Th, u, v, ...): the metric of the solutions, as mshmet(Th, u, v, ...)
+  if (this->sol.size( )) {
+    if (nargs[0]) ExecError("mmgs: the solutions and metric= can not be given together");
+    if (nargs[5] && arg(5, stack, false)) ExecError("mmgs: the solutions can not be given with iso=1 (level set)");
+    R3 Pmin(Th(0)), Pmax(Th(0));// the default hmax: the diameter of the mesh (as adaptmesh)
+    for (int i = 1; i < nv; i++) {
+      R3 P(Th(i));
+      Pmin = R3(min(Pmin.x, P.x), min(Pmin.y, P.y), min(Pmin.z, P.z));
+      Pmax = R3(max(Pmax.x, P.x), max(Pmax.y, P.y), max(Pmax.z, P.z));
+    }
+    const double hmin = arg(15, stack, 1e-100), hmax = arg(16, stack, (Pmax - Pmin).norme( ));
+    const bool aniso = arg(25, stack, false);
+    if (aniso && this->sol.size( ) > 1) ExecError("mmgs: aniso=1 with one solution only");
+    KN< double > tabsol;
+    MshmetSValues(stack, Th, this->sol, tabsol);
+    int nnu = arg(26, stack, true);
+    if (nnu == 1) {// as adaptmesh: a scale per solution (a vector: the max of its norm)
+      std::vector< double > gmax;
+      MshmetGroupMax(tabsol, grp, gmax);
+      MshmetGroupScale(tabsol, grp, gmax);
+      nnu = 0;
+    }
+    MshmetSMetric(Th, tabsol, this->sol.size( ), nnu, !aniso, hmin, hmax, arg(24, stack, 0.01), metsol);
+    pmetric = &metsol;
+  }
+  // periodic=[A1, B1, A2, B2, ...]: the periodic boundaries remeshed too (as parmmgs): mmgs on the whole mesh with
+  // the periodic sides required, then for each pair the band of nblayer layers around its 2 sides unfolded (the
+  // triangles near B translated onto A), remeshed by mmgs with the side A free (an edge of reference), folded back:
+  // the 2 sides discretized in the same way (B: the exact translation of A); an isotropic metric (a size per vertex);
+  // the options of mmgs used: hmin, hmax, hausd, hgrad, verbose, angle (the angle detection: off by default here,
+  // small crumpled zones would be kept as ridges); the result of each mmgs checked (MmgsS::RemeshSafe)
+  if (nargs[27]) {
+    using namespace MmgsS;
+    KN< long > *pp = GetAny< KN< long > * >((*nargs[27])(stack));
+    std::vector< long > plabs;
+    for (int i = 0; i < pp->N( ); ++i) plabs.push_back((*pp)[i]);
+    if (plabs.size( ) % 2) ExecError("mmgs: periodic= must give pairs of labels [A1, B1, A2, B2, ...]");
+    if (!pmetric || pmetric->N( ) != nv) ExecError("mmgs: periodic= needs an isotropic metric (solutions or metric= with a size per vertex)");
+    if (nargs[5] && arg(5, stack, false)) ExecError("mmgs: periodic= can not be given with iso=1 (level set)");
+    long labi = 0;
+    for (int i = 0; i < Th.nbe; ++i) labi = std::max(labi, (long)Th.be(i).lab);
+    std::vector< long > reqlabs;
+    if (prequiredEdge) for (int i = 0; i < prequiredEdge->N( ); ++i) { reqlabs.push_back((*prequiredEdge)[i]); labi = std::max(labi, (long)(*prequiredEdge)[i]); }
+    labi++;
+    reqlabs.push_back(labi);
+    for (long l : plabs) if (std::find(reqlabs.begin( ), reqlabs.end( ), l) == reqlabs.end( )) reqlabs.push_back(l);
+    SPiece P;
+    FromMeshS(Th, *pmetric, P);
+    double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+    for (const XYZ &X : P.xyz) for (int d = 0; d < 3; ++d) { lo[d] = std::min(lo[d], X[d]); hi[d] = std::max(hi[d], X[d]); }
+    const double ext = std::max(hi[0] - lo[0], std::max(hi[1] - lo[1], hi[2] - lo[2])), tol = 1e-9*std::max(ext, 1e-300);
+    RemeshParams prm = {arg(15, stack, 0.), arg(16, stack, 0.), arg(18, stack, 0.), arg(19, stack, 0.), arg(1, stack, -1L), arg(4, stack, false) != 0};
+    PointGrid Gs(tol);// the sizes of the metric at the vertices of the periodic sides (given back after each remeshing)
+    std::vector< double > ms;
+    SideSizesS(P, plabs, Gs, ms);
+    SPiece Pn;
+    int fall = 0;
+    RemeshSafe(P, reqlabs, prm, Pn, fall);
+    if (verbosity > 1 && fall) cout << "  -- mmgs periodic: " << (fall == 1 ? "remeshed again with nomove" : "the mesh kept (mmgs result not valid)") << endl;
+    P = Pn;
+    RestoreSideSizesS(P, plabs, Gs, ms);
+    const long nblayer = std::max(0L, arg(28, stack, 4L));
+    for (size_t ip = 0; ip + 1 < plabs.size( ); ip += 2) {
+      const int la = plabs[ip], lb = plabs[ip + 1];
+      std::vector< char > vm(P.nv( ), 0), act;
+      for (int i = 0; i < (int)P.blab.size( ); ++i) if (P.blab[i] == la || P.blab[i] == lb) vm[P.bed[2*i]] = vm[P.bed[2*i + 1]] = 1;
+      BandSeq(P, vm, nblayer, act);
+      SPiece F, B, Bn;
+      SplitS(P, act, F, B);
+      int ok = 1;
+      if (B.nt( )) { ok = PeriodicPair(B, la, lb, labi, reqlabs, prm, tol, Bn, fall); if (!ok) Bn = B; }
+      P = MergeS(F, Bn, tol, labi);
+      RestoreSideSizesS(P, plabs, Gs, ms);// (the sides of the other pairs were required in the pass)
+      if (verbosity > 1) cout << "  -- mmgs periodic pass " << la << "-" << lb << ": " << B.nt( ) << " triangles -> " << Bn.nt( )
+                              << (ok ? "" : " (not unfolded: the band touches itself, the sides stay frozen)")
+                              << (fall == 1 ? ", remeshed again with nomove" : fall == 2 ? ", kept (mmgs result not valid)" : "") << endl;
+    }
+    MeshS *Th_P = ToMeshS(P, labi);
+    Th_P->BuildGTree( );
+    Add2StackOfPtr2FreeRC(stack, Th_P);
+    return Th_P;
+  }
 
   MMG5_pMesh mesh;
   MMG5_pSol sol;
@@ -841,7 +1065,8 @@ AnyType mmg_Op<MeshS>::operator( )(Stack stack) const {
       }
     }
     if (prequiredEdge && prequiredEdge->N( ) > 0) {
-      const KN< long > &requiredEdge = *prequiredEdge;
+      // a sorted copy (the array of the user is not reordered: it can be used again, e.g. as periodic=)
+      KN< long > requiredEdge(*prequiredEdge);
       std::sort(requiredEdge + 0, requiredEdge + requiredEdge.N());
       int na;
       if ( MMGS_Get_meshSize(mesh,NULL,NULL,&na) !=1 ) {
@@ -919,9 +1144,9 @@ static void Load_Init( ) {
     cout << " load: mmg " << endl;
   }
 
-  Global.Add("mmg3d", "(", new mmg_ff<Mesh3>);
+  Global.Add("mmg3d", "(", new mmg3d_ff);// mmg3d(Th [, u, v, ...], ...)
   Global.Add("mmg2d", "(", new mmg_ff<Mesh>);
-  Global.Add("mmgs", "(", new mmg_ff<MeshS>);
+  Global.Add("mmgs", "(", new mmgs_ff);// mmgs(Th [, u, v, ...], ...)
 }
 
 LOADFUNC(Load_Init)

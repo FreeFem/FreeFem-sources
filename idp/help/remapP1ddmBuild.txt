@@ -1,0 +1,29 @@
+remapP1ddmBuild(Tho, Do[], Th, R), remapP1ddmApply(R, uo[], u[] [, groups]),
+remapP1ddmFree(R) : remapP1ddm split in 2 parts (load "adaptmesh_ddm", MPI),
+  to transfer several fields between the same distributed meshes (mesh,
+  mesh3, meshS) at the cost of one; meshS: remapP1ddmBuild(Tho, Do[], Th,
+  Dn[], R), Dn the partition of unity of the new mesh (see
+  help("remapP1ddm")):
+  remapP1ddmBuild(Tho, Do[], Th, R): computed once: the coefficients of the
+    slopes of the owned old control volumes (Do = 1 on the vertices of Tho
+    owned by this process, the partition of unity A.D of a P1) and the
+    points of the limiter, the old pieces (2D) or cells (mesh3, meshS)
+    sent to each process with the list of the owned vertices sent, the
+    exact intersections with the pieces of the new control volumes of the
+    local mesh Th; R: an int, the number of the operator (a new
+    remapP1ddmBuild on the same R frees the former one).
+  remapP1ddmApply(R, uo[], u[]): the transfer of uo (P1 on Tho, also on its
+    overlap, or m components [P1,...,P1]): the limited slopes, the exchange
+    of the values and slopes with the fixed lists, the products (meshS:
+    then the mass corrected); the same result as remapP1ddm(...). u[] is
+    resized; the overlap of Th is set again by exchange(A, u[], scaled=true).
+  remapP1ddmApply(R, uo[], u[], groups): groups = the numbers of
+    consecutive components sharing a limiter (int[int]; default: all the m
+    components together, as remapP1ddm).
+  remapP1ddmFree(R): frees the operator R.
+  R is an int, as for remapP0ddmBuild (see help("remapP0ddmBuild")).
+  Example: DmeshReconstruct(ThNew);
+           int R = 0; remapP1ddmBuild(Th, D[], ThNew, R);
+           real[int] un(1), vn(1);
+           remapP1ddmApply(R, u[], un); remapP1ddmApply(R, V1[], vn);
+           remapP1ddmFree(R);

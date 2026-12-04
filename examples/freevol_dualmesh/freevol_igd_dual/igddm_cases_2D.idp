@@ -1,0 +1,75 @@
+// the cases of freevol_igddm2d.edp (walls, Dirichlet, Neumann) and of freevol_igddm2d_periodic_adapt.edp,
+//   freevol_igddm2d_ddm_periodic_adaptddm.edp (periodic, 2DPeriodic...) (isentropic gas dynamics in 2D on the dual
+//   mesh of F. Bouchut, mesh: P1 unknowns, one control volume by vertex, p = kappa rho^gamma), chosen in the script
+//   by macro case() <name>// before include "igddm_cases_2D.idp" (getARGV.idp included before: options of the cases)
+// each case defines: gamma, kappa (the pressure law), the mesh Th, rho0, rhou0, rhov0 (the initial data), Tf (final
+// time), dtplot (plot interval), bbsw (plot window) and labBC ([label,type,...], type 0 Dirichlet, 1 Neumann
+// (default), 2 wall)
+//   - 2DSquareDambreak: gamma = 2, kappa = 9.81/2 (the shallow water system, rho = H), the square [-100,100]^2 (100
+//     segments per side), a column at rest (rho = 2 in the disk of radius 25 centered at (30, 0), 1 outside), wall
+//     on x = 100, Neumann on the other sides, up to t = 20
+//   - 2DVortex: gamma = 1.4, kappa = 1, the isentropic vortex centered at (-3, 0), transported at the velocity (1, 0)
+//     in [-5,5]^2 (30 segments per side), Dirichlet (the exact solution rhoexact, uxexact, uyexact) on x = -5 and
+//     x = 5, Neumann on y = -5 and y = 5, up to t = 3
+//   - 2DPeriodicConstant: a constant state (rho = 1, u = (1, 0.5)) on the unit square, periodic in x and y: it stays
+//     constant, also after each adaptation (option -n: segments per side, 32)
+//   - 2DPeriodicWave: a periodic wave rho = 1+0.2 sin(2 pi (x+y)), u = (1, 0.5), up to t = 0.5: the mass and the
+//     momentum are conserved exactly, also by the adaptations (option -n)
+IFMACRO(case,2DSquareDambreak)
+   real gamma=2., kappa=9.81/2.;
+   real dtplot=.1,Tf=20.;
+   macro bbsw() [[-100.,0.],[100.,100.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+   int Npx=100,Npy=Npx;
+   real xp=30.,yp=0.,R=100.;
+   real aa=-R,bb=R,cc=-R,dd=R;
+   border AB(t=aa,bb){x=t; y=cc;label=1;};
+   border BC(t=cc,dd){x=bb; y=t;label=2;};
+   border CD(t=bb,aa){x=t; y=dd;label=3;};
+   border DA(t=dd,cc){x=aa; y=t;label=4;};
+   mesh Th = buildmesh(AB(Npx)+BC(Npy)+CD(Npx)+DA(Npy),splitpbedge=1);
+   func rho0 = (dist(x-xp,y-yp)<=(R/4.)) + 1.;// a column at rest
+   func rhou0 = 0.; func rhov0 = 0.;
+   // boundary conditions: wall on x = R (label 2), Neumann on the other sides (default)
+   int[int] labBC=[2,2];
+ENDIFMACRO
+IFMACRO(case,2DVortex)
+   real gamma=1.4, kappa=1.;
+   real dtplot=.1,Tf=3.;
+   macro bbsw() [[-5.,0.],[5.,5.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+   int Npx=30;
+   real L=5.,Haut=5.;
+   border aa(t=0.,1.){x=L*(2.*t-1.);y=-Haut;label=1;};
+   border bb(t=0.,1.){x=L;y=Haut*(2.*t-1.);label=2;};
+   border cc(t=0.,1.){x=L*(1.-2.*t);y=Haut;label=3;};
+   border dd(t=0.,1.){x=-L;y=Haut*(1.-2.*t);label=4;};
+   mesh Th=buildmesh(aa(Npx)+bb(Npx)+cc(Npx)+dd(Npx),splitpbedge=1);
+   // the exact solution at the time targ: the vortex centered at (-3+targ, 0) (periodic in x, of period 2L)
+   func real posxv(real targ) { real px = x + 3. - targ + 4.*L; int nx = int(px/(2.*L)); px = px - nx*2.*L; if (px > L) px = px - 2.*L; return px; }
+   func real rhoexact(real targ) { real px = posxv(targ); return (1.-(gamma-1.)*5.^2/(8.*gamma*pi^2)*exp(1.-px^2-y^2))^(1./(gamma-1.)); }
+   func real uxexact(real targ) { real px = posxv(targ); return 1.+5./(2.*pi)*exp(.5*(1.-px^2-y^2))*(-y); }
+   func real uyexact(real targ) { real px = posxv(targ); return 5./(2.*pi)*exp(.5*(1.-px^2-y^2))*px; }
+   func rho0 = rhoexact(0.);
+   func rhou0 = rhoexact(0.)*uxexact(0.); func rhov0 = rhoexact(0.)*uyexact(0.);
+   // boundary conditions: Neumann on y = -Haut, y = Haut (labels 1, 3), Dirichlet (the exact solution) on x = L, x = -L (labels 2, 4)
+   int[int] labBC=[1,1,2,0,3,1,4,0];
+ENDIFMACRO
+IFMACRO(case,2DPeriodicConstant)
+   real gamma=1.4, kappa=1.;
+   real Tf=.5, dtplot=Tf/10;
+   macro bbsw() [[0.,0.],[1.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+   int Npx=getARGV("-n",32);
+   mesh Th = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
+   func rho0 = 1.;
+   func rhou0 = rho0; func rhov0 = 0.5*rho0;
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
+ENDIFMACRO
+IFMACRO(case,2DPeriodicWave)
+   real gamma=1.4, kappa=1.;
+   real Tf=.5, dtplot=Tf/10;
+   macro bbsw() [[0.,0.],[1.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+   int Npx=getARGV("-n",32);
+   mesh Th = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
+   func rho0 = 1. + 0.2*sin(2.*pi*(x+y));
+   func rhou0 = rho0; func rhov0 = 0.5*rho0;
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
+ENDIFMACRO

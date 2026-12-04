@@ -1,0 +1,87 @@
+// isentropic gas dynamics in 1D (meshL) by finite volumes:
+//   rho_t + (rho u)_x = 0, (rho u)_t + (rho u^2 + p)_x = 0, p = kappa rho^gamma (parameters=[gamma,kappa])
+//   data: Riemann problems rhoL, uL | rhoR, uR at x = x0, Neumann at both ends (the waves stay inside) (macro case,
+//   here 1DDambreak; the data of the cases: igd_cases_1D.idp, included after macro case()):
+//   - 1DDambreak: gamma = 2, kappa = 9.81/2 (the shallow water system, rho = H, the 1D version of the case
+//     2DCircularDambreak of freevol_igd2d.edp), on [0,200], x0 = 100, rhoL = 2, rhoR = 1, uL = uR = 0, up to t = 10
+//   - 1DShockTube: gamma = 1.4, kappa = 1, on [0,1], x0 = 0.5, rhoL = 1, rhoR = 0.125, uL = uR = 0, up to t = 0.15
+//     (a rarefaction to the left, a shock to the right)
+//   - 1DVacuum: gamma = 1.4, kappa = 1, on [0,2], x0 = 1, rhoL = rhoR = 1, uL = -7, uR = 7, up to t = 0.08 (two
+//     rarefactions which separate fast: vacuum in the middle, positivity of rho)
+//   - 1DCollision: gamma = 1.4, kappa = 1, on [0,1], x0 = 0.5, rhoL = rhoR = 1, uL = 1, uR = -1, up to t = 0.15 (two
+//     shocks)
+//   scheme: fvscheme(..., eq="igd"), the same command as in 2D (freevol_igd2d.edp): the dimension is given by the
+//   mesh of [rho,rhou]; P0 unknowns, MUSCL (order 2) and Heun in time
+//   exact solution (riemann(xi) of igd_cases_1D.idp): rho*, u* by bisection on the wave curves (rarefaction or
+//   shock), then the solution sampled at xi = (x-x0)/t
+//   the plots: rho (P0) with the exact solution rex (P0 on Th, at the centroids of the cells)
+//   at the end: the mass balance error, min rho over all the steps, the L1 errors on rho and u with respect to the
+//   exact solution
+// options: -n (segments, 400), -order (2 or 1), -nf (numflux, 2), -lim (limiter, 1), -nw: no plot
+include "getARGV.idp"
+real s0=clock();
+load "msh3"
+
+// cases: 1DDambreak, 1DShockTube, 1DVacuum, 1DCollision
+macro case() 1DDambreak//
+include "igd_cases_1D.idp"// the data of the case (gamma, kappa, the domain, x0, rhoL, uL, rhoR, uR, Tf, dtplot) and
+                          // the exact solution riemann(xi) (rexa, uexa), exact(r,xx,tt)
+
+int Npx=getARGV("-n",400), order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+
+meshL Th = segment(Npx, [xp+(xp1-xp)*x, 0, 0]);// labels: 1 at x=xp, 2 at x=xp1
+fespace PhK(Th,[P0,P0]);
+fespace Ph(Th,P0);
+PhK [H,Hu]=[0,0],[HBC,HuBC]=[0,0],[Hr,Hur]=[0,0];
+PhK [Hp,Hup];// for the Heun scheme
+[H,Hu]=[(x<x0)*rhoL+(x>=x0)*rhoR,(x<x0)*rhoL*uL+(x>=x0)*rhoR*uR];
+int[int] labBC=[1,1,2,1];// Neumann
+real m0=int1d(Th)(H);
+
+// the exact solution rex, P0 on Th (at the centroids xc of the cells, as for the errors): exact(rex[],xc[],t) of
+// igd_cases_1D.idp, plotted with the numerical one: plot(rho,rex)
+Ph rex, xc=x;
+
+real[int] params=[gamma,kappa];//sets the exponent gamma and the coefficient kappa of the polytropic gas law
+fvscheme FV([H,Hu],order=order,eq="igd",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+
+real t = 0, dt, dtsub, CFL = 0.5, rmin=min(rhoL,rhoR);
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+{
+  exact(rex[],xc[],t);
+  Ph rho=H;
+  plot(rho,rex,cmm="rho at t="+(t)+" | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0);
+}
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu], [Hr,Hur], [HBC,HuBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  { Ph rho=H; rmin=min(rmin,rho[].min); }
+  if (t > tplot - 1e-10) {
+    {
+      exact(rex[],xc[],t);
+      Ph rho=H;
+      plot(rho,rex,cmm="rho at t="+(t)+" | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0);
+    }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+{
+  exact(rex[],xc[],t);
+  Ph rho=H;
+  plot(rho,rex,cmm="rho at t="+(t)+" | xlabel=x | ylabel=rho | legend=numerical,exact",wait=1);
+}
+
+// errors with the exact solution (at the centroids of the cells)
+Ph rho=H, u=Hu/(H+1.e-13), rhoe, ue;
+for (int k=0;k<Th.nt;k++) { riemann((xc[][k]-x0)/t); rhoe[][k]=rexa; ue[][k]=uexa; }
+cout << it << " time steps, cputime = " << clock()-s0 << endl;
+// the mass changes by the fluxes at the boundary: rhoL*uL in, rhoR*uR out (the waves stay inside)
+cout << "mass balance error = " << (int1d(Th)(H)-m0-(rhoL*uL-rhoR*uR)*t)/m0 << " , min rho (all the steps) = " << rmin << endl;
+cout << "L1 error on rho = " << int1d(Th)(abs(rho-rhoe)) << " , on u (where rho > 1e-3) = " << int1d(Th)((rhoe>1.e-3)*abs(u-ue)) << endl;

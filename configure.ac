@@ -619,6 +619,11 @@ CYGWIN*|MINGW*|MSYS_NT*)
 			# See: https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#coff-relocations-object-only
 		        CXXFLAGS="$CXXFLAGS -Wa,-mbig-obj"
 		    	CFLAGS="$CFLAGS -Wa,-mbig-obj"
+			# libff.dll exports all its global symbols (no .def file) and a DLL exports at most 65535 of them
+			# (16-bit ordinals): without optimization the inline functions and the template instances are
+			# emitted and exported ("export ordinal too large"); -Og expands them where they are used and
+			# keeps the code debuggable
+		        CXXFLAGS="$CXXFLAGS -Og"
 		    fi
 		fi
 
@@ -1000,7 +1005,7 @@ fi
 # Looking for useful configuration utilities
 # ------------------------------------------
 
-AC_ARG_ENABLE(summary,AS_HELP_STRING([--enable-summary],[Display activated libraries list at the end of the configure process]))
+AC_ARG_ENABLE(summary,AS_HELP_STRING([--enable-summary],[Display activated libraries list at the end of the configure process]),,[enable_summary=yes])
 
 AC_ARG_ENABLE(download,AS_HELP_STRING([--enable-download],[Download missing libraries (BLAS,ARPACK,UMFPACK,...)]))
 ## PETSc
@@ -2603,6 +2608,8 @@ AC_CONFIG_FILES([Makefile
     examples/3d/Makefile
     examples/3dSurf/Makefile
     examples/3dCurve/Makefile
+    examples/freevol/Makefile
+    examples/freevol_dualmesh/Makefile
 ])
 AC_OUTPUT
 

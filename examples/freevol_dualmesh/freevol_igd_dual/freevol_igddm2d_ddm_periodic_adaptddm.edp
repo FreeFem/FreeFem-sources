@@ -1,0 +1,119 @@
+// isentropic gas dynamics in 2D (mesh) by finite volumes on the dual mesh of F. Bouchut, periodic, parallel (PETSc)
+//   with parallel mesh adaptation, no global mesh: the parallel version of freevol_igddm2d_periodic_adapt.edp
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, p = kappa rho^gamma
+//   gamma = 1.4, kappa = 1 (parameters=[gamma,kappa]), on the unit square, up to t = Tf (0.5)
+//   data (macro case, here 2DPeriodicWave; the data of the cases: igddm_cases_2D.idp, included after macro case()):
+//   - 2DPeriodicConstant: a constant state: it stays constant (also after the adaptations: remapP1ddm keeps the
+//     constants)
+//   - 2DPeriodicWave: a periodic wave rho = 1+0.2 sin(2 pi (x+y)), u = (1, 0.5): the mass and the momentum are
+//     conserved exactly, also by the adaptations
+//   distribution: MatCreate with macro ThPeriodicity()labPeriodic// (macro_ddm.idp): the elements near the periodic
+//   sides on process 0 (with the overlap: 2*order-1 layers on the dual), so fvscheme(..., periodic=...) glues
+//   the 2 sides in one local mesh; the dual mesh Thstar = builddualmesh(Th) of each local mesh
+//   scheme: P1 unknowns [rho, rho u, rho v] (one value per vertex = the mean on its control volume), eq="igddm",
+//   MUSCL (order 2) and Heun in time; the time step the min on all the processes, exchange of the flux balances
+//   (AK: [P1,P1,P1])
+//   adaptation (every nadapt iterations):
+//   - ThNew = adaptmeshddm(Th, rho, ..., periodic=..., owned=A.D)
+//     (A.D: the P1 partition of unity: a triangle owned by the owner of its vertex of smallest (x, y))
+//   - DmeshReconstruct(ThNew) (overlap 2*order-1), remapP1ddmBuild(Th, D[], ThNew, Rmap), remapP1ddmApply(Rmap, H[],
+//     UNew) (D: the P1 partition of unity): the 3 components together (the same limiter), the limited affine
+//     reconstruction on the owned old control volumes integrated exactly on the new ones (the parallel remapP1: the
+//     sums |C_i| U_i conserved exactly, no new extremum), and the boundary data in the same way; DmeshCopy(ThNew, Th),
+//     MatCreate (P1, [P1,P1,P1]), Thstar = builddualmesh(Th) (fvscheme rebuilds itself), exchange of U
+//   the plots: rho as a volume above a flat ground on the control volumes of all the processes in one window
+//   (plotFreeVol2dDualMPI: each control volume drawn by the process of its vertex)
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 32), -nadapt (20), -err (0.01),
+//          -hmin (0.01), -hmax (0.05), -Tf (0.5), -order (2 or 1), -nw: no plot
+//   coarse meshes: the band of 1 + (1 + overlap) layers along the periodic sides (macro_ddm.idp) must not cover the
+//   whole mesh (-n 16 is too small with the overlap 3 of the dual at the order 2), also the adapted mesh
+//   (-hmax 0.05: with 0.1 the adapted mesh of the smooth wave is too coarse, a process has no
+//   triangle)
+// run: ff-mpirun -np 4 freevol_igddm2d_ddm_periodic_adaptddm.edp -wg
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm, remapP1ddmBuild/Apply/Free
+macro dimension()2// EOM
+include "macro_ddm.idp"// additional DDM functions
+include "getARGV.idp"
+// cases: 2DPeriodicConstant, 2DPeriodicWave
+macro case() 2DPeriodicWave//
+include "igddm_cases_2D.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, rhou0, rhov0, Tf, labBC, ...)
+// plotFreeVol2dDualMPI(Th, Thstar, rho, 0, D, {options of plot}) (D: the P1 partition of unity): rho as a volume
+// above a flat ground of all the processes in one window, see plotFreeVol.idp
+include "plotFreeVol.idp"
+plotFreeVolbb(bbsw)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "igd 2D dual adapted" : "igd 2D dual fixed";
+int order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.01), hmin = getARGV("-hmin", 0.01), hmax = getARGV("-hmax", 0.05);
+Tf = getARGV("-Tf", Tf);
+real CFL = .5;
+macro ThOverlap()(2*order-1)// EOM overlap of 2*order-1 layers on the dual (3 at the order 2, 1 at the order 1)
+macro ThNewOverlap()(2*order-1)// EOM the same for the adapted mesh
+int[int] labPeriodic = [1, 3, 2, 4];
+macro ThPeriodicity()labPeriodic// EOM the elements near the periodic boundaries on one process
+func PK = [P1,P1,P1];
+Mat A, AK;
+MatCreate(Th, A, P1);                      // Th: the local mesh (with overlap); the P1 partition of unity
+{                                          // the exchanges of the unknowns
+  macro def(u)[u, u#B, u#C]// EOM for MatCreate on [P1,P1,P1]
+  macro init(u)[u, u, u]// EOM
+  MatCreate(Th, AK, PK);
+}
+meshdual Thstar = builddualmesh(Th);       // the dual mesh of the local mesh
+fespace VhK(Th, PK);
+fespace Vh(Th, P1);
+Vh D;                                      // the P1 partition of unity: 1 on the vertices owned by this process
+D = 0; D[] = A.D;
+VhK [H,Hu,Hv] = [rho0, rhou0, rhov0], [HBC,HuBC,HvBC] = [0,0,0], [Hr,Hur,Hvr] = [0,0,0];
+VhK [Hp,Hup,Hvp];
+real[int] params = [gamma, kappa];
+// labBC of the case: no effect on the periodic boundaries; the interfaces (-111111): Neumann
+fvscheme FV([H,Hu,Hv], order=order, eq="igddm", labelBC=labBC, limiter=1, numflux=2, parameters=params,
+            periodic=[[1,x],[3,x],[2,y],[4,y]]);// rebuilt after each adaptation
+plotFreeVol2dDualMPI(Th,Thstar,H,0,D,{cmm=name + " periodic: rho at t = 0" + " | p0=element",wait=1,value=0})
+real t = 0, dt, dtsub, dtl;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to rho
+    mesh ThNew = adaptmeshddm(Th, H, err=erru, hmin=hmin, hmax=hmax, nbvx=100000,
+                              periodic=[[1,x],[3,x],[2,y],[4,y]], owned=A.D, comm=mpiCommWorld);
+    DmeshReconstruct(ThNew);
+    real[int] UNew(1), UBCNew(1);
+    int Rmap = 0;
+    remapP1ddmBuild(Th, D[], ThNew, Rmap);   // the geometry and the exchange lists once
+    remapP1ddmApply(Rmap, H[], UNew);        // the 3 components together (the same limiter)
+    remapP1ddmApply(Rmap, HBC[], UBCNew);    // the boundary values [HBC,HuBC,HvBC], in the same way
+    remapP1ddmFree(Rmap);
+    DmeshCopy(ThNew, Th);
+    Mat Adapt, AdaptK;
+    MatCreate(Th, Adapt, P1);
+    {
+      macro def(u)[u, u#B, u#C]// EOM for MatCreate on [P1,P1,P1]
+      macro init(u)[u, u, u]// EOM
+      MatCreate(Th, AdaptK, PK);
+    }
+    A = Adapt; AK = AdaptK;
+    Thstar = builddualmesh(Th);             // the dual of the new local mesh: fvscheme finds it
+    D = 0; D[] = A.D;
+    [H,Hu,Hv] = [0,0,0]; H[] = UNew; exchange(AK, H[], scaled=true); // the overlap vertices: the values of their process
+    [HBC,HuBC,HvBC] = [0,0,0]; HBC[] = UBCNew; exchange(AK, HBC[], scaled=true);
+    [Hr,Hur,Hvr] = [0,0,0]; [Hp,Hup,Hvp] = [0,0,0];// on the new mesh
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [H,Hu,Hv], [Hr,Hur,Hvr], [HBC,HuBC,HvBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, Hr[], scaled=true);       // the flux balances of the overlap vertices: the ones of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plotFreeVol2dDualMPI(Th,Thstar,H,0,D,{cmm=name + " periodic: rho at t = " + t + " | p0=element",wait=0,value=0})
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

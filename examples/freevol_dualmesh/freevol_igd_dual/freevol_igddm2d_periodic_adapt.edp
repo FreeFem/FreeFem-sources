@@ -1,0 +1,77 @@
+// isentropic gas dynamics in 2D (mesh) by finite volumes on the dual mesh of F. Bouchut, periodic, with mesh
+//   adaptation:
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, p = kappa rho^gamma
+//   gamma = 1.4, kappa = 1 (parameters=[gamma,kappa]), on the unit square, up to t = Tf (0.5)
+//   data (macro case, here 2DPeriodicWave; the data of the cases: igddm_cases_2D.idp, included after macro case()):
+//   - 2DPeriodicConstant: a constant state (rho = 1, u = (1, 0.5)): it stays constant
+//   - 2DPeriodicWave: a periodic wave rho = 1+0.2 sin(2 pi (x+y)), u = (1, 0.5): the mass and the momentum are
+//     conserved exactly, also by the adaptations
+//   periodic: fvscheme(..., periodic=[[1,x],[3,x],[2,y],[4,y]]): the control volumes of the linked vertices are one
+//   control volume (no flux on the periodic boundary pieces, U and the flux balance are the means on the class
+//   weighted by the volumes)
+//   scheme: P1 unknowns [rho, rho u, rho v] (one value per vertex = the mean on its control volume), eq="igddm",
+//   MUSCL (order 2) and Heun in time
+//   adaptation (every nadapt iterations): Th = adaptmesh(Th, rho, ..., periodic=...) (the boundary vertices
+//   match), Thstar = builddualmesh(Th) (fvscheme finds it and rebuilds itself), the 3 components transferred
+//   together by remapP1Build/Apply/Free (a limited affine reconstruction on the old control volumes, the same
+//   limiter for all the components, integrated exactly on the new ones: the sums |C_i| U_i conserved, no new
+//   extremum), and the boundary data by the same operator
+//   the plots: rho as a volume above a flat ground on the control volumes (plotFreeVol2dDual)
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 32), -nadapt (20), -err (0.01),
+//          -hmin (0.01), -hmax (0.1), -Tf (0.5), -order (2 or 1), -nw: no plot
+include "getARGV.idp"
+// cases: 2DPeriodicConstant, 2DPeriodicWave
+macro case() 2DPeriodicWave//
+include "igddm_cases_2D.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, rhou0, rhov0, Tf, labBC, ...)
+// plotFreeVol2dDual(Th, Thstar, rho, 0, {options of plot}): rho as a volume above a flat ground on the control
+// volumes, see plotFreeVol.idp
+include "plotFreeVol.idp"
+plotFreeVolbb(bbsw)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "igd 2D dual adapted" : "igd 2D dual fixed";
+int order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.01), hmin = getARGV("-hmin", 0.01), hmax = getARGV("-hmax", 0.1);
+Tf = getARGV("-Tf", Tf);
+real CFL = .5;
+meshdual Thstar = builddualmesh(Th);       // the dual mesh of F. Bouchut: the control volumes of the scheme
+fespace VhK(Th, [P1,P1,P1]);
+fespace Vh(Th, P1);
+VhK [H,Hu,Hv] = [rho0, rhou0, rhov0], [HBC,HuBC,HvBC] = [0,0,0], [Hr,Hur,Hvr] = [0,0,0];
+VhK [Hp,Hup,Hvp];
+real[int] params = [gamma, kappa];
+// labBC of the case: no effect on the periodic borders
+fvscheme FV([H,Hu,Hv], order=order, eq="igddm", labelBC=labBC, limiter=1, numflux=2, parameters=params,
+            periodic=[[1,x],[3,x],[2,y],[4,y]]);
+plotFreeVol2dDual(Th,Thstar,H,0,{cmm=name + " periodic: rho at t = 0 (" + Thstar.ncv + " control volumes) | p0=element",wait=1,value=0})
+real t = 0, dt, dtsub;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to rho
+    mesh Tho = Th;                          // the old mesh and the old values
+    fespace VhoK(Tho, [P1,P1,P1]);
+    VhoK [Ho,Huo,Hvo], [HBCo,HuBCo,HvBCo];
+    Ho[] = H[]; HBCo[] = HBC[];             // the same mesh: copies of the arrays
+    Th = adaptmesh(Th, H, err=erru, hmin=hmin, hmax=hmax, nbvx=100000, periodic=[[1,x],[3,x],[2,y],[4,y]]);
+    Thstar = builddualmesh(Th);             // the dual of the new mesh: fvscheme finds it
+    [H,Hu,Hv] = [0,0,0]; [HBC,HuBC,HvBC] = [0,0,0];// on the new mesh
+    int Rmap = 0;
+    remapP1Build(Tho, Th, Rmap);             // the geometry once: the intersections of the old and new pieces
+    remapP1Apply(Rmap, Ho[], H[]);           // the 3 components together (the same limiter)
+    remapP1Apply(Rmap, HBCo[], HBC[]);       // the boundary values [HBC,HuBC,HvBC], in the same way
+    remapP1Free(Rmap);
+    [Hr,Hur,Hvr] = [0,0,0]; [Hp,Hup,Hvp] = [0,0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu,Hv], [Hr,Hur,Hvr], [HBC,HuBC,HvBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plotFreeVol2dDual(Th,Thstar,H,0,{cmm=name + " periodic: rho at t = " + t + " (" + Thstar.ncv + " control volumes) | p0=element",wait=0,value=0})
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

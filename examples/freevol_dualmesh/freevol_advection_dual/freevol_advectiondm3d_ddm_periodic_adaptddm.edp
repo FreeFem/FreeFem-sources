@@ -1,0 +1,117 @@
+// advection in 3D (mesh3) by finite volumes on the median dual mesh, periodic, parallel (PETSc) with parallel mesh
+//   adaptation, no global mesh: the parallel version of freevol_advectiondm3d_periodic_adapt.edp
+//   (u_t + div(V u) = 0 in the unit cube, V = (1, 0.5, 0.25), up to t = Tf)
+//   data: a periodic Gaussian
+//   distribution: MatCreate with macro ThPeriodicity()labPeriodic// (macro_ddm.idp): the elements near the periodic
+//   sides on process 0 (with the overlap: 2*order-1 layers on the dual), so fvscheme(..., periodic=...) glues
+//   the 2 sides in one local mesh; the median dual mesh Thstar = builddualmesh(Th) of each local mesh
+//   scheme: P1 unknown (one value per vertex = the mean on its control volume), fvscheme(..., eq="advectiondm"),
+//   MUSCL (order 2) and Heun in time; the time step the min on all the processes, exchange of the flux balances
+//   adaptation (every nadapt iterations):
+//   - ThNew = parmmg3d(Th, u, ..., owned=A.D, periodic=labPeriodic,
+//     periodicLayers=2*order-1, nobalancing=1) (labPeriodic = [1, 3, 2, 4, 5, 6]; A.D: the P1 partition of
+//     unity, the part of the local mesh owned by the process and the communicators of its interface vertices built
+//     by parmmg3d)
+//   - DmeshReconstruct(ThNew) (overlap 2*order-1), remapP1ddm(Th, u[], D[], ThNew, uNew) (the median dual: the exact
+//     intersections of the pieces of the owned old control volumes with the new ones, the sums |C_i| u_i conserved
+//     exactly); DmeshCopy(ThNew, Th), MatCreate, Thstar = builddualmesh(Th) (fvscheme rebuilds itself), exchange of
+//     u; the velocity [V1,V2,V3] and uBC by remapP1ddm and exchange in the same way
+//   at the end (sums over the processes, the P1 partition of unity: each control volume once): the conservation
+//   (the change of sum |C_i| u_i), min and max of u, the computing times
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 16), -nadapt (20), -err (0.05), -hmin (0.05),
+//          -hmax (0.08), -Tf (0.2), -order (2 or 1), -nw: no plot
+//   coarse meshes: the band of 1 + (1 + overlap) layers along the periodic sides (macro_ddm.idp) must not cover the
+//   whole mesh, also the adapted one
+// run: ff-mpirun -np 4 freevol_advectiondm3d_ddm_periodic_adaptddm.edp -wg
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "parmmg"// parmmg3d: the parallel adaptation of a distributed mesh3
+load "adaptmesh_ddm"// remapP1ddmBuild/Apply/Free
+macro dimension()3// EOM
+include "macro_ddm.idp"// additional DDM functions
+include "getARGV.idp"
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "3D dual adapted" : "3D dual fixed";
+int n = getARGV("-n", 16), order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.05), hmin = getARGV("-hmin", 0.05), hmax = getARGV("-hmax", 0.08);
+real Tf = getARGV("-Tf", 0.2), CFL = 0.9;
+macro ThOverlap()(2*order-1)// EOM overlap of 2*order-1 layers on the dual (3 at the order 2, 1 at the order 1)
+macro ThNewOverlap()(2*order-1)// EOM the same for the adapted mesh
+int[int] labPeriodic = [1, 3, 2, 4, 5, 6];
+macro ThPeriodicity()labPeriodic// EOM the elements near the periodic boundaries on one process
+func real gp(real xx, real yy, real zz) {
+  real s = 0;
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++)
+    s += exp(-((xx-0.5-i)^2+(yy-0.5-j)^2+(zz-0.5-k)^2)/0.03);
+  return s;
+}
+mesh3 Th = cube(n, n, n);                  // labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+Mat A;
+MatCreate(Th, A, P1);                      // Th: the local mesh (with overlap); the P1 partition of unity
+meshdual3 Thstar = builddualmesh(Th);      // the median dual mesh of the local mesh
+fespace Vh(Th, P1);
+Vh D;                                      // the P1 partition of unity: 1 on the vertices owned by this process
+fespace Phstar(Thstar, P0);                // the functions on the control volumes (w = u: exact)
+Phstar Dw;                                 // D on the control volumes: the sums over the global dual mesh
+D = 0; D[] = A.D;
+Dw = D;
+Vh u = gp(x, y, z), up, ur = 0, uBC = 0;
+Vh V1, V2, V3;
+V1 = 1; V2 = 0.5; V3 = 0.25;
+int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];     // no effect on the periodic boundaries; the interfaces (-111111): Neumann
+fvscheme FV([V1,V2,V3], eq="advectiondm", labelBC=labBC, numflux=2, order=order,
+            periodic=[[1,x,z],[3,x,z],[2,y,z],[4,y,z],[5,x,y],[6,x,y]]);// rebuilt after each adaptation
+real[int] c0(1), c1(1);
+// the integral over the global dual mesh (sum over the processes, partition of unity: each control volume once)
+NewMacro intddm(uu, m)
+{
+  Phstar ws = uu;
+  real ml = int3d(Thstar)(Dw*ws);
+  mpiAllReduce(ml, m, mpiCommWorld, mpiSUM);
+} EndMacro
+intddm(u, c0[0])
+{ Phstar ws = u; plot(ws, cmm=name + " periodic: t = 0" + " | ddmborder=0", fill=1, value=1, wait=1, comm=mpiCommWorld); }
+real t = 0, dt, dtsub, dtl;
+real t0 = mpiWtime();                      // the total computing time
+real dtplot = Tf/10, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to u
+    mesh3 ThNew = parmmg3d(Th, u, err=erru, hmin=hmin, hmax=hmax,
+                           owned=A.D, periodic=labPeriodic, periodicLayers=(2*order-1), nobalancing=1);
+    DmeshReconstruct(ThNew);
+    real[int] UNew(1), V1New(1), V2New(1), V3New(1), uBCNew(1);
+    int Rmap = 0;
+    remapP1ddmBuild(Th, D[], ThNew, Rmap);   // the geometry and the exchange lists once
+    remapP1ddmApply(Rmap, u[], UNew);        // the exact average of the limited reconstruction
+    remapP1ddmApply(Rmap, V1[], V1New);
+    remapP1ddmApply(Rmap, V2[], V2New);
+    remapP1ddmApply(Rmap, V3[], V3New);
+    remapP1ddmApply(Rmap, uBC[], uBCNew);
+    remapP1ddmFree(Rmap);
+    DmeshCopy(ThNew, Th);
+    Mat Adapt;
+    MatCreate(Th, Adapt, P1);
+    A = Adapt;
+    Thstar = builddualmesh(Th);             // the dual of the new local mesh: fvscheme finds it
+    D = 0; D[] = A.D;
+    Dw = D;
+    u = 0; u[] = UNew; exchange(A, u[], scaled=true);         // the overlap vertices: the values of their process
+    V1 = 0; V1[] = V1New; exchange(A, V1[], scaled=true);
+    V2 = 0; V2[] = V2New; exchange(A, V2[], scaled=true);
+    V3 = 0; V3[] = V3New; exchange(A, V3[], scaled=true);
+    uBC = 0; uBC[] = uBCNew; exchange(A, uBC[], scaled=true);
+    ur = 0; up = 0;                        // on the new mesh
+  }
+  up[] = u[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [u], [ur], [uBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(A, ur[], scaled=true);       // the flux balances of the overlap vertices: the ones of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    u[] -= dt*ur[];
+    if (l == 1) t += dt;
+    if (l == 2) { u[] += up[]; u[] *= .5; }
+  }
+  if (t > tplot - 1e-10) { { Phstar ws = u; plot(ws, cmm=name + " periodic: t = " + t + " | ddmborder=0", fill=1, value=1, wait=0, comm=mpiCommWorld); } tplot = min(tplot + dtplot, Tf); }
+}

@@ -1,0 +1,113 @@
+// isentropic gas dynamics in 2D (mesh) by finite volumes, periodic, parallel (PETSc) with parallel mesh adaptation,
+//   no global mesh: the parallel version of freevol_igd2d_periodic_adapt.edp
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, p = kappa rho^gamma
+//   gamma = 1.4, kappa = 1 (parameters=[gamma,kappa]), in the box [-L,L]^2, up to t = Tf (2L: one period)
+//   data (macro case, here 2DPeriodicVortex; the data of the cases: igd_cases_2D.idp, included after macro case()):
+//   - 2DPeriodicVortex: the isentropic vortex centered at (-3, 0), transported at the velocity (1, 0), periodic in x
+//     and y
+//   distribution: MatCreate with macro ThPeriodicity()labPeriodic// (macro_ddm.idp): the cells near the periodic
+//   sides on process 0, so fvscheme(..., periodic=...) glues the 2 sides in one local mesh; A (P0): the partition of
+//   unity, AK ([P0,P0,P0]): the exchange of the residual of the 3 components on the overlap
+//   scheme: P0 unknowns [rho, rho u, rho v], MUSCL (order 2) and Heun in time
+//   adaptation (every nadapt iterations):
+//   - ThNew = adaptmeshddm(Th, rho, rho u, rho v, ..., periodic=..., owned=Dunity[]): each part remeshed, then the
+//     interfaces by bands of triangles, then the band around the periodic sides on process 0 (the 2 sides
+//     discretized in the same way; the band stays on process 0)
+//   - DmeshReconstruct(ThNew), remapP0ddmBuild + remapP0ddmApply: [rho, rho u, rho v] (the 3 components together)
+//     and the boundary data transferred (mass and momentum conserved exactly), DmeshCopy(ThNew, Th), MatCreate
+//     (fvscheme rebuilds itself)
+//   the plots: rho as a volume above a flat ground of all the processes in one window (plotFreeVol2dMPI)
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 40), -nadapt (20), -err (0.02), -hmin (0.1),
+//          -hmax (0.5), -L (5), -Tf (2L), -order (2 or 1), -nw: no plot
+//   coarse meshes: -n >= 9 with -order 2 (the band of 1 + (1 + overlap) layers along the periodic sides of
+//   macro_ddm.idp must not cover the whole mesh)
+// run: ff-mpirun -np 4 freevol_igd2d_ddm_periodic_adaptddm.edp -wg
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm: parallel adaptmesh
+macro dimension()2// EOM
+include "macro_ddm.idp"// additional DDM functions
+include "getARGV.idp"
+// cases: 2DPeriodicVortex
+macro case() 2DPeriodicVortex//
+include "igd_cases_2D.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, rhou0, rhov0, Tf, labBC, ...)
+// plotFreeVol2dMPI(Th, rho, 0, D, {options of plot}) (D: the P0 partition of unity): rho as a volume above a flat
+// ground of all the processes in one window, see plotFreeVol.idp
+include "plotFreeVol.idp"
+plotFreeVolbb(bbsw)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "igd 2D adapted" : "igd 2D fixed";
+int order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.02), hmin = getARGV("-hmin", 0.1), hmax = getARGV("-hmax", 0.5);
+Tf = getARGV("-Tf", Tf);
+real CFL = .5;
+macro ThOverlap()order// EOM overlap of 2 cells (order 2)
+macro ThNewOverlap()order// EOM the same for the adapted mesh
+int[int] labPeriodic = [1, 3, 2, 4];
+macro ThPeriodicity()labPeriodic// EOM the cells near the periodic boundaries on one process
+func PK = [P0,P0,P0];
+Mat A;
+MatCreate(Th, A, P0);                      // Th: the local mesh (with overlap)
+Mat AK;
+{                                          // the exchange of the 3 components on the overlap
+  macro def(u)[u, u#B, u#C]// EOM
+  macro init(u)[u, u, u]// EOM
+  MatCreate(Th, AK, PK);
+}
+fespace Ph(Th, P0);
+fespace PhK(Th, PK);
+Ph Dunity;                                 // the P0 partition of unity: each cell counted once
+Dunity[] = A.D;
+PhK [H,Hu,Hv] = [rho0, rhou0, rhov0];
+PhK [HBC,HuBC,HvBC] = [0,0,0], [Hr,Hur,Hvr] = [0,0,0], [Hp,Hup,Hvp];
+real[int] params = [gamma, kappa];
+// labBC of the case: no effect on the periodic borders; the interfaces (-111111): Neumann
+fvscheme FV([H,Hu,Hv], order=order, eq="igd", labelBC=labBC, limiter=1, numflux=2, parameters=params,
+            periodic=[[1,x],[3,x],[2,y],[4,y]]);// rebuilt after each adaptation
+real t = 0, dt, dtsub, dtl;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plotFreeVol2dMPI(Th,H,0,Dunity,{cmm=name + " periodic: rho at t = 0 | p0=element",wait=1,value=0})
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) {
+    mesh ThNew = adaptmeshddm(Th, H, Hu, Hv, err=erru, hmin=hmin, hmax=hmax, nbvx=100000,
+                              periodic=[[1,x],[3,x],[2,y],[4,y]], owned=Dunity[], comm=mpiCommWorld);
+    DmeshReconstruct(ThNew);
+    real[int] HNew(1), HBCNew(1);
+    int Rmap = 0;
+    remapP0ddmBuild(Th, Dunity[], ThNew, Rmap);// the parallel conservative transfer: the geometry once
+    remapP0ddmApply(Rmap, H[], HNew);      // then applied to each field (the 3 components together)
+    remapP0ddmApply(Rmap, HBC[], HBCNew);
+    remapP0ddmFree(Rmap);
+    DmeshCopy(ThNew, Th);
+    Mat Adapt;
+    MatCreate(Th, Adapt, P0);
+    A = Adapt;
+    Mat AdaptK;
+    {
+      macro def(u)[u, u#B, u#C]// EOM
+      macro init(u)[u, u, u]// EOM
+      MatCreate(Th, AdaptK, PK);
+    }
+    AK = AdaptK;
+    Dunity = 0;
+    Dunity[] = A.D;
+    [H,Hu,Hv] = [0,0,0]; H[] = HNew;
+    [HBC,HuBC,HvBC] = [0,0,0]; HBC[] = HBCNew;
+    [Hp,Hup,Hvp] = [0,0,0]; [Hr,Hur,Hvr] = [0,0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [H,Hu,Hv], [Hr,Hur,Hvr], [HBC,HuBC,HvBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, Hr[], scaled=true);       // the residual of the overlap cells: the one of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plotFreeVol2dMPI(Th,H,0,Dunity,{cmm=name + " periodic: rho at t = " + t + " | p0=element",wait=0,value=0})
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

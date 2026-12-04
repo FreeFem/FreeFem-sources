@@ -1,0 +1,91 @@
+// shallow water with topography in 2D (mesh) by finite volumes on the dual mesh of F. Bouchut:
+//   H_t + div(H u) = 0, (H u)_t + div(H u (x) u + g H^2/2 I) = -g H grad(zb) (zb the topography, given: an unknown
+//   of fvscheme not modified), H >= 0
+//   g = gr (9.81; 2DVortex: 2, 2DRunupSynolakis: 1), the domain and the final time Tf given by the case
+//   the same cases as freevol_swtopo2d.edp (P0 unknowns), here with P1 unknowns: one control volume by vertex
+//   (meshdual Thstar = builddualmesh(Th), fvscheme finds it from the mesh Th of the unknowns)
+//   data (macro case, here 2DCircularDambreak; the data of the cases: swtopodm_cases_2D.idp, included after macro
+//   case()); labBC (in each case): [label,type,...], type 0 Dirichlet, 1 Neumann (default), 2 wall, 3 Dirichlet
+//   and wall
+//   - 2DHillyFlooding: water flooding a hilly topography (H+zb = 40 for x > 70, dry elsewhere), in [0,100]^2,
+//     walls, up to t = 10
+//   - 2DCircularDambreak: a circular dam break (H = 2 in the disk of radius 25, 1 elsewhere, zb = -1) in
+//     [-100,100]^2, a wall on x = 100, Neumann on the 3 other sides, up to t = 20
+//   - 2DTiltedLake: a tilted lake, H = x+2 on a flat bottom zb = -1 in the unit square (3 segments per side) with
+//     walls: the free surface oscillates, up to t = 10
+//   - 2DVortex: a vortex transported at the velocity (1, 0) (the isentropic vortex of the gas dynamics with
+//     gamma = 2, g = 2, exact solution), zb = 0, in [-5,5]^2, Dirichlet (the exact solution, updated in time) on
+//     x = -5 and x = 5, Neumann on y = -5 and y = 5, up to t = 3
+//   - 2DCircleHump: a hump of water at rest in a circular basin, a wall (or Neumann: -bc 1), up to t = 5
+//   - 2DDambreakdrybedObstacle, 2DDambreakdrybed, 2DRunupSynolakis: the cases 1DDambreakdrybedObstacle (a dam
+//     break on a dry bed with an obstacle), 1DDambreakdrybed (a dam break on a dry bed, Ritter) and
+//     1DRunupSynolakis (a solitary wave on a plane beach) of freevol_swtopodm1d.edp in a channel (square, 1001 x 4,
+//     201 x 4, 192 x 4 segments), walls
+//   hydrostatic reconstruction for the topography; numflux = 2: HLLC (0: HLL, 1: Rusanov)
+//   scheme: fvscheme(..., eq="swtopodm") (1D: freevol_swtopodm1d.edp (meshL), 3D: freevol_swtopodm3d.edp (mesh3)),
+//   P1 unknowns (one value per vertex = the mean on its control volume), MUSCL (order 2) and Heun in time
+//   the plots: the ground (grey) and the water (blue) at the values of the control volumes (plotFreeVol2dDual)
+// options: none for the default case; case 2DCircleHump: -R (radius, 10), -h (size of the cells, 0.5), -x0 (center
+//          of the hump, 0), -bc (2: wall, or 1: Neumann); -nw: no plot
+
+real s0=clock();
+load "msh3"
+include "getARGV.idp"
+// cases: 2DHillyFlooding, 2DCircularDambreak, 2DTiltedLake, 2DVortex, 2DCircleHump, 2DDambreakdrybedObstacle,
+//        2DDambreakdrybed, 2DRunupSynolakis
+macro case() 2DCircularDambreak//
+include "swtopodm_cases_2D.idp"// the data of the case (the mesh, z0, h0, hu0, gr, Tf, labBC, ...)
+// plotFreeVol2dDual(Th, Thstar, H, zb, {options of plot}): the ground (grey) and the water (blue) on the control
+// volumes, see plotFreeVol.idp
+include "plotFreeVol.idp"
+plotFreeVolbb(bbsw)
+
+meshdual Thstar=builddualmesh(Th);// the dual mesh: the control volumes of the scheme (fvscheme finds it from the mesh Th of the unknowns)
+fespace VhK(Th,[P1,P1,P1,P1]);
+fespace Vh(Th,P1);
+VhK [H,Hu,Hv,zb]=[0,0,0,z0],[HBC,HuBC,HvBC,zbBC]=[0,0,0,0],[Hr,Hur,Hvr,zbr]=[0,0,0,0];
+VhK [Hp,Hup,Hvp,zbp];// for the Heun scheme
+[H,Hu,Hv,zb]=[max(h0,0.),(h0>0.)*hu0,0,z0];// no momentum at the dry vertices
+
+IFMACRO(case,2DVortex)
+     [H,Hu,Hv,zb]=[max(h0,0.),max(h0,0.)*uxexact(0.),max(h0,0.)*uyexact(0.),z0];
+ENDIFMACRO
+
+// the ground and the water at t = 0
+plotFreeVol2dDual(Th,Thstar,H,zb,{cmm="H+zb at t=0 (" + Thstar.ncv + " control volumes)" + " | p0=element",wait=0,value=0})
+
+real[int] params=[gr];//sets the value of gravity
+fvscheme FV([H,Hu,Hv,zb],order=2,eq="swtopodm",labelBC=labBC,limiter=1,numflux=2,parameters=params);
+
+real t = 0, dt, dtsub, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    IFMACRO(case,2DVortex)
+    // time dependent boundary values: the exact solution at the vertices of the boundary edges
+    for (int ib=0; ib<Th.nbe; ++ib) {
+      int kib=Th.be(ib).Element;           // the triangle of the boundary edge
+      int ee, iib=Th.be(ib).whoinElement;  // the edge in this triangle
+      if (Th[kib].adj((ee=iib)) != kib) continue;// an internal border: not on the boundary
+      int jv=Th.be(ib)[0];
+      x=Th(jv).x;
+      y=Th(jv).y;
+      HBC[][4*jv]=rhoexact(t);
+      HBC[][4*jv+1]=rhoexact(t)*uxexact(t);
+      HBC[][4*jv+2]=rhoexact(t)*uyexact(t);
+      HBC[][4*jv+3]=0.;
+    }
+    ENDIFMACRO
+    dtsub = fluxupdate(FV, [H,Hu,Hv,zb], [Hr,Hur,Hvr,zbr], [HBC,HuBC,HvBC,zbBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plotFreeVol2dDual(Th,Thstar,H,zb,{cmm="Solution at t="+t+", dt="+dt + " | p0=element",wait=0,value=0})
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

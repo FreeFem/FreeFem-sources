@@ -1,0 +1,42 @@
+// advection in 2D (mesh) by finite volumes on the dual mesh of F. Bouchut: u_t + div(V u) = 0 on the disk of center
+//   (0.5, 0.5) and radius 0.5, V = (-(y-0.5), x-0.5), up to t = 1
+//   data: a Gaussian centered at (0.3, 0.5), rotated around the center of the disk (angular velocity 1); Neumann on
+//   the boundary
+//   the dual mesh of F. Bouchut (the centers of the inscribed circles of the triangles): meshdual Thstar =
+//   builddualmesh(Th), one control volume per vertex
+//   scheme: fvscheme(..., eq="advectiondm") (fvscheme finds the dual mesh Thstar of Th), P1 unknown (one value per
+//   control volume), MUSCL (order 2) and Heun in time
+//   at the end: the mass on the control volumes, int2d(Thstar) of u (and its change), the max of u and the L2 error
+//   on the control volumes with respect to the exact solution
+// options: -n (segments on the circle, 100), -order (2 or 1), -nw: no plot
+include "getARGV.idp"
+int n = getARGV("-n", 100), order = getARGV("-order", 2);
+real xc=.5, yc = .5, R=.5;
+border C(t=0,2.*pi) { x=xc+R*cos(t); y=yc+R*sin(t); label = 1;}
+mesh Th = buildmesh(C(n));
+meshdual Thstar = builddualmesh(Th);// the control volumes of the scheme
+fespace Vh(Th,P1);
+fespace Phstar(Thstar,P0);
+Phstar ustar;                             // u on the control volumes (ustar = u): plots, mass int2d(Thstar)(ustar) = sum |C_i| u_i
+func u0 = exp(-((x-0.3)^2+(y-0.5)^2)/0.01);
+Vh u = u0, up, ur = 0, uBC = 0;
+Vh V1 = -(y-0.5), V2 = x-0.5;              // rotation around the center (2 components in 2D)
+int[int] labBC = [1,1];               // 1: Neumann
+fvscheme FV([V1,V2], eq="advectiondm", labelBC=labBC, numflux=2, order=order);// the scheme on the dual mesh Thstar of Th (found by fvscheme)
+ustar = u;
+real mass0 = int2d(Thstar)(ustar);
+real t = 0, dt, dtsub, CFL = 0.9, Tf = 1.;
+real dtplot = .1, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(ustar, cmm="2D dual: initial data (" + Thstar.ncv + " control volumes)", fill=1, value=1, wait=1);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  up[] = u[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [u], [ur], [uBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    u[] -= dt*ur[];
+    if (l == 1) t += dt;
+    if (l == 2) { u[] += up[]; u[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {ustar = u; plot(ustar, cmm="2D dual: solution at t = " + t + " (" + Thstar.ncv + " control volumes)", fill=1, value=1, wait=0); tplot = min(tplot + dtplot, Tf);}
+}

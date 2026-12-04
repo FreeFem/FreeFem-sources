@@ -1,0 +1,55 @@
+// isentropic gas dynamics in 3D (mesh3) by finite volumes on the median dual mesh:
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, p = kappa rho^gamma
+//   gamma = 1.4, kappa = 1 (parameters=[gamma,kappa]), walls on the 6 faces
+//   data: the same cases as freevol_igd3d.edp (P0 unknowns) (macro case, here 3DBall; the data of the cases:
+//   igddm_cases_3D.idp, included after macro case()):
+//   - 3DBall: a ball of dense gas (rho = 2 in the ball of radius 0.5, 1 outside, at rest) in the box [-1,1]^3 (10
+//     segments per side), up to t = 0.3
+//   - 3DShockTube: the shock tube of freevol_igddm1d.edp in the bar [0,1]x[0,0.02]^2 (200 segments), up to
+//     t = 0.15 (compare with the exact solution of freevol_igddm1d.edp)
+//   scheme: P1 unknowns (one control volume by vertex); the same command fvscheme as in 1D and 2D, eq="igddm", with
+//   the dual mesh built in the script (meshdual3): the dimension is given by the mesh of [rho,rhou,rhov,rhow];
+//   MUSCL (order 2) and Heun in time
+//   plots on the dual mesh (as freevol_advection_dual/freevol_advectiondm3d.edp): plot(w), w = rho in Phstar (P0 on
+//   Thstar), the control volumes colored on the boundary; F1: cutting plane (the cut control volumes), m: edges of
+//   the control volumes
+// options: none (the case: macro case() in the script), -nw: no plot
+load "msh3"
+include "getARGV.idp"
+// cases: 3DBall, 3DShockTube
+macro case() 3DBall//
+include "igddm_cases_3D.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, rhou0, rhov0, rhow0, Tf, labBC, ...)
+meshdual3 Thstar = builddualmesh(Th);// the dual mesh: the control volumes of the scheme (fvscheme finds it from the mesh Th of the unknowns)
+fespace VhK(Th,[P1,P1,P1,P1]);
+fespace Vh(Th,P1);
+fespace Phstar(Thstar, P0);                // the plots on the control volumes
+VhK [H,Hu,Hv,Hw]=[rho0,rhou0,rhov0,rhow0],[HBC,HuBC,HvBC,HwBC]=[0,0,0,0],[Hr,Hur,Hvr,Hwr]=[0,0,0,0];
+VhK [Hp,Hup,Hvp,Hwp];// for the Heun scheme
+{
+  Vh rho = H;
+  { Phstar w = rho; plot(w, cmm="rho at t=0"+" (F1: cut, m: edges)", value=1, wait=0); }
+}
+
+real[int] params=[gamma,kappa];
+fvscheme FV([H,Hu,Hv,Hw],order=2,eq="igddm",labelBC=labBC,limiter=1,numflux=2,parameters=params);
+
+real t = 0, dt, dtsub, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu,Hv,Hw], [Hr,Hur,Hvr,Hwr], [HBC,HuBC,HvBC,HwBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    {
+      Vh rho = H;
+      { Phstar w = rho; plot(w, cmm="rho at t="+t+" (F1: cut, m: edges)", value=1, wait=0); }
+    }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
