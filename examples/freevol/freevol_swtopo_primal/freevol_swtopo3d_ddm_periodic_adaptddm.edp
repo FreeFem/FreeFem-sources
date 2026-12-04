@@ -37,7 +37,6 @@ include "macro_ddm.idp"// additional DDM functions
 include "getARGV.idp"
 // cases: 3DPeriodicLakeAtRest, 3DPeriodicHump
 macro case() 3DPeriodicHump//
-macro NpxPeriodic()16// EOM the default of the option -n (finer than in the sequential version: the band of process 0)
 include "swtopo_cases_3D.idp"// the data of the case (the mesh Th, z0, h0, hu0, gr, Tf, labBC, ...)
 bool adapt = getARGV("-adapt", 1);
 string name = adapt ? "3D adapted" : "3D fixed";
@@ -84,8 +83,7 @@ plot(eta, cmm=name + " periodic: H+zb at t = 0 | ddmborder=0", wait=1, comm=mpiC
 int it;
 for (it = 0; t < Tf - 1e-10; it++) {
   if (adapt && it > 0 && it % nadapt == 0) {
-    Ph hh = H;                             // H alone (H[] is the array of the 5 components)
-    mesh3 ThNew = parmmg3d(Th, hh, err=erru, hmin=hmin, hmax=hmax, requiredTriangle=labPeriodic,
+    mesh3 ThNew = parmmg3d(Th, H, err=erru, hmin=hmin, hmax=hmax, requiredTriangle=labPeriodic,
                            owned=Dunity[], periodic=labPeriodic, periodicLayers=order, nobalancing=1);
     DmeshReconstruct(ThNew);
     real[int] HNew(1), HBCNew(1);

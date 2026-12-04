@@ -25,17 +25,18 @@ TESTS_ENVIRONMENT = TEST_FFPP=$(TEST_FFPP) FLAGS_FFPP=-nw LIST_CONDITIONAL="$(LI
 
 all-local: all.edp freefem++.pref
 
-# the sequential examples of FreeVol on the dual mesh (make check), the advection ones in freevol_advection_dual/;
+# the sequential examples of FreeVol on the dual mesh (make check), the advection ones in freevol_advection_dual/, the
+# shallow water ones in freevol_swtopo_dual/;
 # the parallel examples *_ddm.edp are run with ff-mpirun (not in make check); the long ones are shortened by a line
 # // PARAM -Tf ... (bin/test-driver-ff)
 TESTS = freevol_advection_dual/freevol_advectiondm1d.edp \
 	freevol_advection_dual/freevol_advectiondm1d_periodic_adapt.edp \
 	freevol_advection_dual/freevol_advectiondm2d.edp \
 	freevol_advection_dual/freevol_advectiondm2d_periodic_adapt.edp \
-	freevol_advectiondm3d.edp \
-	freevol_advectiondm3d_periodic.edp \
-	freevol_advectiondmS.edp \
-	freevol_advectiondmS_periodic.edp \
+	freevol_advection_dual/freevol_advectiondm3d.edp \
+	freevol_advection_dual/freevol_advectiondm3d_periodic_adapt.edp \
+	freevol_advection_dual/freevol_advectiondmS.edp \
+	freevol_advection_dual/freevol_advectiondmS_periodic_adapt.edp \
 	freevol_eulerdm.edp \
 	freevol_eulerdm2d_periodic.edp \
 	freevol_eulerdm1d.edp \
@@ -51,16 +52,14 @@ TESTS = freevol_advection_dual/freevol_advectiondm1d.edp \
 	freevol_igddm3d.edp \
 	freevol_igddm3d_periodic.edp \
 	freevol_igddmS_periodic.edp \
-	freevol_swtopodm.edp \
-	freevol_swtopodm2d_periodic.edp \
-	freevol_swtopodm2d_adapt.edp \
-	freevol_swtopodm1d.edp \
-	freevol_swtopodm1d_periodic.edp \
-	freevol_swtopodm1d_adapt.edp \
-	freevol_swtopodm3d.edp \
-	freevol_swtopodm3d_periodic.edp \
-	freevol_swtopodmS.edp \
-	freevol_swtopodmS_periodic.edp \
+	freevol_swtopo_dual/freevol_swtopodm1d.edp \
+	freevol_swtopo_dual/freevol_swtopodm1d_periodic_adapt.edp \
+	freevol_swtopo_dual/freevol_swtopodm2d.edp \
+	freevol_swtopo_dual/freevol_swtopodm2d_periodic_adapt.edp \
+	freevol_swtopo_dual/freevol_swtopodm3d.edp \
+	freevol_swtopo_dual/freevol_swtopodm3d_periodic_adapt.edp \
+	freevol_swtopo_dual/freevol_swtopodmS.edp \
+	freevol_swtopo_dual/freevol_swtopodmS_periodic_adapt.edp \
 	test_P0dual.edp \
 	test_P0dualS.edp \
 	test_meshD.edp \
@@ -68,7 +67,7 @@ TESTS = freevol_advection_dual/freevol_advectiondm1d.edp \
 
 LIST_CONDITIONAL = $(TESTS)
 
-EXTRA_DIST = *.edp freevol_advection_dual/*.edp all.edp
+EXTRA_DIST = *.edp freevol_advection_dual/*.edp freevol_swtopo_dual/*.edp freevol_swtopo_dual/*.idp all.edp
 
 all.edp: Makefile
 	(echo "NoGraphicWindow=true;NoUseOfWait=true;int verbosityy=verbosity;int MEM1234=storageused();"; \

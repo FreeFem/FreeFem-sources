@@ -11,5 +11,6 @@ remapP1(Tho, uo[], Th, u[]) : conservative transfer of the P1 unknowns of
   each component corrected by the same value on all of them (the 2
   discrete surfaces have different areas): the mass is exact and H + zb
   stays constant (a lake at rest stays at rest). For a P1 finite element
-  (int u conserved): remapP1FE. In parallel (2D, distributed meshes):
+  (int u conserved): remapP1FE. Several fields between the same meshes:
+  remapP1Build, remapP1Apply, remapP1Free. In parallel (distributed meshes):
   remapP1ddm.

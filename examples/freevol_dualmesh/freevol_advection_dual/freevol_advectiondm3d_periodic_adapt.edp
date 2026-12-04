@@ -1,0 +1,75 @@
+// advection in 3D (mesh3) by finite volumes on the median dual mesh, periodic, with mesh adaptation: u_t + div(V u) = 0
+//   in the unit cube, V = (1, 0.5, 0.25), up to t = Tf (the adaptive version of
+//   extra/freevol_advectiondm3d_periodic.edp)
+//   data: a periodic Gaussian
+//   P1 unknown (one value per control volume); periodic in x, y and z: fvscheme(..., periodic=[[1,x,z],[3,x,z],
+//   [2,y,z],[4,y,z],[5,x,y],[6,x,y]]): the control volumes of linked vertices (2, 4 or 8 at the corners) form a
+//   single control volume
+//   scheme: fvscheme(..., eq="advectiondm"), MUSCL (order 2) and Heun in time
+//   adaptation (every nadapt iterations): Th = mmg3d(Th, u, ..., periodic=[1, 3, 2, 4, 5, 6]) (the 2 sides of each
+//   pair remeshed in the same way), Thstar = builddualmesh(Th) (fvscheme rebuilds itself), u transferred by remapP1
+//   (limited affine reconstruction on the old control volumes, integrated exactly on the new ones: sum |C_i| u_i
+//   conserved, no new extremum), the velocity [V1,V2,V3] and uBC by remapP1 in the same way
+//   at the end: the mass (int3d(Thstar) of u on the control volumes) and the L2 error with respect to the exact
+//   solution
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 10), -nadapt (20), -err (0.05), -hmin (0.06),
+//          -hmax (0.1), -Tf (1), -order (2 or 1), -nw: no plot
+load "msh3"
+load "mmg"
+include "getARGV.idp"
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "3D dual adapted" : "3D dual fixed";
+int n = getARGV("-n", 10), order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.05), hmin = getARGV("-hmin", 0.06), hmax = getARGV("-hmax", 0.1);
+real Tf = getARGV("-Tf", 1.);
+int[int] labPeriodic = [1, 3, 2, 4, 5, 6];// the pairs of periodic sides for mmg3d(..., periodic=)
+// the periodic initial data (the Gaussian and its neighboring images)
+func real gp(real xx, real yy, real zz) {
+  real s = 0;
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++)
+    s += exp(-((xx-0.5-i)^2+(yy-0.5-j)^2+(zz-0.5-k)^2)/0.03);
+  return s;
+}
+mesh3 Th = cube(n, n, n);                  // labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+meshdual3 Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes of the scheme
+fespace Phstar(Thstar, P0);                // u on the control volumes (w = u: exact, one value per control volume)
+fespace Vh(Th, P1);
+Vh u = gp(x, y, z), up, ur = 0, uBC = 0;
+Vh V1 = 1, V2 = 0.5, V3 = 0.25;            // constant P1 velocity
+int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];   // no effect on the periodic boundaries
+fvscheme FV([V1,V2,V3], eq="advectiondm", labelBC=labBC, numflux=2, order=order,
+            periodic=[[1,x,z],[3,x,z],[2,y,z],[4,y,z],[5,x,y],[6,x,y]]);
+Phstar w = u;                              // u on the control volumes (w = u: exact)
+real mass0 = int3d(Thstar)(w), mass1; // the mass sum |C_i| u_i
+real t = 0, dt, dtsub, CFL = 0.9;
+real dtplot = Tf/10, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+{ Phstar ws = u; plot(ws, cmm=name + " periodic: initial data (" + Thstar.ncv + " control volumes)", wait=1); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to u
+    mesh3 Tho = Th;                          // the old mesh and the old values
+    fespace Vho(Tho, P1);
+    Vho uo = u, V1o = V1, V2o = V2, V3o = V3, uBCo = uBC;
+    Th = mmg3d(Th, u, err=erru, hmin=hmin, hmax=hmax, periodic=labPeriodic, verbose=-1);
+    Thstar = builddualmesh(Th);              // the dual of the new mesh: fvscheme finds it
+    u = 0; V1 = 0; V2 = 0; V3 = 0; uBC = 0;  // on the new mesh
+    int Rmap = 0;
+    remapP1Build(Tho, Th, Rmap);             // the geometry once: the intersections of the old and new pieces
+    remapP1Apply(Rmap, uo[], u[]);           // the exact average of the limited affine reconstruction
+    remapP1Apply(Rmap, V1o[], V1[]);
+    remapP1Apply(Rmap, V2o[], V2[]);
+    remapP1Apply(Rmap, V3o[], V3[]);
+    remapP1Apply(Rmap, uBCo[], uBC[]);
+    remapP1Free(Rmap);
+    ur = 0; up = 0;
+  }
+  up[] = u[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [u], [ur], [uBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    u[] -= dt*ur[];
+    if (l == 1) t += dt;
+    if (l == 2) { u[] += up[]; u[] *= .5; }
+  }
+  if (t > tplot - 1e-10) { { Phstar ws = u; plot(ws, cmm=name + " periodic: solution at t = " + t + " (" + Thstar.ncv + " control volumes)", wait=0); } tplot = min(tplot + dtplot, Tf); }
+}

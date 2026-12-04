@@ -1433,6 +1433,48 @@ bool DualPlotP0_S(PlotStream &theplot, const MeshS *th, const KN_< double > &w, 
   theplot << 65L << imesh << u;
   return true;
 }
+// plot([w1,w2,w3]) with w1, w2, w3 in fespace Wstar(Thstar, P0), Thstar a meshdual3 (what = 7) or a meshdualS
+// (what = 9): one arrow by control volume, at its vertex of the primal mesh: sent as the vector field of the primal
+// mesh (number imesh) with, at each vertex of each element, the value of its control volume; false if th is not the
+// mesh of the control volumes of a dual mesh or the w are not P0 on it
+template< class M, class DM >
+static bool DualPlotVecN(PlotStream &theplot, long what, const M *th, const M *pp, DM *pdm, const KN_< double > &w1,
+                         const KN_< double > &w2, const KN_< double > &w3, long imesh) {
+  typedef typename M::RdHat RdHat;
+  const int nve = M::Element::nv;
+  if (w2.N( ) != th->nt || w3.N( ) != th->nt) return false;
+  KNM< double > u(3, pdm->nv);
+  u = 0.;
+  for (long k = 0; k < th->nt; ++k) {
+    int i = (*th)[k].lab - 1;
+    u(0, i) = w1[k]; u(1, i) = w2[k]; u(2, i) = w3[k];
+  }
+  KN< RdHat > Psub(nve);// the vertices of the reference element: the arrows at the vertices (one by vertex in ffglut)
+  KN< int > Ksub(nve);
+  for (int l = 0; l < nve; ++l) {
+    Psub[l] = RdHat( );
+    if (l) Psub[l][l - 1] = 1.;
+    Ksub[l] = l;
+  }
+  KNM< double > V(3, nve*pp->nt);// the 3 components of each value together (as Send3d, SendS)
+  for (int k = 0, j = 0; k < pp->nt; ++k)
+    for (int l = 0; l < nve; ++l, ++j) {
+      int iv = (*pp)(k, l);
+      for (int c = 0; c < 3; ++c) V(c, j) = u(c, iv);
+    }
+  theplot << what << imesh << Psub << Ksub << (KN_< double > &)V;
+  return true;
+}
+bool DualPlotVec_3(PlotStream &theplot, const Mesh3 *th, const KN_< double > &w1, const KN_< double > &w2,
+                   const KN_< double > &w3, long imesh) {
+  const Mesh3 *pp = DualSub3Primal(th, w1.N( ));
+  return pp && DualPlotVecN(theplot, 7L, th, pp, DualSubs3[th], w1, w2, w3, imesh);
+}
+bool DualPlotVec_S(PlotStream &theplot, const MeshS *th, const KN_< double > &w1, const KN_< double > &w2,
+                   const KN_< double > &w3, long imesh) {
+  const MeshS *pp = DualSubSPrimal(th, w1.N( ));
+  return pp && DualPlotVecN(theplot, 9L, th, pp, DualSubsS[th], w1, w2, w3, imesh);
+}
 
 void Load_Init_fvdualmesh () {
     if (verbosity && !mpirank) cout << "fvdualmesh ";// a kernel module: its name in the line " Load: lg_fem ..." (lg.ypp)

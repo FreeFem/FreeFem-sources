@@ -158,6 +158,33 @@ int PMMG_pParMesh_to_ffmesh(const PMMG_pParMesh& mesh, Mesh3 *&T_TH3, bool distr
 // processes have no periodic boundary. The layers are counted across the processes: the marks of the interface
 // vertices (the vertices of the faces -111111 between the processes, matched by their coordinates) are exchanged.
 // The node communicators of ParMmg are no more valid after the move (neighbors=: the neighbours before the move).
+// owned= given P1 (one value per vertex: the partition of unity A.D of a P1, overlap >= 1): the P0 ownership of the
+// cells, a cell owned by the owner of its vertex of smallest coordinates (x, then y, then z): the same choice on all the
+// processes (no local numbering); the owner of a vertex has all the cells around it in its local mesh, so each cell is
+// owned exactly once: checked (the owned measures and the measures of the P1 partition, summed over the processes)
+template< class M >
+static void OwnedFromP1(const M &Th, const KN< double > &D, KN< double > &own, MPI_Comm comm, const char *name) {
+  const int nvk = M::Element::nv;
+  own.resize(Th.nt);
+  double loc[2] = {0, 0}, glo[2] = {0, 0};
+  for (int k = 0; k < Th.nt; ++k) {
+    int lmin = 0;
+    for (int l = 1; l < nvk; ++l) {
+      const R3 P = Th[k][l], Q = Th[k][lmin];
+      if (P.x < Q.x || (P.x == Q.x && (P.y < Q.y || (P.y == Q.y && P.z < Q.z)))) lmin = l;
+    }
+    own[k] = fabs(D[Th(k, lmin)]) > 0.5 ? 1. : 0.;
+    const double a = Th[k].mesure( );
+    loc[0] += own[k]*a;
+    for (int l = 0; l < nvk; ++l) loc[1] += D[Th(k, l)]*a/nvk;
+  }
+  MPI_Allreduce(loc, glo, 2, MPI_DOUBLE, MPI_SUM, comm);
+  if (fabs(glo[0] - glo[1]) > 1e-8*max(glo[1], 1e-300)) {
+    std::string e = std::string(name) + ": owned= (P1): the owned cells do not cover the domain once (overlap >= 1 needed)";
+    ExecError(e.c_str( ));
+  }
+}
+
 namespace ParMmgPeriodic {
 typedef std::array< double, 3 > XYZ;
 static const int fv[4][3] = {{3, 2, 1}, {0, 2, 3}, {3, 1, 0}, {0, 1, 2}};// the face opposite to each vertex (outward)
@@ -597,7 +624,7 @@ basicAC_F0::name_and_type parmmg_Op::name_param[] = {
 {"err"               , &typeid(double)},/*!< [val], parmmg3d(Th, u, ...): the error of the metric of the solutions (0.01) */
 {"aniso"             , &typeid(bool)},/*!< [0/1], parmmg3d(Th, u, ...): an anisotropic metric */
 {"normalization"     , &typeid(bool)},/*!< [1/0], parmmg3d(Th, u, ...): the error relative to the global max|u| */
-{"owned"             , &typeid(KN< double > *)}/*!< P0 on Th (the partition of unity): Th with overlap, the part > 0.5 adapted (distributed mode, no nodeCommunicators=) */
+{"owned"             , &typeid(KN< double > *)}/*!< P0 or P1 on Th (the partition of unity A.D): Th with overlap, the owned part adapted (distributed mode, no nodeCommunicators=) */
 };
 
 class parmmg_ff : public OneOperator {
@@ -630,7 +657,8 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
 
   MPI_Comm comm = pcomm ? *(MPI_Comm*)pcomm : MPI_COMM_WORLD;
 
-  // owned= (the P0 partition of unity, as adaptmeshddm): Th is the local mesh WITH overlap; the owned part (without
+  // owned= (the P0 or P1 partition of unity A.D, as adaptmeshddm; P1: OwnedFromP1): Th is the local mesh WITH
+  // overlap; the owned part (without
   // overlap, the interfaces -111111) and its node communicators are built here (as macro ParMmgCreateCommunicators of
   // macro_ddm.idp, without PETSc); the metric of the solutions is computed on the whole local mesh, then restricted
   Mesh3 &Th0 = *pTh;// the mesh given
@@ -639,8 +667,11 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
   KN< KN< long > > ownedComms;
   if (nargs[42]) {
     if (nargs[34]) ExecError("parmmg3d: owned= and nodeCommunicators= can not be given together");
-    const KN< double > &own = *GetAny< KN< double > * >((*nargs[42])(stack));
-    if (own.N( ) != Th0.nt) ExecError("parmmg3d: owned= must be P0 on Th (the partition of unity A.D)");
+    const KN< double > &own0 = *GetAny< KN< double > * >((*nargs[42])(stack));
+    if (own0.N( ) != Th0.nt && own0.N( ) != Th0.nv) ExecError("parmmg3d: owned= must be P0 or P1 on Th (the partition of unity A.D)");
+    KN< double > ownP0;// owned= P1: the owned tetrahedra
+    if (own0.N( ) != Th0.nt) OwnedFromP1(Th0, own0, ownP0, comm, "parmmg3d");
+    const KN< double > &own = own0.N( ) == Th0.nt ? own0 : ownP0;
     ParMmgPeriodic::Arrays B;
     ParMmgPeriodic::OwnedPart3(Th0, own, B, vmapOwned);
     if (B.tlab.empty( )) ExecError("parmmg3d: owned= gives no tetrahedron on a process");
@@ -1002,8 +1033,8 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
 // parmmgs(Th, u [, v, ...], ...): parallel adaptation of a DISTRIBUTED surface mesh (meshS) by mmgs (ParMmg treats
 // only tetrahedral meshes); the same principle as the distributed mode of adaptmeshddm (adaptmesh_ddm.cpp)
 //   Th: the local mesh of each process WITHOUT overlap, the interfaces between the processes: boundary edges of
-//     label -111111 (trunc(Th, Dunity > 0.5, label = -111111)); or, with owned= (the P0 partition of unity, as
-//     adaptmeshddm), the local mesh WITH overlap: the owned part taken by the plugin (OwnedPart), the metric computed
+//     label -111111 (trunc(Th, Dunity > 0.5, label = -111111)); or, with owned= (the P0 or P1 partition of unity
+//     A.D, as adaptmeshddm), the local mesh WITH overlap: the owned part taken by the plugin (OwnedPart), the metric computed
 //     on the whole local mesh; u, v, ...: functions or expressions on Th
 //   the metric: as mmgs(Th, u, ...) (mshmetS.hpp, the hessian in the tangent planes, isotropic), the error relative to
 //     the global scale of each solution, the same size at an interface vertex on all its processes (the smallest)
@@ -1383,7 +1414,7 @@ basicAC_F0::name_and_type parmmgs_Op::name_param[] = {
 {"periodic"          , &typeid(KN<long>*)},/*!< [val], labels of the periodic boundaries: frozen, the cells near them on process 0 */
 {"periodicLayers"    , &typeid(long)},/*!< [n], with periodic=: the number of layers of cells kept on process 0 (the overlap, 2) */
 {"angle"             , &typeid(bool)},/*!< [0/1], the angle detection (ridges) of mmgs (0: off) */
-{"owned"             , &typeid(KN< double > *)}/*!< P0 on Th (the partition of unity): Th with overlap, the part > 0.5 adapted */
+{"owned"             , &typeid(KN< double > *)}/*!< P0 or P1 on Th (the partition of unity A.D): Th with overlap, the owned part adapted */
 };
 class parmmgs_ff : public OneOperator {
  public:
@@ -1426,8 +1457,11 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
   }
   std::vector< int > vmap;// owned=: the vertex of Th -> the vertex of the owned part (-1: not in it)
   if (nargs[15]) {
-    const KN< double > &own = *GetAny< KN< double > * >((*nargs[15])(stack));
-    if (own.N( ) != Th.nt) ExecError("parmmgs: owned= must be P0 on Th (the partition of unity A.D)");
+    const KN< double > &own0 = *GetAny< KN< double > * >((*nargs[15])(stack));
+    if (own0.N( ) != Th.nt && own0.N( ) != Th.nv) ExecError("parmmgs: owned= must be P0 or P1 on Th (the partition of unity A.D)");
+    KN< double > ownP0;// owned= P1: the owned triangles
+    if (own0.N( ) != Th.nt) OwnedFromP1(Th, own0, ownP0, comm, "parmmgs");
+    const KN< double > &own = own0.N( ) == Th.nt ? own0 : ownP0;
     OwnedPart(P, own, vmap);
   }
   {// the interfaces (-111111 on the boundary of the part): frozen (labi); the edges -111111 inside the part (left by

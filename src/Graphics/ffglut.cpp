@@ -909,6 +909,32 @@ void Plot(const MeshS & Th,bool fill,bool plotmesh,bool plotborder, ThePlot & pl
             glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
             glHint(GL_LINE_SMOOTH_HINT,GL_NICEST);
             glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);
+            //  triangles of negative labels (the control volumes of a dual mesh, plotFreeVol2dDual: a fan of triangles
+            //  of label -(control volume + 1) each): only the edges between two different labels and the border, in
+            //  black (the edges inside a control volume are not drawn)
+            bool cvedges=false;
+            for (int i=0;i<Th.nt && !cvedges;i++) cvedges = Th[i].lab<0;
+            if(cvedges)
+            {
+                plot.color(1);
+                glBegin(GL_LINES);
+                for (int i=0;i<Th.nt;i++)
+                {
+                    const MeshS::Element  & K(Th[i]);
+                    for (int l=0;l<3;l++)
+                    {
+                        int ll=l, k=Th.ElementAdj(i,ll);
+                        if(k>=0 && k!=i && Th[k].lab==K.lab) continue;// inside a control volume
+                        if(k>i) continue;// an edge between two control volumes: drawn once
+                        const MeshS::Vertex & A=K[(l+1)%3], & B=K[(l+2)%3];
+                        glVertex3d(A.x,A.y,A.z);
+                        glVertex3d(B.x,B.y,B.z);
+                    }
+                }
+                glEnd();
+            }
+            else
+            {
             glBegin(GL_TRIANGLES);
             for (int i=0;i<Th.nt;i++)
             {
@@ -921,6 +947,7 @@ void Plot(const MeshS & Th,bool fill,bool plotmesh,bool plotborder, ThePlot & pl
             }
 
             glEnd();
+            }
             glPopAttrib();
             glEndList();  // fin de la list
         }
@@ -1205,6 +1232,27 @@ void OnePlotMeshD::Draw(OneWindow *win)
     if(val.N()) DataRange(plot,fmn,fmx);
     //  the height of the control volume i (elevation: the value, otherwise 0)
     #define ZD(i) (elev ? val[i] : 0.)
+    //  cmm: ddmborder=0: the control volumes cut by an interface of the ddm (a side on the border of label -111111
+    //  of the local mesh) not drawn: the whole control volume is in the local mesh of another process (overlap),
+    //  otherwise its fill hides the edges of this one
+    vector<bool> cut(ncv,false);
+    if(!plot.ddmborder)
+    {
+        set<pair<int,int> > ddmside;
+        for(int k=0;k<belab.N();++k)
+            if((int) belab[k]==-111111)
+            {
+                int a=(int) be[2*k], b=(int) be[2*k+1];
+                ddmside.insert(make_pair(min(a,b),max(a,b)));
+            }
+        if(ddmside.size())
+            for(int i=0;i<ncv;++i)
+                for(int j=first[i];j<first[i+1] && !cut[i];++j)
+                {
+                    int a=(int) cv[j], b=(int) cv[j+1<first[i+1] ? j+1 : first[i]];
+                    cut[i] = ddmside.count(make_pair(min(a,b),max(a,b)))>0;
+                }
+    }
     if(elev) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     glDisable(GL_TEXTURE_1D);
     if(val.N())
@@ -1215,6 +1263,7 @@ void OnePlotMeshD::Draw(OneWindow *win)
         glPolygonOffset(1.,1.);
         for(int i=0;i<ncv;++i)
         {
+            if(cut[i]) continue;
             R f=val[i];
             R2 C(cxy[2*i],cxy[2*i+1]);
             if(pretty)
@@ -1249,11 +1298,12 @@ void OnePlotMeshD::Draw(OneWindow *win)
         { // the walls between two control volumes with different values
             map<pair<int,int>,int> edge;// the edge (a,b) of the control volume
             for(int i=0;i<ncv;++i)
-                for(int j=first[i];j<first[i+1];++j)
-                {
-                    int a=(int) cv[j], b=(int) cv[j+1<first[i+1] ? j+1 : first[i]];
-                    edge[make_pair(a,b)]=i;
-                }
+                if(!cut[i])
+                    for(int j=first[i];j<first[i+1];++j)
+                    {
+                        int a=(int) cv[j], b=(int) cv[j+1<first[i+1] ? j+1 : first[i]];
+                        edge[make_pair(a,b)]=i;
+                    }
             for(map<pair<int,int>,int>::const_iterator e=edge.begin();e!=edge.end();++e)
             {
                 int a=e->first.first, b=e->first.second, i=e->second;
@@ -1289,6 +1339,7 @@ void OnePlotMeshD::Draw(OneWindow *win)
         else plot.color(1);
         for(int i=0;i<ncv;++i)
         {
+            if(cut[i]) continue;// ddmborder=0: drawn by another process
             glBegin(GL_LINE_LOOP);
             for(int j=first[i];j<first[i+1];++j)
             {
@@ -1305,6 +1356,7 @@ void OnePlotMeshD::Draw(OneWindow *win)
         glBegin(GL_LINES);
         for(int k=0;k<belab.N();++k)
         {
+            if(!plot.ddmborder && (int) belab[k]==-111111) continue;// an interface of the ddm (cmm: ddmborder=0)
             plot.color(1+abs((int) belab[k]));
             R2 A=V((int) be[2*k]), B=V((int) be[2*k+1]);
             glVertex3d(A.x,A.y,0.);
@@ -1340,6 +1392,7 @@ bool OnePlotMeshD::Probe(const R3 & P,R & v,R3 & vec,int & ncomp)
 OnePlotMeshD3::OnePlotMeshD3(const Mesh3 *T,long w,PlotStream & f)
 : OnePlot(w,3,0),Th(T)
 {
+    isoshown=false;
     if(w==63)
     {
         f >> val;
@@ -1349,6 +1402,221 @@ OnePlotMeshD3::OnePlotMeshD3(const Mesh3 *T,long w,PlotStream & f)
     }
     Pmin=Th->Pmin;
     Pmax=Th->Pmax;
+}
+
+void OnePlotMeshD3::DrawIsoDual(OneWindow *win,R fmn,R fmx)
+{ //  the isosurfaces of the values constant on the control volumes (key s): for each iso value c, the faces between
+  //  2 neighbouring control volumes i, j whose values are on both sides of c; in a tetrahedron, the face of the edge
+  //  [i,j] is (middle of [i,j], centroid of the face (i,j,k), centroid of the tetrahedron, centroid of the face
+  //  (i,j,l)): the isosurfaces are made of facets of the dual mesh (the 3d view of the steps of the finite volumes);
+  //  the faces of all the pieces of the plot (the processes), those of the overlap once; as the isosurfaces of a P1
+  //  (OnePlotFE3::DrawIsoSurfaces): translucent (pretty), drawn one after the other from the innermost (the inner
+  //  ones more opaque), a soft light, the normals oriented to the increasing values (the facets not seen as planes)
+    ThePlot & plot=*win->theplot;
+    const bool pretty=win->PrettyOn();
+    //  the iso values: given (viso=), else N/5 values in the range (pretty), else between the values of the bands
+    vector<R> vals;
+    int N=plot.Viso.N();
+    if(plot.pViso) for(int i=0;i<N;++i) vals.push_back(plot.Viso[i]);
+    else if(pretty) { int ns=max(1,N/5); for(int k=0;k<ns;++k) vals.push_back(fmn+(k+0.5)*(fmx-fmn)/ns); }
+    else
+    {
+        R d=(plot.Viso[N-1]-plot.Viso[0])/(N-1), a=plot.Viso[0]+d/2, b=plot.Viso[N-1]-d/2;
+        int ns=2*max(1,(N+4)/8);
+        for(int i=0;i<ns;++i) vals.push_back(a+(i+0.5)*(b-a)/ns);
+    }
+    if(vals.empty()) return;
+    //  the pieces of the plot and the size of the domain (the faces of the overlap found by their position)
+    vector<OnePlotMeshD3 *> pieces;
+    R3 Pmn(1e300,1e300,1e300), Pmx(-1e300,-1e300,-1e300);
+    R sv=0; long nv=0;
+    for (list<OnePlot *>::iterator p= plot.plots.begin();p != plot.plots.end(); ++p)
+        if(OnePlotMeshD3 *d=dynamic_cast<OnePlotMeshD3 *>(*p))
+            if(d->val.N())
+            {
+                pieces.push_back(d); Pmn=Minc(Pmn,d->Th->Pmin); Pmx=Maxc(Pmx,d->Th->Pmax);
+                for(int i=0;i<d->val.N();++i) sv+=d->val[i];
+                nv+=d->val.N();
+            }
+    for(size_t p=0;p<pieces.size();++p) { pieces[p]->isovals=vals; pieces[p]->isoshown=true; }
+    const R eps=1e-9*max((Pmx-Pmn).norme(),1e-300);
+    //  the order: the farthest from the mean value (the innermost isosurface of a bump) first
+    const R vref = nv ? sv/nv : 0.;
+    vector<int> order(vals.size());
+    for(size_t i=0;i<vals.size();++i) order[i]=i;
+    stable_sort(order.begin(),order.end(),[&](int a,int b){ return fabs(vals[a]-vref) > fabs(vals[b]-vref);});
+    win->setLighting();
+    glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+    const bool translucent = pretty && vals.size()>1;
+    if(translucent)
+    {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        //  a soft light without specular (as the isosurfaces of a P1): the facets not seen as planes
+        GLfloat amb[] = {0.6f,0.6f,0.6f,1.f}, dif[] = {0.45f,0.45f,0.45f,1.f}, spec[] = {0.f,0.f,0.f,1.f};
+        glLightfv(GL_LIGHT0,GL_AMBIENT,amb);
+        glLightfv(GL_LIGHT0,GL_DIFFUSE,dif);
+        glLightfv(GL_LIGHT0,GL_SPECULAR,spec);
+        glMaterialfv(GL_FRONT_AND_BACK,GL_SPECULAR,spec);
+    }
+    static const int ed[6][4]={{0,1,2,3},{0,2,1,3},{0,3,1,2},{1,2,0,3},{1,3,0,2},{2,3,0,1}};// edge (i,j), the 2 others
+    for(size_t io=0;io<order.size();++io)
+    {
+        const R c=vals[order[io]];
+        const float alpha = translucent ? float(0.8 - 0.5*io/max(order.size()-1.,1.)) : 1.f;
+        if(pretty)
+        {
+            float rgb[3];
+            ColormapRGB(win->cmapkind,(c-fmn)/(fmx-fmn),rgb);
+            glColor4f(rgb[0],rgb[1],rgb[2],alpha);
+        }
+        else plot.color(5+dichotomie(plot.Viso,c));
+        set< array<long long,6> > seen;
+        vector<R3> quads;// key m: the facets of this level (M, F1, G, F2), their edges drawn after
+        //  key m: the edges on the outermost isosurface only (drawn last; those of the inner ones, seen through the
+        //  translucent outer ones, would make the picture dark)
+        const bool meshlevel = plot.drawmeshes && io+1==order.size();
+        glBegin(GL_TRIANGLES);
+        for(size_t p=0;p<pieces.size();++p)
+        {
+            const Mesh3 & T=*pieces[p]->Th;
+            const KN<double> & v=pieces[p]->val;
+            for(int k=0;k<T.nt;++k)
+            {
+                R a4[4];
+                bool any=false, lo=false, hi=false;
+                for(int l=0;l<4;++l) { a4[l]=v[T(k,l)]; lo = lo || a4[l]<c; hi = hi || a4[l]>=c; }
+                any = lo && hi;
+                if(!any) continue;// c not crossed in this tetrahedron
+                R3 A[4]={T[k][0],T[k][1],T[k][2],T[k][3]};
+                R3 G=(A[0]+A[1]+A[2]+A[3])/4.;
+                for(int e=0;e<6;++e)
+                {
+                    int i=ed[e][0], j=ed[e][1];
+                    const int kk=ed[e][2], l=ed[e][3];
+                    if(a4[i]>a4[j]) swap(i,j);// a4[i] <= a4[j]: the normal from i to j (the increasing values)
+                    if(!(a4[i]<c && c<=a4[j])) continue;
+                    R3 M=(A[i]+A[j])*0.5, F1=(A[i]+A[j]+A[kk])/3., F2=(A[i]+A[j]+A[l])/3.;
+                    if(pieces.size()>1)
+                    { //  the overlap: the face once (the key: the centroid of the tetrahedron and the middle of the edge)
+                        array<long long,6> key={llround(G.x/eps),llround(G.y/eps),llround(G.z/eps),llround(M.x/eps),llround(M.y/eps),llround(M.z/eps)};
+                        if(!seen.insert(key).second) continue;
+                    }
+                    R3 Nf=R3(M,F1)^R3(M,G);
+                    if((Nf,R3(A[i],A[j]))<0) Nf=-Nf;
+                    Nf/=max(Nf.norme(),1e-300);
+                    glNormal3d(Nf.x,Nf.y,Nf.z);
+                    glVertex3d(M.x,M.y,M.z); glVertex3d(F1.x,F1.y,F1.z); glVertex3d(G.x,G.y,G.z);
+                    glVertex3d(M.x,M.y,M.z); glVertex3d(G.x,G.y,G.z); glVertex3d(F2.x,F2.y,F2.z);
+                    if(meshlevel) { quads.push_back(M); quads.push_back(F1); quads.push_back(G); quads.push_back(F2); }
+                }
+            }
+        }
+        glEnd();
+        if(meshlevel && quads.size())
+        { //  key m: the edges of the facets (the control volumes on the isosurface), not their diagonal, in a dark
+          //  shade of the color of the level
+            glDisable(GL_LIGHTING);
+            glLineWidth(kscreenscale);
+            if(pretty)
+            {
+                float rgb[3];
+                ColormapRGB(win->cmapkind,(c-fmn)/(fmx-fmn),rgb);
+                glColor4f(0.55f*rgb[0],0.55f*rgb[1],0.55f*rgb[2],0.8f);
+            }
+            else InkColor();
+            glBegin(GL_LINES);
+            for(size_t q=0;q<quads.size();q+=4)
+                for(int e=0;e<4;++e)
+                {
+                    const R3 &P=quads[q+e], &Q=quads[q+(e+1)%4];
+                    glVertex3d(P.x,P.y,P.z); glVertex3d(Q.x,Q.y,Q.z);
+                }
+            glEnd();
+            glEnable(GL_LIGHTING);
+        }
+    }
+    if(translucent)
+    {
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+    }
+    win->unsetLighting();
+}
+
+bool OnePlotMeshD3::ProbeRay(const R3 & A,const R3 & B,OneWindow *win,R3 & P,R & val)
+{ //  the first point of the segment [A,B] (from the eye) on an isosurface of the control volumes (as
+  //  OnePlotFE3::ProbeRay: the translucent isosurfaces are not in the depth buffer): the values of the control volumes
+  //  (all the pieces of the plot: the processes) sampled along the segment; the first jump across an iso value,
+  //  refined by dichotomy: the point of the facet, the iso value
+    if(!isoshown || isovals.empty()) return false;
+    ThePlot & plot=*win->theplot;
+    vector<OnePlotMeshD3 *> pieces;
+    R3 Pmn(1e300,1e300,1e300), Pmx(-1e300,-1e300,-1e300);
+    R hmin=1e300;
+    for (list<OnePlot *>::iterator p= plot.plots.begin();p != plot.plots.end(); ++p)
+        if(OnePlotMeshD3 *d=dynamic_cast<OnePlotMeshD3 *>(*p))
+            if(d->val.N())
+            {
+                R dummy; R3 vec; int nc;
+                if(!d->grid.built) d->Probe(d->Th->Pmin,dummy,vec,nc);// to build the grid
+                pieces.push_back(d); Pmn=Minc(Pmn,d->Th->Pmin); Pmx=Maxc(Pmx,d->Th->Pmax);
+                hmin=min(hmin,min(d->grid.h.x,min(d->grid.h.y,d->grid.h.z)));
+            }
+    if(pieces.empty()) return false;
+    auto value=[&](const R3 & Q,R & f) {
+        R3 vec; int nc;
+        for(size_t p=0;p<pieces.size();++p) if(pieces[p]->Probe(Q,f,vec,nc)) return true;
+        return false;
+    };
+    //  the segment in the bounding box of the domain
+    R t0=0,t1=1;
+    R a[3]={A.x,A.y,A.z}, d[3]={B.x-A.x,B.y-A.y,B.z-A.z};
+    R mn[3]={Pmn.x,Pmn.y,Pmn.z}, mx[3]={Pmx.x,Pmx.y,Pmx.z};
+    for(int k=0;k<3;++k)
+    {
+        if(fabs(d[k])<1e-300) { if(a[k]<mn[k] || a[k]>mx[k]) return false; continue;}
+        R ta=(mn[k]-a[k])/d[k], tb=(mx[k]-a[k])/d[k];
+        if(ta>tb) swap(ta,tb);
+        t0=max(t0,ta);
+        t1=min(t1,tb);
+    }
+    if(!(t1>t0)) return false;
+    R3 D=B-A;
+    int ns=min(4000,max(10,(int) ceil((t1-t0)*D.norme()/(0.25*hmin))));
+    #define FFINSIDE(Q) true// the isosurfaces are not clipped by the cut plane (as drawn)
+    R tp=0,fp=0;
+    bool okp=false;
+    for(int i=0;i<=ns;++i)
+    {
+        R t=t0+(t1-t0)*i/ns, f;
+        R3 Q=A+D*t;
+        bool ok = FFINSIDE(Q) && value(Q,f);
+        if(ok && okp && fp!=f)
+            for(size_t l=0;l<isovals.size();++l)
+            {
+                R v=isovals[l];
+                if((fp-v)*(f-v)<0 || f==v)
+                { // the jump between 2 control volumes: dichotomy on the position
+                    R ta=tp, tb=t, fa=fp;
+                    for(int it=0;it<30;++it)
+                    {
+                        R tm=(ta+tb)/2, fm;
+                        if(!value(A+D*tm,fm)) break;
+                        if((fa-v)*(fm-v)<=0 && fm!=fa) tb=tm; else ta=tm, fa=fm;
+                    }
+                    P=A+D*((ta+tb)/2);
+                    val=v;
+                    #undef FFINSIDE
+                    return true;
+                }
+            }
+        okp=ok;
+        tp=t;
+        fp=f;
+    }
+    return false;
 }
 
 bool OnePlotMeshD3::Probe(const R3 & P,R & v,R3 & vec,int & ncomp)
@@ -1426,13 +1694,33 @@ void OnePlotMeshD3::Draw(OneWindow *win)
     for (list<OnePlot *>::iterator p= plot.plots.begin();p != plot.plots.end(); ++p)
         withmesh = withmesh || (*p)->what==0;
     bool edges = !val.N() || plot.drawmeshes;// the edges: always without values, key m with values
+    bool iso = val.N() && win->isosurf;// key s: the isosurfaces of the control volumes, not the boundary
+    isoshown=iso;
     R3 N;
     R c=0;
-    bool cut=win->SetCutPlane(Th->Pmin,Th->Pmax,N,c);
+    bool cut=win->SetCutPlanePlot(N,c);
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_TEXTURE_1D);
     if(cut) glEnable(GL_CLIP_PLANE0);
-    if(val.N())
+    if(iso)
+    { //  the isosurfaces of all the pieces (the processes) by the first one: the faces of the overlap once; with the
+      //  cut plane, as the isosurfaces of a P1: the section first (opaque), then the isosurfaces not clipped (seen
+      //  whole with the section; translucent: they do not write the depth, the section drawn after would hide them)
+        bool first=true;
+        for (list<OnePlot *>::iterator p= plot.plots.begin();p != plot.plots.end(); ++p)
+            if(dynamic_cast<OnePlotMeshD3 *>(*p)) { first = *p==this; break; }
+        glDisable(GL_CLIP_PLANE0);
+        if(first)
+        {
+            if(cut)// the sections of all the pieces, before the isosurfaces
+                for (list<OnePlot *>::iterator p= plot.plots.begin();p != plot.plots.end(); ++p)
+                    if(OnePlotMeshD3 *d=dynamic_cast<OnePlotMeshD3 *>(*p)) d->DrawSection(win,N,c,fmn,fmx,plot.drawmeshes,withmesh);
+            DrawIsoDual(win,fmn,fmx);
+        }
+        edges=false;
+        cut=false;// the section already drawn
+    }
+    else if(val.N())
     { //  the boundary triangle (a0,a1,a2), centroid F: the piece of a0 is (a0, middle of a0a1, F, middle of a0a2)
         win->setLighting();
         glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
@@ -1441,6 +1729,7 @@ void OnePlotMeshD3::Draw(OneWindow *win)
         for(int b=0;b<T.nbe;++b)
         {
             const Mesh3::BorderElement & K=T.be(b);
+            if(!plot.ddmborder && K.lab==-111111) continue;// an interface of the ddm (cmm: ddmborder=0)
             R3 Q[3]={K[0],K[1],K[2]};
             R3 Nt=R3(Q[0],Q[1])^R3(Q[0],Q[2]);
             Nt/=max(Nt.norme(),1e-30);
@@ -1469,6 +1758,7 @@ void OnePlotMeshD3::Draw(OneWindow *win)
         for(int b=0;b<T.nbe;++b)
         {
             const Mesh3::BorderElement & K=T.be(b);
+            if(!plot.ddmborder && K.lab==-111111) continue;// an interface of the ddm (cmm: ddmborder=0)
             R3 Q[3]={K[0],K[1],K[2]};
             R3 F=(Q[0]+Q[1]+Q[2])/3.;
             for(int l=0;l<3;++l)
@@ -1512,6 +1802,17 @@ OnePlotMeshDS::OnePlotMeshDS(const MeshS *T,long w,PlotStream & f)
     nb=0;
     for(map< pair<long,long>, int >::const_iterator i=ne.begin();i!=ne.end();++i)
         if(i->second==1) { bedges[2*nb]=i->first.first; bedges[2*nb+1]=i->first.second; ++nb; }
+    //  the edges of the border which are interfaces of a ddm (the boundary elements of label -111111: not drawn with
+    //  cmm: ddmborder=0)
+    set< pair<long,long> > ddm;
+    for(int i=0;i<Th->nbBrdElmts();++i)
+        if(Th->be(i).lab==-111111)
+        {
+            long a=(*Th)(Th->be(i)[0]), b=(*Th)(Th->be(i)[1]);
+            ddm.insert(make_pair(min(a,b),max(a,b)));
+        }
+    bddm.resize(nb);
+    for(long b=0;b<nb;++b) bddm[b]=ddm.count(make_pair(min(bedges[2*b],bedges[2*b+1]),max(bedges[2*b],bedges[2*b+1])))>0;
 }
 
 void OnePlotMeshDS::Color(OneWindow *win,R f,R fmn,R fmx) const
@@ -1593,6 +1894,7 @@ void OnePlotMeshDS::Draw(OneWindow *win)
         }
         for(int b=0;b<bedges.N()/2;++b)
         {
+            if(!plot.ddmborder && bddm[b]) continue;// an interface of the ddm (cmm: ddmborder=0)
             R3 A=T(bedges[2*b]), B=T(bedges[2*b+1]);
             glVertex3d(A.x,A.y,A.z); glVertex3d(B.x,B.y,B.z);
         }
@@ -1600,6 +1902,37 @@ void OnePlotMeshDS::Draw(OneWindow *win)
         glLineWidth(kscreenscale);
     }
     ShowGlerror("OnePlotMeshDS::Draw");
+}
+
+static bool CutTria(const R3 P[3],const R d[3],const R f[3],R3 Q[2],R g[2]);// the section of a triangle (below)
+void OnePlotMeshDS::Section(R3 N,R c,vector<R3> & P,vector<R> & V) const
+{ //  the section of the surface by the plane (N,P) = c: in each triangle crossed, the pieces of its 3 control volumes
+  //  (a0, middle of a0a1, centroid F, middle of a0a2) cut as 2 triangles, the value of the control volume of a0
+    if(!val.N()) return;
+    const MeshS & T=*Th;
+    for(int k=0;k<T.nt;++k)
+    {
+        R3 Q[3]={T[k][0],T[k][1],T[k][2]};
+        int km=0;
+        for(int i=0;i<3;++i) km += ((N,Q[i])-c < 0);
+        if(km==0 || km==3) continue;// no intersection
+        R3 F=(Q[0]+Q[1]+Q[2])/3.;
+        for(int l=0;l<3;++l)
+        {
+            R3 A=Q[l], B=(Q[l]+Q[(l+1)%3])*0.5, C=(Q[l]+Q[(l+2)%3])*0.5;
+            R f=val[T(k,l)];
+            R3 Ts[2][3]={{A,B,F},{A,F,C}};
+            for(int t=0;t<2;++t)
+            {
+                R d[3], ff[3]={f,f,f}, g[2];
+                R3 Qc[2];
+                for(int i=0;i<3;++i) d[i]=(N,Ts[t][i])-c;
+                if(!CutTria(Ts[t],d,ff,Qc,g)) continue;
+                P.push_back(Qc[0]); P.push_back(Qc[1]);
+                V.push_back(f); V.push_back(f);
+            }
+        }
+    }
 }
 
 bool OnePlotMeshDS::Probe(const R3 & P,R & v,R3 & vec,int & ncomp)
@@ -1758,7 +2091,7 @@ void OnePlotMesh3::Draw(OneWindow *win)
     //  cut plane: the border is clipped, and the section of the elements is plotted
     R3 N;
     R c=0;
-    bool cut=win->SetCutPlane(Th->Pmin,Th->Pmax,N,c);
+    bool cut=win->SetCutPlanePlot(N,c);
     if(cut) glEnable(GL_CLIP_PLANE0);
     Plot(*Th,plot.fill,true,true,plot,gllists,oklist);
     glDisable(GL_CLIP_PLANE0);
@@ -2521,17 +2854,28 @@ bool OnePlotFE3::Probe(const R3 & P,R & val,R3 & vec,int & ncomp)
 
 bool OnePlotFE3::ProbeRay(const R3 & A,const R3 & B,OneWindow *win,R3 & P,R & val)
 { //  the first point of the segment [A,B] (from the eye) on an isosurface (the translucent isosurfaces
-  //  are not in the depth buffer): the function is sampled along the segment in the mesh,
-  //  and the crossing of an iso value is refined by dichotomy
+  //  are not in the depth buffer): the function is sampled along the segment in the mesh (all the pieces of a ddm:
+  //  the local meshes of the processes), and the crossing of an iso value is refined by dichotomy; the isosurfaces
+  //  are not clipped by the cut plane (F1), the points in front of it are taken
     if(what%10!=6 || isovals.empty()) return false;
     R dummy;
     R3 vec;
     int nc;
     if(!grid.built) Probe(A,dummy,vec,nc);// to build the grid
+    //  the pieces of a ddm (the processes): the value of the first piece which contains the point
+    vector<OnePlotFE3 *> pieces;
+    if(Grouped()) pieces=group; else pieces.push_back(this);
+    for(size_t p=0;p<pieces.size();++p) if(!pieces[p]->grid.built) pieces[p]->Probe(A,dummy,vec,nc);
+    auto value=[&](const R3 & Q,R & f) {
+        for(size_t p=0;p<pieces.size();++p) if(pieces[p]->Probe(Q,f,vec,nc)) return true;
+        return false;
+    };
+    R3 Pmn=Th->Pmin, Pmx=Th->Pmax;
+    for(size_t p=0;p<pieces.size();++p) { Pmn=Minc(Pmn,pieces[p]->Th->Pmin); Pmx=Maxc(Pmx,pieces[p]->Th->Pmax); }
     //  the segment in the bounding box of the mesh
     R t0=0,t1=1;
     R a[3]={A.x,A.y,A.z}, d[3]={B.x-A.x,B.y-A.y,B.z-A.z};
-    R mn[3]={Th->Pmin.x,Th->Pmin.y,Th->Pmin.z}, mx[3]={Th->Pmax.x,Th->Pmax.y,Th->Pmax.z};
+    R mn[3]={Pmn.x,Pmn.y,Pmn.z}, mx[3]={Pmx.x,Pmx.y,Pmx.z};
     for(int k=0;k<3;++k)
     {
         if(fabs(d[k])<1e-300) { if(a[k]<mn[k] || a[k]>mx[k]) return false; continue;}
@@ -2544,15 +2888,14 @@ bool OnePlotFE3::ProbeRay(const R3 & A,const R3 & B,OneWindow *win,R3 & P,R & va
     R3 D=B-A;
     R hmin=min(grid.h.x,min(grid.h.y,grid.h.z));
     int ns=min(4000,max(10,(int) ceil((t1-t0)*D.norme()/(0.25*hmin))));
-    bool cut = win->cutaxis;
-    #define FFINSIDE(Q) (!cut || win->cuteq[0]*(Q).x+win->cuteq[1]*(Q).y+win->cuteq[2]*(Q).z+win->cuteq[3] >= 0)
+    #define FFINSIDE(Q) true// the isosurfaces are not clipped by the cut plane (as drawn)
     R tp=0,fp=0;
     bool okp=false;
     for(int i=0;i<=ns;++i)
     {
         R t=t0+(t1-t0)*i/ns, f;
         R3 Q=A+D*t;
-        bool ok = FFINSIDE(Q) && Probe(Q,f,vec,nc);
+        bool ok = FFINSIDE(Q) && value(Q,f);
         if(ok && okp)
             for(size_t l=0;l<isovals.size();++l)
             {
@@ -2563,7 +2906,7 @@ bool OnePlotFE3::ProbeRay(const R3 & A,const R3 & B,OneWindow *win,R3 & P,R & va
                     for(int it=0;it<30;++it)
                     {
                         R tm=(ta+tb)/2, fm;
-                        if(!Probe(A+D*tm,fm,vec,nc)) break;
+                        if(!value(A+D*tm,fm)) break;
                         if((fa-v)*(fm-v)<=0) tb=tm; else ta=tm, fa=fm;
                     }
                     P=A+D*((ta+tb)/2);
@@ -3464,7 +3807,7 @@ void OnePlotFE3::Draw(OneWindow *win)
     //  cut plane (N,P) = c: the plot is clipped, we keep the part behind the plane seen from the camera
     R3 N;
     R c=0;
-    int cutaxis=win->SetCutPlane(Th->Pmin,Th->Pmax,N,c);
+    int cutaxis=win->SetCutPlanePlot(N,c);
     //  the isosurfaces are not clipped (seen with the section of the plane); the function on the boundary and the
     //  elements over the threshold (P0) are clipped
     if(cutaxis && !(scalar && isosurf && !p0 && !(explode>0))) glEnable(GL_CLIP_PLANE0);
@@ -3626,7 +3969,9 @@ void OnePlotFES::Draw(OneWindow *win)
     //  the filled triangles pushed back a little: the edges of the mesh (key m) stay in front of them (as medit)
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.,2.);
-    if (oklist[klist] && ! change )
+    if (what%10==9 && win->Pretty3d())
+        DrawArrows(win);// drawn at each display (the colormap may change), as for a mesh3
+    else if (oklist[klist] && ! change )
         glCallList(gllists+klist);
     else
     {
@@ -3818,6 +4163,65 @@ void OnePlotFES::Draw(OneWindow *win)
     if(win->changeiso) oklist[2]=oklist[3]=oklist[4]=0;
     Plot(Th,false,plot.drawmeshes,plot.drawborder,plot,gllists+2,&oklist[2],win);
     ShowGlerror("OnePlotFES::Draw");
+}
+
+void OnePlotFES::DrawArrows(OneWindow *win)
+{ //  the vector field on a surface (pretty rendering): one arrow by vertex, the length is proportional to the norm
+  //  and the color is given by the norm (as OnePlotFE3::DrawArrows)
+    ThePlot & plot=*win->theplot;
+    const MeshS & Th(*this->Th);
+    int nsubV=Psub.N();
+    int nK=v.N()/ Th.nt;
+    R lmax=sqrt(plot.vmax2);
+    if( !(lmax>0) ) return;
+    R kk = 4*win->hpixel;// length of the head
+    R cc = win->hpixel*40*plot.coeff;// length of the greatest arrow
+    if(plot.ArrowSize>0) kk=win->hpixel*max(win->width*plot.ArrowSize/100.,1.);
+    KN<bool> done(Th.nv);// to plot only one arrow by vertex of the mesh
+    done=false;
+    glDisable(GL_LIGHTING);
+    glLineWidth(1.6*kscreenscale);
+    bool vp0=VectorP0(v,Th.nt,3);// P0 field: one arrow at the barycenter of each triangle
+    glBegin(GL_LINES);
+    for(int k=0,o=0;k<Th.nt;++k, o+= nK)
+    {
+        const MeshS::Element & K=Th[k];
+        for (int i=0,j=0;i<(vp0 ? 1 : nsubV);++i,j+=3)
+        {
+            R2 Q= vp0 ? R2(1./3.,1./3.) : Psub[i];
+            R lambda[3]={1.-Q.x-Q.y,Q.x,Q.y};
+            int iv=-1;
+            for(int l=0;l<3;++l)
+                if(fabs(lambda[l]-1.)<1e-6) iv=Th(k,l);
+            if(iv>=0)
+            {
+                if(done[iv]) continue;
+                done[iv]=true;
+            }
+            R3 uv(v[o+j],v[o+j+1],v[o+j+2]);
+            R l = uv.norme();
+            if(l < 1e-4*lmax) continue;
+            float rgb[3];// the color of the norm in the colormap
+            ColormapRGB((plot.grey ? 4 : win->cmapkind),l/lmax,rgb);
+            glColor3fv(rgb);
+            R3 d=uv/l;
+            R L=max(cc*l/lmax,kk);
+            R3 P=K(Q), T=P+d*L;
+            //  the head: 4 segments in 2 orthogonal planes
+            R h=min(kk,L/2);
+            R3 a = fabs(d.x)<0.6 ? R3(1.,0.,0.) : R3(0.,1.,0.);
+            R3 n1=d^a;
+            n1 /= n1.norme();
+            R3 n2=d^n1;
+            win->Seg3(P,T);
+            win->Seg3(T,T-d*h+n1*(h/2));
+            win->Seg3(T,T-d*h-n1*(h/2));
+            win->Seg3(T,T-d*h+n2*(h/2));
+            win->Seg3(T,T-d*h-n2*(h/2));
+        }
+    }
+    glEnd();
+    glLineWidth(kscreenscale);
 }
 
 void OnePlotFEL::Draw(OneWindow *win)
@@ -5352,7 +5756,7 @@ lplotssize(0),
 height(h),width(w),theplot(0),hpixel(1),
 Bmin(0,0),Bmax(1,1),oBmin(Bmin),oBmax(Bmax),zmin(0),zmax(1),
 windowdump(false),windowdumppng(false),help(false),helpall(false),showhx(0), rapz0(-1.),rapz(1),withlight(false),
-changearrow(true),changeiso(true), keepPV(false),init(false),
+changearrow(true),changeiso(true), keepPV(false),init(false),pNormalT(false),changePlotdim(false),
 graphgrid(false),graphkey(true),graphstyle(0),graphlogx(false),graphlogy(false),pretty(true),probe(true),isolines(false),axes(true),prettybar(true),prettybarSaved(-1),cmapkind(0),cmapchosen(false),cmaptex(0),cmaptexkind(-1),userlogx(-1),userlogy(-1),explode(0),cutaxis(0),cut2d(0),cut3d(0),cutA(0.,0.),cutB(1.,0.),cutP(0.,0.),cutdrag(0),cutpos(0.5),cutN(1.,0.,0.),cut3A(0.,0.),cut3B(0.,0.),cut3line(0),cut3set(false),cut3drag(false),cut3uv(0.,0.),cutedit(false),cutfreeze(false),threshold(0.5),isosurf(false),xmouse(-1),ymouse(-1),ovFill(-1),ovValue(-1),ovMeshes(-1),ovBorder(-1),ovGrey(-1),ovPlotdim(-1),ovNiso(-1),ovNarrow(-1),isodefault(-1),p0smooth(true),p0smoothSaved(-1),sseg(false),ssegdrag(false),ssegok(false),ssegpick(0)
 {
 
@@ -5863,6 +6267,17 @@ void OneWindow::cadreortho(R2 A, R2 B)
                         << " h: " << height << endl;
 
 }
+bool OneWindow::SetCutPlanePlot(R3 & N,R & c)
+{ //  the cut plane of the 3d plots: placed in the bounding box of all the items of the plot (the pieces of the
+  //  processes of a ddm: the same plane for all, not one plane per local mesh)
+    R3 Pmn(1e300,1e300,1e300), Pmx(-1e300,-1e300,-1e300);
+    if(theplot)
+        for (list<OnePlot *>::iterator p= theplot->plots.begin();p != theplot->plots.end(); ++p)
+            if((*p)->dim==3) { Pmn=Minc(Pmn,(*p)->Pmin); Pmx=Maxc(Pmx,(*p)->Pmax); }
+    if(!(Pmn.x<=Pmx.x)) { Pmn=R3(0.,0.,0.); Pmx=R3(1.,1.,1.); }
+    return SetCutPlane(Pmn,Pmx,N,c);
+}
+
 bool OneWindow::SetCutPlane(const R3 & Pmn,const R3 & Pmx,R3 & N,R & c)
 { //  the cut plane (N,P) = c of a mesh of bounding box Pmn, Pmx, and set the clip plane of OpenGL:
   //  we keep the part behind the plane seen from the camera
@@ -5945,6 +6360,12 @@ void OneWindow::DrawProbe()
             if(f3 && f3->showisovals && f3->ProbeRay(R3(ax,ay,az),R3(bx,by,bz),this,P,val))
                 oniso=true, nc=1;
         }
+        for (list<OnePlot *>::iterator i= theplot->plots.begin();i != theplot->plots.end() && !oniso; ++i)
+            if(OnePlotMeshD3 *d3=dynamic_cast<OnePlotMeshD3 *>(*i))
+            { //  the isosurfaces of the 3d dual mesh (all its pieces by the first one)
+                if(d3->isoshown && d3->ProbeRay(R3(ax,ay,az),R3(bx,by,bz),this,P,val)) oniso=true, nc=1;
+                break;
+            }
         if(!oniso)
         {
             if(!(d<1.f)) return;
@@ -6496,8 +6917,9 @@ void OneWindow::DrawCut3d()
     snprintf(buf,sizeof(buf),"cut %s = %.4g  (c: next, < >: move, F1: the plane in the 3d view)",xyz[a],c);
     InkColor();
     GraphText(x0,y1+8*s,buf);
-    //  the panel: the section on the left, the 1d cut of the section on the right (if the panel is wide enough)
-    bool withgraph = x1-x0 > 520*s;
+    //  the panel: the section on the left, the 1d cut of the section on the right (if the panel is wide enough; not for
+    //  surfaces whose functions are colors only, as plotFreeVol2d: the section is the profile, on the whole panel)
+    bool withgraph = x1-x0 > 520*s && !SurfaceColorsOnly();
     R xs1 = withgraph ? x0+0.5*(x1-x0) : x1;
     //  the box of the plane in the panel, same scale in the 2 directions
     R umn=Pn[iu], umx=Px[iu], vmn=Pn[iv], vmx=Px[iv];
@@ -6547,7 +6969,7 @@ void OneWindow::DrawCut3d()
         bool surface=false, volume=false;
         for (list<OnePlot *>::iterator i= plot.plots.begin();i != plot.plots.end(); ++i)
         {
-            if(dynamic_cast<OnePlotFES *>(*i) || dynamic_cast<OnePlotMeshS *>(*i)) surface=true;
+            if(dynamic_cast<OnePlotFES *>(*i) || dynamic_cast<OnePlotMeshS *>(*i) || dynamic_cast<OnePlotMeshDS *>(*i)) surface=true;
             if(dynamic_cast<OnePlotFE3 *>(*i) || dynamic_cast<OnePlotMeshD3 *>(*i) || dynamic_cast<OnePlotMesh3 *>(*i)) volume=true;
         }
         if(surface && !volume) { DrawCut3dSurface(N,c,a,iu,iv,rx0,rw,xs1,ry0,rh,withgraph); return;}
@@ -6601,26 +7023,40 @@ void OneWindow::DrawCut3d()
     glEnd();
     glLineWidth(kscreenscale);
     //  the functions of the plot (FE functions: scalar or |vector|, dual meshes with values) along the line
+    //  the pieces of each curve: the pieces of the processes (global plot) of a FE function (its group), of a function
+    //  of a dual mesh (the pieces on different meshes: one curve, as the section of a surface), else the function alone
     vector<OnePlot *> fs;
+    vector< vector<OnePlot *> > pcs;
     for (list<OnePlot *>::iterator i= plot.plots.begin();i != plot.plots.end(); ++i)
     {
         OnePlotFE3 *f3=dynamic_cast<OnePlotFE3 *>(*i);
         OnePlotMeshD3 *fd=dynamic_cast<OnePlotMeshD3 *>(*i);
-        //  the pieces of the processes (global plot): one curve, by the first piece
-        if(f3 && f3->Grouped() && f3->group[0]!=f3) continue;
-        if((f3 && (f3->what%10==6 || f3->what%10==7)) || (fd && fd->val.N())) fs.push_back(*i);
+        if(f3 && (f3->what%10==6 || f3->what%10==7))
+        {
+            if(f3->Grouped() && f3->group[0]!=f3) continue;// by the first piece
+            fs.push_back(*i);
+            pcs.push_back(vector<OnePlot *>());
+            if(f3->Grouped()) pcs.back().assign(f3->group.begin(),f3->group.end());
+            else pcs.back().push_back(*i);
+        }
+        else if(fd && fd->val.N())
+        {
+            size_t g=0;
+            for(;g<fs.size();++g)
+            {
+                OnePlotMeshD3 *f0=dynamic_cast<OnePlotMeshD3 *>(fs[g]);
+                if(!f0) continue;
+                bool same=false;
+                for(size_t p=0;p<pcs[g].size();++p) same = same || ((OnePlotMeshD3 *) pcs[g][p])->Th==fd->Th;
+                if(!same) break;
+            }
+            if(g==fs.size()) { fs.push_back(*i); pcs.push_back(vector<OnePlot *>());}
+            pcs[g].push_back(*i);
+        }
     }
     const int n=400;
     int nf=fs.size();
     vector< vector<R> > ts(nf),vs(nf);
-    //  the pieces of each curve (the pieces of the processes, else the function alone)
-    vector< vector<OnePlot *> > pcs(nf);
-    for(int f=0;f<nf;++f)
-    {
-        OnePlotFE3 *f3=dynamic_cast<OnePlotFE3 *>(fs[f]);
-        if(f3 && f3->Grouped()) pcs[f].assign(f3->group.begin(),f3->group.end());
-        else pcs[f].push_back(fs[f]);
-    }
     //  a P0 function drawn smooth (key S, as the 3d view and the section): the curve of the smooth values
     vector<OnePlotFE3 *> sm3;
     vector<KN<double> > vsave;
@@ -6753,7 +7189,18 @@ void OneWindow::DrawCut3dSurface(R3 N,R c,int a,int iu,int iv,R rx0,R rw,R xs1,R
     {
         OnePlotFES *fs=dynamic_cast<OnePlotFES *>(*i);
         OnePlotMeshS *ms=dynamic_cast<OnePlotMeshS *>(*i);
+        OnePlotMeshDS *ds=dynamic_cast<OnePlotMeshDS *>(*i);
         if(ms) ms->Section(N,c,PM);
+        if(ds && ds->val.N())
+        { //  a function of a dual surface mesh: the values of the control volumes
+            size_t g=0;
+            for(;g<groups.size();++g)
+                if(groups[g].what==65 && find(groups[g].meshes.begin(),groups[g].meshes.end(),ds->Th)==groups[g].meshes.end()) break;
+            if(g==groups.size()) { groups.push_back(Group()); groups[g].what=65;}
+            groups[g].meshes.push_back(ds->Th);
+            ds->Section(N,c,groups[g].P,groups[g].V);
+            continue;
+        }
         if(!fs || (fs->what%10!=8 && fs->what%10!=9)) continue;
         size_t g=0;
         for(;g<groups.size();++g)
@@ -6881,6 +7328,30 @@ void OneWindow::DrawCut3dSurface(R3 N,R c,int a,int iu,int iv,R rx0,R rw,R xs1,R
     DrawCutGraph(gx0,gy0,gx1,gy1,ts,vs,axis>=0 ? xyz[axis] : "s (length along each piece of the section)",1e300);
 }
 
+bool OneWindow::SurfaceColorsOnly() const
+{ //  the functions on surface meshes take at most 2 values each (the colors of plotFreeVol2d: ground, water, curtain):
+  //  their graph along a section would be lines of colors, not of values
+    if(!theplot) return false;
+    bool any=false;
+    for (list<OnePlot *>::const_iterator i= theplot->plots.begin();i != theplot->plots.end(); ++i)
+    {
+        OnePlotFES *f=dynamic_cast<OnePlotFES *>(*i);
+        OnePlotMeshDS *d=dynamic_cast<OnePlotMeshDS *>(*i);
+        const KN<double> *v = f && f->what%10==8 ? &f->v : (d && d->val.N() ? &d->val : 0);
+        if(f && f->what%10==9) return false;// a vector field
+        if(!v) continue;
+        any=true;
+        R a=(*v)[0], b=a;
+        for(int k=1;k<v->N();++k)
+        {
+            R w=(*v)[k];
+            if(w==a || w==b) continue;
+            if(a==b) b=w; else return false;
+        }
+    }
+    return any;
+}
+
 bool OneWindow::SurfaceOnly() const
 { //  the plot has functions on surface meshes (meshS) and no volume
     if(!theplot) return false;
@@ -6889,6 +7360,8 @@ bool OneWindow::SurfaceOnly() const
     {
         OnePlotFES *f=dynamic_cast<OnePlotFES *>(*i);
         if(f && (f->what%10==8 || f->what%10==9)) fs=true;
+        OnePlotMeshDS *d=dynamic_cast<OnePlotMeshDS *>(*i);
+        if(d && d->val.N()) fs=true;// a function of a dual surface mesh
         if(dynamic_cast<OnePlotFE3 *>(*i) || dynamic_cast<OnePlotMesh3 *>(*i) || dynamic_cast<OnePlotMeshD3 *>(*i)) vol=true;
     }
     return fs && !vol;
@@ -6944,6 +7417,17 @@ void OneWindow::DrawSurfSeg()
     for (list<OnePlot *>::iterator i= plot.plots.begin();i != plot.plots.end(); ++i)
     {
         OnePlotFES *fs=dynamic_cast<OnePlotFES *>(*i);
+        OnePlotMeshDS *ds=dynamic_cast<OnePlotMeshDS *>(*i);
+        if(ds && ds->val.N())
+        { //  a function of a dual surface mesh: the values of the control volumes
+            size_t g=0;
+            for(;g<groups.size();++g)
+                if(groups[g].what==65 && find(groups[g].meshes.begin(),groups[g].meshes.end(),ds->Th)==groups[g].meshes.end()) break;
+            if(g==groups.size()) { groups.push_back(Group()); groups[g].what=65;}
+            groups[g].meshes.push_back(ds->Th);
+            ds->Section(ssegN,c,groups[g].P,groups[g].V);
+            continue;
+        }
         if(!fs || (fs->what%10!=8 && fs->what%10!=9)) continue;
         size_t g=0;
         for(;g<groups.size();++g)
@@ -7648,6 +8132,7 @@ void ThePlot::PrettyPlots(OneWindow *win,bool & prettyiso,bool & prettyarrow) co
         {
             if(f3 && f3->what%10==6) prettyiso=true;// also a P0 function by element (ElementColor: the colormap)
             if(f3 && f3->what%10==7) prettyarrow=true;
+            if(fs && fs->what%10==9) prettyarrow=true;// a vector field on a surface
             if(fs && fs->what%10==8 && !win->changePlotdim) prettyiso=true;
         }
         if(w2==1) prettyiso=true;

@@ -189,6 +189,10 @@ struct OnePlotMeshD3 : public OnePlot
     void DrawSection(OneWindow *win,R3 N,R c,R fmn,R fmx,bool edges,bool withmesh);
     void DrawSection(OneWindow *win,R3 N,R c);// the section with the options of the plot (key c)
     void Color(OneWindow *win,R f,R fmn,R fmx) const;
+    void DrawIsoDual(OneWindow *win,R fmn,R fmx);// key s: the isosurfaces (the faces between control volumes)
+    vector<R> isovals;  // the iso values drawn (key s), for the value under the mouse (ProbeRay)
+    bool isoshown;      // the isosurfaces drawn (key s)
+    bool ProbeRay(const R3 & A,const R3 & B,OneWindow *win,R3 & P,R & val);// the first point of [A,B] on an isosurface
 };
 
 //  surface dual mesh (meshdualS of the plugin fvdualmesh): the median dual of a meshS, the control volume of a
@@ -199,11 +203,15 @@ struct OnePlotMeshDS : public OnePlot
     const MeshS *Th;
     KN<double> val;     // the value on each control volume (empty: the mesh only)
     KN<long> bedges;    // [2b], [2b+1]: the vertices of the edges of the border of the surface (in one triangle)
+    KN<char> bddm;      // [b]: 1 if the edge b of the border is an interface of a ddm (a boundary element -111111)
     FFGrid grid;        // the search of the triangle under the mouse
     OnePlotMeshDS(const MeshS *T,long w,PlotStream & f);
     void Draw(OneWindow *win);
     bool Probe(const R3 & P,R & val,R3 & vec,int & ncomp);
     void Color(OneWindow *win,R f,R fmn,R fmx) const;
+    // the section by the plane (N,P) = c (key c, segment on the surface): segments P[2i],P[2i+1], the values V of
+    // their control volumes (constant on each piece: a step function)
+    void Section(R3 N,R c,std::vector<R3> & P,std::vector<R> & V) const;
 };
 
 struct OnePlotMesh3 : public OnePlot
@@ -410,6 +418,7 @@ struct OnePlotFES: public OnePlot
         ffassert(f.good());
         
     }
+    void DrawArrows(OneWindow *win);// pretty rendering: one arrow by vertex, the colormap of the norm (as OnePlotFE3)
     void Draw(OneWindow *win);
     bool  vc2v();
     bool  NextCase() { cas++; return vc2v();}
@@ -621,16 +630,18 @@ public:
     {
         for (list<OnePlot *>::iterator i= plots.begin();i != plots.end(); ++i)
             if(*i) delete *i;
+        //  the meshes: destroy (the reference counter), not delete: a mesh may be shared with the next plots (the
+        //  same mesh kept by ffMeshReadCached, or sent as the one of the previous plot: increment)
         for (vector<Mesh *>::iterator i= Ths.begin();i != Ths.end(); ++i)
-            if(*i) delete *i;
+            if(*i) (*i)->destroy();
         for (vector<Mesh2 *>::iterator i= Ths2.begin();i != Ths2.end(); ++i)
-            if(*i) delete *i;
+            if(*i) (*i)->destroy();
         for (vector<Mesh3 *>::iterator i= Ths3.begin();i != Ths3.end(); ++i)
-            if(*i) delete *i;
+            if(*i) (*i)->destroy();
         for (vector<MeshS *>::iterator i= ThsS.begin();i != ThsS.end(); ++i)
-            if(*i) delete *i;
+            if(*i) (*i)->destroy();
         for (vector<MeshL *>::iterator i= ThsL.begin();i != ThsL.end(); ++i)
-            if(*i) delete *i;
+            if(*i) (*i)->destroy();
         
     }
     ThePlot(PlotStream & fin,ThePlot *old , int kcount);
@@ -775,6 +786,7 @@ public:
     bool cutedit,cutfreeze;
     R explode;// 3d P0 function: coefficient of the exploded view (0 no)
     bool SetCutPlane(const R3 & Pmn,const R3 & Pmx,R3 & N,R & c);
+    bool SetCutPlanePlot(R3 & N,R & c);// the cut plane in the bounding box of all the items of the plot
     GLdouble cuteq[4];// the equation of the clip plane (kept side: >= 0), when cutaxis
     void zoomat(int w,int h,R coef);
     R threshold;// 3d P0 function: plot the elements with a value > min + threshold*(max-min)
@@ -797,6 +809,7 @@ public:
     int ssegx[2],ssegy[2];// the pixels of A and B (from the top left corner)
     R3 ssegA,ssegB,ssegN;// the points on the surface, the normal of the plane of the section
     bool SurfaceOnly() const;// the plot has functions on surface meshes and no volume
+    bool SurfaceColorsOnly() const;// the functions on surface meshes are colors only (at most 2 values each)
     bool SurfSeg() const { return sseg && ssegok && plotdim==3 && !Cut3d() && SurfaceOnly();}
     void ResolveSurfSeg();// the points A, B on the surface: the depth of their pixels (after the scene is drawn)
     void DrawSurfSeg();// the curve on the surface and the graph in the panel

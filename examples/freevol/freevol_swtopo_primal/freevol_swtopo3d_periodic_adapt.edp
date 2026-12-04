@@ -17,7 +17,7 @@
 //   the mass conserved, no new extremum, and the lake at rest H + zb kept), and the boundary values
 //   [HBC,HuBC,HvBC,HwBC,zbBC] by the same operator; fvscheme rebuilds itself
 //   at the end: the mass (and its change), min H, H + zb (constant for the lake at rest), max |Hu|, |Hv|, |Hw|
-// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 8), -nadapt (20), -err (0.05), -hmin (0.06),
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 16), -nadapt (20), -err (0.05), -hmin (0.06),
 //          -hmax (0.2), -Tf (0.2), -order (2 or 1), -nw: no plot
 load "mmg"
 include "getARGV.idp"

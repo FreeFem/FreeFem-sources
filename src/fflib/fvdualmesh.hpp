@@ -354,6 +354,8 @@ void dualmesh::build(const Mesh *const &pTh){
  KNM<long> primalbdryvert2dualbdryvert(Th.nv,maxcrossdepth);//dual boundary vertex in terms of primal boundary vertex. The second index enables to manage with the case of crossing boundary
  primalbdryvert2dualbdryvert=-1L;
  KN<long> crossdepth(Th.nv);crossdepth=0L;// for each boundary primal vertex, number of crossing boundary components
+ KN<long> onddm(Th.nv);onddm=0L;// 1: the vertex is on an interface of a ddm (a boundary edge of label -111111)
+ for (long ib=0;ib<Th.neb;ib++) if (Th.bedges[ib].lab==-111111) {onddm(Th(Th.bedges[ib][0]))=1L;onddm(Th(Th.bedges[ib][1]))=1L;}
  for (long ib=0;ib<Th.neb;ib++){// loop on boundary elements
   int iib;
   long kib=Th.BoundaryElement(ib, iib);//neighbouring triangle kib, edge in triangle iib
@@ -431,8 +433,10 @@ void dualmesh::build(const Mesh *const &pTh){
    }
    double dvertres=primalbdryvert2dualbdryvert(vert,lcompmin);
    cvbdry(1L,nedge+2*ibp+1)=dvertres;
-   cout << "builddualmesh: crossing boundary mpirank " << mpirank << " vertex " << vert << " x=" << Th(vert).x << " y=" << Th(vert).y << " dual boundary element " << ibp;
-   cout << ", dual vertex " << dvertres << ", x=" << vxy(2*dvert) << ", y=" << vxy(2*dvert+1) << endl;//coordinates of the middle of dual boundary element ibp
+   if (!onddm(vert)) {// not reported on an interface of a ddm (the local mesh pinched there: the control volume is cut, its value exchanged)
+    cout << "builddualmesh: crossing boundary mpirank " << mpirank << " vertex " << vert << " x=" << Th(vert).x << " y=" << Th(vert).y << " dual boundary element " << ibp;
+    cout << ", dual vertex " << dvertres << ", x=" << vxy(2*dvert) << ", y=" << vxy(2*dvert+1) << endl;//coordinates of the middle of dual boundary element ibp
+   }
   }
  }
  KNM<long> dbe(2,2*nbdrypieces);//dual vertices for dual boundary elements

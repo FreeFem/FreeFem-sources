@@ -1429,6 +1429,11 @@ const Mesh3 *DualSub3Primal(const Mesh3 *th, long ndof);// 3D: the primal mesh3 
 bool DualPlotP0_3(PlotStream &theplot, const Mesh3 *th, const KN_< double > &w, long imesh);
 const MeshS *DualSubSPrimal(const MeshS *th, long ndof);// surface: the primal meshS of the dual mesh
 bool DualPlotP0_S(PlotStream &theplot, const MeshS *th, const KN_< double > &w, long imesh);
+// a vector [w1,w2,w3] P0 of the dual mesh (3D, surface): one arrow by control volume, on the primal mesh
+bool DualPlotVec_3(PlotStream &theplot, const Mesh3 *th, const KN_< double > &w1, const KN_< double > &w2,
+                   const KN_< double > &w3, long imesh);
+bool DualPlotVec_S(PlotStream &theplot, const MeshS *th, const KN_< double > &w1, const KN_< double > &w2,
+                   const KN_< double > &w3, long imesh);
 // the P0 finite element of the dual mesh (fvdualmesh.cpp): in fespace Wstar(Thstar, P0) with Thstar a meshdual,
 // meshdualL, meshdual3 or meshdualS (cast to the mesh of its control volumes), P0 is replaced by P0dual, interpolated at the
 // vertex of the control volume (the vertex 0 of its elements): a function constant on each control volume
@@ -4727,6 +4732,11 @@ AnyType Plot::operator( )(Stack s) const {
           const Mesh3 *pp = DualSub3Primal(th3, fe3[0]->x( )->N( ));
           if (pp) th3 = pp;
         }
+        // a vector of functions P0 of the dual mesh: the arrows on its primal mesh3
+        if (what == 7 && fe3[0]->x( ) && fe3[1] && fe3[1]->x( ) && fe3[2] && fe3[2]->x( )) {
+          const Mesh3 *pp = DualSub3Primal(th3, fe3[0]->x( )->N( ));
+          if (pp) th3 = pp;
+        }
 
       }
       // Prepare for the sending 3D surface iso values for ffglut
@@ -4738,6 +4748,11 @@ AnyType Plot::operator( )(Stack s) const {
         if (feS[2] && feS[2]->x( )) ffassert(thS == &feS[2]->Vh->Th);
         // a function P0 of the dual mesh (fespace Wstar(Thstar, P0), Thstar a meshdualS): its primal meshS is sent
         if (what == 8 && !feS[1] && feS[0]->x( )) {
+          const MeshS *pp = DualSubSPrimal(thS, feS[0]->x( )->N( ));
+          if (pp) thS = pp;
+        }
+        // a vector of functions P0 of the dual mesh: the arrows on its primal meshS
+        if (what == 9 && feS[0]->x( ) && feS[1] && feS[1]->x( ) && feS[2] && feS[2]->x( )) {
           const MeshS *pp = DualSubSPrimal(thS, feS[0]->x( )->N( ));
           if (pp) thS = pp;
         }
@@ -4916,7 +4931,13 @@ AnyType Plot::operator( )(Stack s) const {
           ll[ii].eval(fe3, cmp);
           if (!fe3[1] && fe3[0]->x( )) pp = DualSub3Primal(&fe3[0]->Vh->Th, fe3[0]->x( )->N( ));
         }
-        if (pp && DualPlotP0_3(theplot, &fe3[0]->Vh->Th, *fe3[0]->x( ), mapth3[pp]))
+        if (what == 7) {
+          ll[ii].eval(fe3, cmp);
+          if (fe3[0]->x( ) && fe3[1] && fe3[1]->x( ) && fe3[2] && fe3[2]->x( )) pp = DualSub3Primal(&fe3[0]->Vh->Th, fe3[0]->x( )->N( ));
+        }
+        if (pp && what == 7 && DualPlotVec_3(theplot, &fe3[0]->Vh->Th, *fe3[0]->x( ), *fe3[1]->x( ), *fe3[2]->x( ), mapth3[pp]))
+          err = 0;
+        else if (pp && what == 6 && DualPlotP0_3(theplot, &fe3[0]->Vh->Th, *fe3[0]->x( ), mapth3[pp]))
           err = 0;
         else
           err = Send3d< R, v_fes3 >(theplot, ll[ii], mapth3);
@@ -4931,7 +4952,13 @@ AnyType Plot::operator( )(Stack s) const {
           ll[ii].eval(feS, cmp);
           if (!feS[1] && feS[0]->x( )) pp = DualSubSPrimal(&feS[0]->Vh->Th, feS[0]->x( )->N( ));
         }
-        if (pp && DualPlotP0_S(theplot, &feS[0]->Vh->Th, *feS[0]->x( ), mapthS[pp]))
+        if (what == 9) {
+          ll[ii].eval(feS, cmp);
+          if (feS[0]->x( ) && feS[1] && feS[1]->x( ) && feS[2] && feS[2]->x( )) pp = DualSubSPrimal(&feS[0]->Vh->Th, feS[0]->x( )->N( ));
+        }
+        if (pp && what == 9 && DualPlotVec_S(theplot, &feS[0]->Vh->Th, *feS[0]->x( ), *feS[1]->x( ), *feS[2]->x( ), mapthS[pp]))
+          err = 0;
+        else if (pp && what == 8 && DualPlotP0_S(theplot, &feS[0]->Vh->Th, *feS[0]->x( ), mapthS[pp]))
           err = 0;
         else
           err = SendS< R, v_fesS >(theplot, ll[ii], mapthS);

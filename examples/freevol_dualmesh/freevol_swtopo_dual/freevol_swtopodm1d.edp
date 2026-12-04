@@ -1,0 +1,66 @@
+// shallow water with topography in 1D (meshL) by finite volumes on the dual mesh (median):
+//   H_t + (H u)_x = 0, (H u)_t + (H u^2 + g H^2/2)_x = -g H zb_x (zb the topography, given: an unknown of fvscheme
+//   not modified), H >= 0
+//   g = gr (9.81; 1DRunupSynolakis: 1), on [xp,xp1], up to t = Tf, given by the case; walls at both ends
+//   the same cases as freevol_swtopo1d.edp (P0 unknowns), here with P1 unknowns: one control volume by vertex,
+//   from the middle of the segment on the left to the middle of the segment on the right (meshdualL Thstar =
+//   builddualmesh(Th), fvscheme finds it from the mesh Th of the unknowns)
+//   data (macro case, here 1DTiltedLake; the data of the cases: swtopodm_cases_1D.idp, included after macro case())
+//   - 1DTiltedLake: a tilted lake, H = x+2 on a flat bottom zb = -1 with walls: the free surface oscillates, on
+//     [0,1] (30 segments), up to t = 10
+//   - 1DLakeAtRest: a lake at rest on a bump with a dry island (well-balanced test): H+zb = 1 must stay (velocity
+//     0), on [0,10], up to t = 5
+//   - 1DDambreakdrybedObstacle: a dam break on a dry bed with an obstacle (H = 25 for x <= 465.465, zb up to 7.5
+//     between x = 618 and 718), on [0,5000], up to t = 42
+//   - 1DDambreakdrybed: a dam break on a dry bed (H = 1 for x < 100, 1/2 at the vertex of the dam: the mass 100 of
+//     P0), on [0,200], up to t = 15.1; exact solution (Ritter)
+//   - 1DRunupSynolakis: the run-up of a solitary wave (amplitude 0.0185) on a plane beach (slope 1/19.85), g = 1,
+//     on [-75,20], up to t = 100
+//   hydrostatic reconstruction for the topography; numflux = 0: HLL (1: Rusanov, 2: HLLC)
+//   scheme: fvscheme(..., eq="swtopodm") (the same command as in 2D: the dimension is given by the mesh of the
+//   unknowns [H,Hu,zb]), P1 unknowns (one value per vertex = the mean on its control volume), MUSCL (order 2) and
+//   Heun in time
+//   the plots on the dual mesh: H and zb, one step by control volume (plotFreeVol1dDual)
+// options: none (the case: macro case() in the script), -nw: no plot
+
+real s0=clock();
+load "msh3"
+// cases: 1DTiltedLake, 1DLakeAtRest, 1DDambreakdrybedObstacle, 1DDambreakdrybed, 1DRunupSynolakis
+macro case() 1DTiltedLake//
+include "swtopodm_cases_1D.idp"// the data of the case (the domain, z0, h0, hu0, gr, Tf, ...)
+// plotFreeVol1dDual(Th, H, zb, {options of plot}): the ground (grey) and the water (blue), one step by control
+// volume of the dual mesh, see plotFreeVol.idp
+include "plotFreeVol.idp"
+
+meshL Th = segment(Npx, [xp+(xp1-xp)*x, 0, 0]);
+meshdualL Thstar = builddualmesh(Th);// the dual mesh: the control volumes of the scheme (fvscheme finds it from the mesh Th of the unknowns)
+fespace VhK(Th,[P1,P1,P1]);
+fespace Vh(Th,P1);
+VhK [H,Hu,zb]=[0,0,z0],[HBC,HuBC,zbBC]=[0,0,0],[Hr,Hur,zbr]=[0,0,0];
+VhK [Hp,Hup,zbp];// for the Heun scheme
+[H,Hu,zb]=[max(h0,0.),(h0>0.)*hu0,z0];// no momentum at the dry vertices
+int[int] labBC=[1,2,2,2];// walls
+Vh PH=H+zb;
+
+plotFreeVol1dDual(Th,H,zb,{cmm="H+zb and zb at t=0",bb=bbsw,wait=0,value=0})
+
+real[int] params=[gr];//sets the value of gravity
+fvscheme FV([H,Hu,zb],order=2,eq="swtopodm",labelBC=labBC,limiter=1,numflux=0,parameters=params);
+
+real t = 0, dt, dtsub, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu,zb], [Hr,Hur,zbr], [HBC,HuBC,zbBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plotFreeVol1dDual(Th,H,zb,{cmm="Solution at t="+t+", dt="+dt,bb=bbsw,wait=0,value=0})
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

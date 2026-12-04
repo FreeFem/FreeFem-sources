@@ -1,0 +1,85 @@
+// shallow water with topography on a surface (meshS) by finite volumes on the dual mesh (median), periodic, with
+//   mesh adaptation (the adaptive version of extra/freevol_swtopodmS_periodic.edp):
+//   H_t + div_S(H u) = 0, (H u)_t + div_S(H u (x) u + g H^2/2 I) = -g H grad_S(zb) (u and the momentum tangent to
+//   the surface, the gravity normal to it, zb the topography along the normal, given: an unknown of fvscheme not
+//   modified)
+//   (the system of freevol_swtopodmS.edp: unknowns [H,Hu,Hv,Hw,zb] P1)
+//   g = 1, the surface: the graph z = h(x,y) over [0,1]^2, h periodic in x and y, of amplitude a (-a 0: the plane
+//   z = 0), up to t = Tf (0.2)
+//   data (macro case, here 3DSPeriodicHump; the data of the cases: swtopodm_cases_3DS.idp, included after
+//   macro case()): a periodic zb = 0.1 cos(2 pi x) sin(2 pi y)
+//   - 3DSPeriodicLakeAtRest: a lake at rest (H + zb = 1, no velocity): it stays at rest across the periodic borders
+//     and after the adaptations (H + zb stays constant, its level changed by the difference of the areas, see below)
+//   - 3DSPeriodicHump: a bump of H on the lake: the mass is conserved
+//   periodic: fvscheme(..., periodic=[[1,x],[3,x],[2,y],[4,y]]): the control volumes of the linked vertices are one
+//   control volume
+//   scheme: P1 unknowns [H,Hu,Hv,Hw,zb] (one value per vertex = the mean on its control volume, the median dual
+//   mesh), eq="swtopodm", numflux=0 (HLL), MUSCL (order 2) and Heun in time
+//   adaptation (every nadapt iterations): Th = mmgs(Th, H, ..., hausd=, periodic=[1, 3, 2, 4]) (as adaptmesh: the
+//   metric of H in the tangent planes, isotropic; the periodic borders remeshed, the 2 sides of a pair kept the
+//   translation of each other; no movemesh: hausd= bounds the distance to the old surface), Thstar =
+//   builddualmesh(Th) (fvscheme finds it and rebuilds itself), then [H,Hu,Hv,Hw,zb] transferred by
+//   remapP1Build/Apply/Free with the 5 components together (a limited affine reconstruction on the old control
+//   volumes, the same limiter for all the components); on a meshS the 2 discrete surfaces differ (hausd=, their
+//   areas): remapP1 takes the mean on the new control volumes, then corrects the mass of each component by the same
+//   value on all of them: the mass is exact and the lake at rest stays at rest (H + zb = c', c' - c of the order of
+//   the relative difference of the areas); the boundary values [HBC,HuBC,HvBC,HwBC,zbBC] transferred in the same way
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 32), -nadapt (20), -err (0.01), -hmin (0.01),
+//          -hmax (0.1), -hausd (0.01), -a (0.1), -Tf (0.2), -order (2 or 1), -nw: no plot
+load "msh3"
+load "mmg"
+include "getARGV.idp"
+// cases: 3DSPeriodicLakeAtRest, 3DSPeriodicHump
+macro case() 3DSPeriodicHump//
+include "swtopodm_cases_3DS.idp"// the data of the case (the mesh Th, z0, h0, hu0, hv0, hw0, gr, Tf, labBC, ...)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "S adapted" : "S fixed";
+int nadapt = getARGV("-nadapt", 20), order = getARGV("-order", 2);
+real erru = getARGV("-err", 0.01), hmin = getARGV("-hmin", 0.01), hmax = getARGV("-hmax", 0.1);
+real hausd = getARGV("-hausd", 0.01), CFL = 0.5;
+Tf = getARGV("-Tf", Tf);
+int[int] labPeriodic = [1, 3, 2, 4];       // the pairs of periodic borders for mmgs(..., periodic=)
+meshdualS Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes of the scheme
+fespace VhK(Th, [P1,P1,P1,P1,P1]);
+fespace Vh(Th, P1);
+fespace Phstar(Thstar, P0);                // the plots on the control volumes
+VhK [H,Hu,Hv,Hw,zb] = [h0,hu0,hv0,hw0,z0], [HBC,HuBC,HvBC,HwBC,zbBC] = [0,0,0,0,0];
+VhK [Hr,Hur,Hvr,Hwr,zbr] = [0,0,0,0,0], [Hp,Hup,Hvp,Hwp,zbp];
+real[int] params = [gr];
+fvscheme FV([H,Hu,Hv,Hw,zb], order=order, eq="swtopodm", labelBC=labBC, limiter=1, numflux=0, parameters=params,
+            periodic=[[1,x],[3,x],[2,y],[4,y]]);// rebuilt after each adaptation
+real t = 0, dt, dtsub;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+Vh eta = H + zb;
+{ Phstar es = eta; plot(es, cmm=name + " periodic: H+zb at t = 0 (" + Thstar.ncv + " control volumes)", fill=1, value=1, wait=1); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to H
+    meshS Tho = Th;                         // the old mesh and the old values
+    fespace VhoK(Tho, [P1,P1,P1,P1,P1]);
+    VhoK [Ho,Huo,Hvo,Hwo,zbo], [HBCo,HuBCo,HvBCo,HwBCo,zbBCo];
+    Ho[] = H[]; HBCo[] = HBC[];             // the same mesh: copies of the arrays
+    Th = mmgs(Th, H, err=erru, hmin=hmin, hmax=hmax, hausd=hausd, periodic=labPeriodic, verbose=-1);// adapted to H
+    Thstar = builddualmesh(Th);             // the dual of the new mesh: fvscheme finds it
+    [H,Hu,Hv,Hw,zb] = [0,0,0,0,0]; [HBC,HuBC,HvBC,HwBC,zbBC] = [0,0,0,0,0];// on the new mesh
+    int Rmap = 0;
+    remapP1Build(Tho, Th, Rmap);             // the geometry once: the intersections of the old and new pieces
+    remapP1Apply(Rmap, Ho[], H[]);           // the 5 components together (the same limiter): the lake at rest kept
+    remapP1Apply(Rmap, HBCo[], HBC[]);       // the boundary values [HBC,HuBC,HvBC,HwBC,zbBC], in the same way
+    remapP1Free(Rmap);
+    [Hr,Hur,Hvr,Hwr,zbr] = [0,0,0,0,0]; [Hp,Hup,Hvp,Hwp,zbp] = [0,0,0,0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu,Hv,Hw,zb], [Hr,Hur,Hvr,Hwr,zbr], [HBC,HuBC,HvBC,HwBC,zbBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    eta = H + zb;
+    { Phstar es = eta; plot(es, cmm=name + " periodic: H+zb at t = " + t + " (" + Thstar.ncv + " control volumes)", fill=1, value=1, wait=0); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

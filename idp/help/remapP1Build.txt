@@ -1,0 +1,25 @@
+remapP1Build(Tho, Th, R), remapP1Apply(R, uo[], u[] [, groups]), remapP1Free(R) :
+  remapP1 split in 2 parts, to transfer several fields between the same
+  meshes (meshL, mesh, mesh3, meshS) at the cost of one:
+  remapP1Build(Tho, Th, R): the geometry, computed once (the centers of
+    gravity of the old control volumes, the coefficients of their slopes,
+    the points of their pieces for the limiter, the exact intersections of
+    the old and new pieces); R: an int, the number of the operator (a new
+    remapP1Build on the same R frees the former one).
+  remapP1Apply(R, uo[], u[]): the transfer of uo (P1 on Tho, or m
+    components [P1,...,P1]): the limited slopes, then the products (meshS:
+    then the mass corrected); the same result as remapP1(Tho, uo[], Th,
+    u[]). u[] is resized.
+  remapP1Apply(R, uo[], u[], groups): groups = the numbers of consecutive
+    components sharing a limiter (int[int]; default: all the m components
+    together, as remapP1). Ex. [H,Hu,Hv,zb,c]: groups = [4, 1] keeps the
+    lake at rest H + zb (one limiter for the 4) and limits c alone.
+  remapP1Free(R): frees the operator R.
+  R is an int, as for remapP0Build (see help("remapP0Build")): free it with
+    remapP1Free(R); an unknown number gives the error "unknown operator".
+  Example: mesh3 Tho = Th; fespace Vho(Tho, P1); Vho uo = u, V1o = V1;
+           Th = mmg3d(Th, u, err=0.05); Thstar = builddualmesh(Th);
+           u = 0; V1 = 0;
+           int R = 0; remapP1Build(Tho, Th, R);
+           remapP1Apply(R, uo[], u[]); remapP1Apply(R, V1o[], V1[]);
+           remapP1Free(R);
