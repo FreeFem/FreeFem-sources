@@ -480,6 +480,7 @@ int nrmhes_3d(pMesh mesh,pSol sol,int is) {
   info = mesh->info;
 
   if ( info.nnu > 0 || mesh->info.ls ) {
+    sol->umax = 0.0;  /* max|u| of this solution only (as nrmhes_2d) */
     for (k=1; k<=mesh->np; k++) {
       u = fabs(getSol(sol,k,is));
       sol->umax = MS_MAX(u,sol->umax);

@@ -39,29 +39,8 @@
 
 #include "ff++.hpp"
 #include "msh3.hpp"
-#include "mshmetlib.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#include <stdlib.h>
-#include <assert.h>
-
-/* prototype (re)definitions */
-void *M_malloc(size_t size, char *call);
-void *M_calloc(size_t nelem, size_t elsize, const char *call);
-void *M_realloc(void *ptr, size_t size, const char *call);
-void M_free(void *ptr);
-
-/* ptototypes : tools */
-int M_memLeak( );
-void M_memDump( );
-size_t M_memSize( );
-
-#ifdef __cplusplus
-}
-#endif
+#include "mshmetS.hpp"// the metric on a meshS (shared with mmgs)
+#include "mshmet3.hpp"// the conversions for the mshmet library (shared with mmg3d, parmmg3d)
 
 using namespace Fem2D;
 using namespace mshmet;
@@ -70,24 +49,6 @@ typedef const Mesh3 *pmesh3;
 // 2d mesh function
 // Add FH thank to I. Bajc.  (iztok.bajc@fmf.uni-lj.si) 03/14
 //
-static void myMSHMET_free(MSHMET_pMesh mesh, MSHMET_pSol sol) {
-  /* free mem */
-  M_free(mesh->point);
-  if (mesh->nt) {
-    M_free(mesh->tria);
-  }
-
-  if (mesh->ne) {
-    M_free(mesh->tetra);
-  }
-
-  M_free(mesh->adja);
-  M_free(mesh);
-  M_free(sol->sol);
-  M_free(sol->met);
-  M_free(sol);
-}
-
 MSHMET_pMesh mesh_to_MSHMET_pMesh(const Mesh &Th) {
   MSHMET_pMesh meshMSHMET;
 
@@ -151,85 +112,6 @@ MSHMET_pMesh mesh_to_MSHMET_pMesh(const Mesh &Th) {
   return meshMSHMET;
 }
 
-// 3d mesh function
-
-MSHMET_pMesh mesh3_to_MSHMET_pMesh(const Mesh3 &Th3) {
-  MSHMET_pMesh meshMSHMET;
-
-  meshMSHMET = (MSHMET_pMesh)M_calloc(1, sizeof(MSHMET_Mesh), "Mesh3");
-
-  meshMSHMET->dim = 3;
-  meshMSHMET->np = Th3.nv;
-  meshMSHMET->nt = 0;
-  meshMSHMET->ne = Th3.nt;
-
-  meshMSHMET->point = (MSHMET_pPoint)M_calloc(meshMSHMET->np + 1, sizeof(MSHMET_Point), "point3");
-  meshMSHMET->tetra = (MSHMET_pTetra)M_calloc(meshMSHMET->ne + 1, sizeof(MSHMET_Tetra), "tetra");
-  meshMSHMET->adja = (int *)M_calloc(4 * meshMSHMET->ne + 5, sizeof(int), "adja3");
-
-  int k;
-  MSHMET_pPoint ppt;
-
-  for (k = 1; k <= meshMSHMET->np; k++) {
-    ppt = &meshMSHMET->point[k];
-    ppt->c[0] = Th3.vertices[k - 1].x;
-    ppt->c[1] = Th3.vertices[k - 1].y;
-    ppt->c[2] = Th3.vertices[k - 1].z;
-  }
-
-  int i;
-  MSHMET_pTetra ptetra;
-
-  for (k = 1; k <= meshMSHMET->ne; k++) {
-    const Tet &K(Th3.elements[k - 1]);
-    ptetra = &meshMSHMET->tetra[k];
-    ptetra->v[0] = Th3.operator( )(K[0]) + 1;
-    ptetra->v[1] = Th3.operator( )(K[1]) + 1;
-    ptetra->v[2] = Th3.operator( )(K[2]) + 1;
-    ptetra->v[3] = Th3.operator( )(K[3]) + 1;
-
-    for (i = 0; i < 4; i++) {
-      ppt = &meshMSHMET->point[ptetra->v[i]];
-      if (meshMSHMET->dim == 3 && !ppt->s) {
-        ppt->s = k;
-      }
-    }
-  }
-
-  return meshMSHMET;
-}
-
-MSHMET_pSol sol_mshmet(const int &dim, const int &np, const int &type, const int &size, int *typtab,
-                       const KN< double > &solutions) {
-  static const int wrapperMetric[6] = {0, 1, 3, 2, 4, 5};
-  MSHMET_pSol sol;
-  int k, ia, i;
-
-  sol = (MSHMET_pSol)M_calloc(1, sizeof(MSHMET_Sol), "sol");
-  sol->ver = 0;
-  sol->np = np;
-  sol->dim = dim;
-  sol->type = type;    // nombre de solutions differentes
-  sol->size = size;
-
-  for (i = 0; i < sol->type; i++) {
-    sol->typtab[i] = typtab[i];    // types des differentes solutions
-  }
-
-  sol->sol = (double *)M_calloc(sol->np + 1, sol->size * sizeof(double), "sol->sol");
-  assert(sol->sol);
-
-  for (k = 1; k <= sol->np; k++) {
-    ia = (k - 1) * sol->size + 1;
-
-    for (i = 0; i < sol->size; i++) {
-      sol->sol[ia + i] = solutions[(ia - 1) + i];
-    }
-  }
-
-  return sol;
-}
-
 void metric_mshmet(MSHMET_pSol sol, MSHMET_Info *info, const KN< double > &metric) {
   static const int wrapperMetric[6] = {0, 1, 3, 2, 4, 5};
   int k, ia, i;
@@ -260,30 +142,8 @@ void metric_mshmet(MSHMET_pSol sol, MSHMET_Info *info, const KN< double > &metri
   }
 }
 
-void metric_mshmet_to_ff_metric(MSHMET_pSol sol, MSHMET_Info *info, KN< double > &metric) {
-  static const int invwrapperMetric[6] = {0, 1, 3, 2, 4, 5};
-  int k, ia, i;
-
-  if (info->iso == 1) {
-    if (verbosity > 1)
-        cout << " info->iso "
-             << " metric " << metric.N( ) << " " << sol->np << endl;
-
-    // isotrope
-    for (k = 1; k <= sol->np; k++) {
-      metric[k - 1] = sol->met[k];
-    }
-  } else {
-    for (k = 1; k <= sol->np; k++) {
-      ia = (k - 1) * 6 + 1;
-
-      for (i = 0; i < 6; i++) {
-        metric[(ia - 1) + i] = sol->met[ia + invwrapperMetric[i]];
-      }
-    }
-  }
-}
-
+// mshmet3d: mesh3 and meshS (MMesh)
+template< class MMesh >
 class mshmet3d_Op : public E_F0mps {
  public:
   typedef KN_< double > Result;
@@ -322,7 +182,7 @@ class mshmet3d_Op : public E_F0mps {
   mshmet3d_Op(const basicAC_F0 &args) : sol(args.size( ) - 1) {
     // cout << "mshmet3d"<< endl;
     args.SetNameParam(n_name_param, name_param, nargs);
-    eTh = to< pmesh3 >(args[0]);
+    eTh = to< const MMesh * >(args[0]);
     dim = 3;
     nbsol = args.size( ) - 1;
     int ksol = 0;
@@ -381,7 +241,7 @@ class mshmet3d_Op : public E_F0mps {
     }
   }
 
-  static ArrayOfaType typeargs( ) { return ArrayOfaType(atype< pmesh3 >( ), true); }    // all type
+  static ArrayOfaType typeargs( ) { return ArrayOfaType(atype< const MMesh * >( ), true); }    // all type
 
   static E_F0 *f(const basicAC_F0 &args) { return new mshmet3d_Op(args); }
 
@@ -389,7 +249,8 @@ class mshmet3d_Op : public E_F0mps {
   operator aType( ) const { return atype< KN_< double > >( ); }
 };
 
-basicAC_F0::name_and_type mshmet3d_Op::name_param[] = {
+template< class MMesh >
+basicAC_F0::name_and_type mshmet3d_Op< MMesh >::name_param[] = {
   {"loptions", &typeid(KN_< long >)},    // 0
   {"doptions", &typeid(KN_< double >)},
   {"metric", &typeid(KN_< double >)},
@@ -413,13 +274,14 @@ ostream &dumpp(const T *p, int n, ostream &f) {
   return f;
 }
 
-AnyType mshmet3d_Op::operator( )(Stack stack) const {
+template< class MMesh >
+AnyType mshmet3d_Op< MMesh >::operator( )(Stack stack) const {
   // initialisation
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  Mesh3 *pTh = GetAny< Mesh3 * >((*eTh)(stack));
+  MMesh *pTh = GetAny< MMesh * >((*eTh)(stack));
 
   ffassert(pTh);
-  Mesh3 &Th3 = *pTh;
+  MMesh &Th3 = *pTh;
   int nv = Th3.nv;
   int nt = Th3.nt;
   int nbe = Th3.nbe;
@@ -523,7 +385,7 @@ AnyType mshmet3d_Op::operator( )(Stack stack) const {
     takemesh = false;
 
     for (int it = 0; it < nt; it++) {
-      for (int iv = 0; iv < 4; iv++) {
+      for (int iv = 0; iv < MMesh::Element::nv; iv++) {
         int i = Th3(it, iv);
 
         if (takemesh[i] == false) {
@@ -572,6 +434,43 @@ AnyType mshmet3d_Op::operator( )(Stack stack) const {
   Add2StackOfPtr2Free(stack, pmetric);
   *mp = mps;
   return SetAny< KN< double > >(metric);
+}
+
+// mshmet on a surface mesh (meshS): the metric in the tangent plane of each vertex (mshmetS.hpp, shared with mmgs)
+template<>
+AnyType mshmet3d_Op< MeshS >::operator( )(Stack stack) const {
+  MeshS *pTh = GetAny< MeshS * >((*eTh)(stack));
+  ffassert(pTh);
+  const MeshS &Th = *pTh;
+  KN< long > defaultintopt(7);
+  defaultintopt = 0L;
+  defaultintopt(0) = 1; defaultintopt(1) = 1; defaultintopt(4) = verbosity;
+  KN< double > defaultfopt(4);
+  defaultfopt(0) = 0.01; defaultfopt(1) = 1.0; defaultfopt(2) = 0.01; defaultfopt(3) = 0.;
+  KN< int > intopt(arg(0, stack, defaultintopt));
+  KN< double > fopt(arg(1, stack, defaultfopt));
+  if (intopt.N( ) != 7) ExecError(" Size of array of loption are wrong != 7");
+  if (fopt.N( ) != 4) ExecError(" Size of array of doption are wrong != 4");
+  intopt[0] = arg(3, stack, intopt[0] != 0);     // normaliz
+  intopt[1] = !arg(4, stack, intopt[1] == 0);    // aniso
+  intopt[2] = arg(5, stack, intopt[2] != 0);     // levelset
+  intopt[5] = arg(7, stack, intopt[5]);          // nbregul
+  fopt[0] = arg(8, stack, fopt[0]);              // hmin
+  fopt[1] = arg(9, stack, fopt[1]);              // hmax
+  fopt[2] = arg(10, stack, fopt[2]);             // err
+  if (nargs[2]) ExecError("mshmet (meshS): metric= is not available on a surface mesh");
+  if (intopt[2]) ExecError("mshmet (meshS): levelset= is not available on a surface mesh");
+  if (intopt[5]) ExecError("mshmet (meshS): nbregul= is not available on a surface mesh");
+  for (int i = 0; i < nbsol; i++)
+    if (typesol[i] != 1) ExecError("mshmet (meshS): scalar solutions only");
+  const bool iso = intopt[1] != 0;
+  if (!iso && nbsolsize > 1) ExecError("mshmet (meshS): aniso=1 with one solution only");
+  KN< double > tabsol;
+  MshmetSValues(stack, Th, sol, tabsol);
+  KN< double > *pmetric = new KN< double >(1);
+  MshmetSMetric(Th, tabsol, nbsolsize, intopt[0], iso, fopt[0], fopt[1], fopt[2], *pmetric);
+  Add2StackOfPtr2Free(stack, pmetric);
+  return SetAny< KN< double > >(*pmetric);
 }
 
 // mshmet2d
@@ -812,7 +711,8 @@ static void Load_Init( ) {    // le constructeur qui ajoute la fonction "mshmet"
   }
 
   Global.Add("mshmet", "(", new OneOperatorCode< mshmet2d_Op >);
-  Global.Add("mshmet", "(", new OneOperatorCode< mshmet3d_Op >);
+  Global.Add("mshmet", "(", new OneOperatorCode< mshmet3d_Op< Mesh3 > >);
+  Global.Add("mshmet", "(", new OneOperatorCode< mshmet3d_Op< MeshS > >);// surface meshes
 }
 
 LOADFUNC(Load_Init)
