@@ -176,6 +176,11 @@ macro plotFreeVol1dDual(Th,H,zb,OPT){
 // only the triangles of Th in the window [x0,x1]x[y0,y1] are plotted (trunc, the mesh is not changed), with the
 // curtain on their boundary (do not give bb= in the options: plotFreeVol2d gives it to ffglut)
 bool fv2init2=false, fv2bbset=false;
+// the window on the control volumes (plotFreeVol2dDual, plotFreeVol2dDualMPI): fv2bycv, and fv2win[k] = 1 if the
+// vertex of the control volume of the triangle k of the drawn mesh is in the window: whole control volumes are kept
+// (the window on the barycenters of their triangles can leave a triangle held by one vertex: a pinched boundary line)
+bool fv2bycv=false;
+real[int] fv2win(1);
 real fv2bx0,fv2bx1,fv2by0,fv2by1;// the window given by plotFreeVolbb
 macro plotFreeVolbb(BB) { real[int,int] fv2bbt=BB; fv2bx0=min(fv2bbt(0,0),fv2bbt(1,0)); fv2bx1=max(fv2bbt(0,0),fv2bbt(1,0));
   fv2by0=min(fv2bbt(0,1),fv2bbt(1,1)); fv2by1=max(fv2bbt(0,1),fv2bbt(1,1)); fv2bbset=true; fv2init2=false; }//
@@ -387,6 +392,7 @@ NewMacro fv2RideauLine(X1, Y1, G1, T1, nL, zf, ThF, CF)
 
 macro plotFreeVol2d(Th,H,zb,OPT){
   fespace fv2Ph(Th,P0); fespace fv2Vh(Th,P1);
+  fv2bycv=false;/* the window on the barycenters of the triangles of Th */
   fv2Ph fv2E=H+zb, fv2Z=zb;
   real fv2ck=0;/* a checksum of the vertices: a new mesh with the same numbers (after an adaptation) */
   for(int i=0;i<Th.nv;i++) fv2ck+=Th(i).x*(1+0.001*(i%97))+Th(i).y*(2+0.001*(i%89));
@@ -428,6 +434,8 @@ macro plotFreeVol2dDual(Th,Thstar,H,zb,OPT){
   for(int i=0;i<Th.nv;i++) fv2ck+=Th(i).x*(1+0.001*(i%97))+Th(i).y*(2+0.001*(i%89));
   if(Th.nt!=fv2ntK || Th.nv!=fv2nvK || fv2ck!=fv2ckK) { fv2ntK=Th.nt; fv2nvK=Th.nv; fv2ckK=fv2ck; fv2init2=false; }
   mesh fv2Ts=Thstar;/* the control volumes: a fan of triangles each (label = the control volume + 1) */
+  fv2bycv=true; fv2win.resize(fv2Ts.nt);/* the window: the control volumes whose vertex is in it */
+  for(int k=0;k<fv2Ts.nt;k++) { int fv2iv=fv2Ts[k].label-1; fv2win[k]=(Th(fv2iv).x>=fv2bx0)*(Th(fv2iv).x<=fv2bx1)*(Th(fv2iv).y>=fv2by0)*(Th(fv2iv).y<=fv2by1); }
   fv2Ts=change(fv2Ts,fregion=-region);/* label -(control volume + 1): key m of ffglut draws the edges of the control volumes only */
   fv2Draw(Th,fv2Ts,{OPT})
 }//
@@ -438,7 +446,8 @@ macro plotFreeVol2dDual(Th,Thstar,H,zb,OPT){
 macro fv2Draw(Th,Tm,OPT){
   if(!fv2init2) {
     real[int] fv2bb(4); boundingbox(Th,fv2bb);
-    if(fv2bbset) fv2Thw=trunc(Tm,(x>=fv2bx0)*(x<=fv2bx1)*(y>=fv2by0)*(y<=fv2by1));/* the triangles in the window */
+    if(fv2bbset && fv2bycv) { fespace fv2Pm(Tm,P0); fv2Pm fv2Wm; fv2Wm[]=fv2win; fv2Thw=trunc(Tm,fv2Wm>0.5); }/* the control volumes in the window */
+    else if(fv2bbset) fv2Thw=trunc(Tm,(x>=fv2bx0)*(x<=fv2bx1)*(y>=fv2by0)*(y<=fv2by1));/* the triangles in the window */
     else fv2Thw=Tm;
     { fespace fv2Vw(fv2Thw,P1); fv2I=interpolate(fv2Vw,fv2Vh); }/* the P1 values of Th at the vertices of the drawn mesh */
     boundingbox(fv2Thw,fv2bb);
@@ -490,6 +499,7 @@ macro fv2Draw(Th,Tm,OPT){
 //   Collective: all the processes call it.
 macro plotFreeVol2dMPI(Th,H,zb,D,OPT){
   fespace fv2Ph(Th,P0); fespace fv2Vh(Th,P1);
+  fv2bycv=false;/* the window on the barycenters of the triangles of Th */
   fv2Ph fv2E=H+zb, fv2Z=zb, fv2O=(D>0.5);
   /* a new mesh (or a new partition) on one process: the drawn mesh and the view computed again by all the processes */
   real fv2ck=0;
@@ -566,6 +576,8 @@ macro plotFreeVol2dDualMPI(Th,Thstar,H,zb,D,OPT){
   fespace fv2Pt(fv2Tc,P0);
   fv2Pt fv2O;
   for(int k=0;k<fv2Ts.nt;k++) fv2O[][k]=(fv2D[][fv2Ts[k].label-1]>0.5);
+  fv2bycv=true; fv2win.resize(fv2Ts.nt);/* the window: the control volumes whose vertex is in it */
+  for(int k=0;k<fv2Ts.nt;k++) { int fv2iv=fv2Ts[k].label-1; fv2win[k]=(Th(fv2iv).x>=fv2bx0)*(Th(fv2iv).x<=fv2bx1)*(Th(fv2iv).y>=fv2by0)*(Th(fv2iv).y<=fv2by1); }
   /* a new mesh (or a new partition) on one process: the drawn mesh and the view computed again by all the processes */
   real fv2ck=0;
   for(int i=0;i<Th.nv;i++) fv2ck+=Th(i).x*(1+0.001*(i%97))+Th(i).y*(2+0.001*(i%89));
@@ -591,7 +603,8 @@ macro fv2DrawMPI(Th,Tm,OPT){
     /* (the choices of the triangles by P0 functions on their own mesh: the same on all the processes) */
     fespace fv2Pm(Tm,P0);
     fv2Pm fv2Wm=1;
-    if(fv2bbset) fv2Wm=(x>=fv2bx0)*(x<=fv2bx1)*(y>=fv2by0)*(y<=fv2by1);/* in the window: the barycenter */
+    if(fv2bbset && fv2bycv) fv2Wm[]=fv2win;/* in the window: the vertex of the control volume */
+    else if(fv2bbset) fv2Wm=(x>=fv2bx0)*(x<=fv2bx1)*(y>=fv2by0)*(y<=fv2by1);/* in the window: the barycenter */
     int[int] fv2n2o(Tm.nt), fv2n2o1(1), fv2n2o2(1);/* the triangles of fv2Thw -> Tm */
     for(int k=0;k<Tm.nt;k++) fv2n2o[k]=k;
     /* no triangle of the process in the window (several processes, a window cutting the domain): nothing to draw

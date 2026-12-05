@@ -6,9 +6,9 @@
 // each case defines: gamma (the gas law), the mesh Th and (not periodic) its border bndy (the mesh Th1 of the viscous
 // terms), rho0, rhou0, rhov0, E0 (the initial data), Tf (final time), dtplot (plot interval), bbsw (the window of the
 // plots, plotFreeVolbb), labBC ([label,type,...], type 0 Dirichlet, 1 Neumann (default), 2 wall), nfl (numflux: 2
-// Suliciu/HLLC, 0 HLL, 1 Rusanov), iscos (1: with the viscous terms, finite elements on Th1) and the data of the
-// viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT, no slip on labwall, uy = 0 on labslip, ux =
-// uxin, uy = 0 and ei = eiin on labin (-1: none) (the values of 2DViscousShockTube by default, the end of this file)
+// Suliciu/HLLC, 0 HLL, 1 Rusanov), the cases with the viscous terms (2DViscous..., finite
+// elements on Th1) also give their data: the viscosity cmu, clambda, the heat conductivity kcondT, no slip on labwall,
+// uy = 0 on labslip, ux = uxin, uy = 0 and ei = eiin on labin (-1: none)
 //   - 2DRiemann: a 2D Riemann problem (4 states) on the unit square, Neumann, Tf = 0.3
 //   - 2DDoubleMach: the double Mach reflection on [0,4]x[0,1], time dependent Dirichlet data rhoDir, uxDir, uyDir,
 //     eiDir, Tf = 0.2
@@ -17,10 +17,12 @@
 //   - 2DRarefactionVacuum: a 1D rarefaction wave with vanishing temperature and density on the unit square,
 //     Tf = 0.12
 //   - 2DViscousShockTube: the viscous shock tube (Daru and Tenaud 2000) on [0,1]x[0,0.5], walls, Tf = 1, with the
-//     viscous terms (iscos = 1), numflux HLL
+//     viscous terms, numflux HLLC
 //   - 2DForwardStep: the supersonic forward-facing step (Mach 3 in a wind tunnel, Woodward and Colella 1984) on
-//     [0,3]x[0,1] with a step, Tf = 4, numflux HLL, the inflow state rhoBC, rhouBC, rhovBC, EBC0 (Dirichlet on x = 0);
-//     the data of the viscous terms of the air (iscos = 0: without viscosity)
+//     [0,3]x[0,1] with a step, Tf = 4, numflux HLLC, the inflow state rhoBC, rhouBC, rhovBC, EBC0 (Dirichlet on x =
+//     0), without viscosity
+//   - 2DViscousForwardStep: the same forward-facing step with the viscous terms: the air, no slip on the
+//     step, uy = 0 on the top, the inflow velocity and internal energy on x = 0
 //   - 2DPeriodicConstant: a constant state (rho = 1, u = (1, 0.5), p = 1) on the unit square, periodic in x and y:
 //     it stays constant (option -n: segments per side, 50)
 //   - 2DPeriodicContact: a periodic Gaussian bump of density rho = 1 + 0.5 g(x,y), u = (1, 0.5), p = 1, up to t = 1:
@@ -33,7 +35,7 @@ IFMACRO(case,2DRiemann)
  macro bbsw() [[0.,0.5],[1.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
  real gamma=1.4;
  real Tf=.3, dtplot=.01;
- int nfl=2, iscos=0;
+ int nfl=2;
  int nx = 300; //number of intervals on the boundaries
  real L=1.,Ht=1.;
  border gamma1(t=0.,1.){x=L*t;y=0.;label=1;};
@@ -55,7 +57,7 @@ IFMACRO(case,2DDoubleMach)
  macro bbsw() [[0.,0.],[4.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
  real gamma=1.4;
  real Tf=.2, dtplot=.005;
- int nfl=2, iscos=0;
+ int nfl=2;
  int nx = 120, my = 30; //number of intervals on the boundaries
  real L=4.,Ht=1.;
  border gamma11(t=0.,1.){x=t/6.;y=0.;label=11;};
@@ -89,7 +91,7 @@ IFMACRO(case,2DVortex)
  macro bbsw() [[-5.,0.],[5.,5.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
  real gamma=1.4;
  real Tf=3., dtplot=.1;
- int nfl=2, iscos=0;
+ int nfl=2;
  int nx = 30; //number of intervals on the boundaries
  real L=5.,Ht=5.;
  border gamma1(t=0.,1.){x=L*(2.*t-1.);y=-Ht;label=1;};
@@ -124,7 +126,7 @@ IFMACRO(case,2DRarefactionVacuum)
  macro bbsw() [[0.,0.5],[1.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
  real gamma=1.4;
  real Tf=0.12, dtplot=.005;
- int nfl=2, iscos=0;
+ int nfl=2;
  int nx = 30, my = 30; //number of intervals on the boundaries
  real L=1.,Ht=1.;
  border gamma1(t=0.,1.){x=t*L;y=0.;label=1;};
@@ -142,9 +144,12 @@ IFMACRO(case,2DViscousShockTube)
  macro bbsw() [[0.,0.],[1.,0.5]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
  real gamma=1.4;
  real Tf=1., dtplot=.02;
- int nfl=0;// HLL: at the order 2, HLLC gives defects along the bottom wall and at the interfaces of the partition
- int iscos=1;// the viscous terms
- int nx = 90/2, my = 45/2; //number of intervals on the boundaries
+ int nfl=2;// HLLC
+ // the data of the viscous terms: Prandtl 0.73, no slip on the walls (1, 2, 4), uy = 0 on the symmetry line (3)
+ real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;// Prandtl 0.73
+ int[int] labwall=[1,2,4], labslip=[3], labin=[-1];
+ real uxin=0., eiin=0.;
+ int nx = 90*2, my = 45*2; //number of intervals on the boundaries
  real L=1.,Ht=0.5;
  border gamma11(t=0.,.5){x=L*t;y=0.;label=1;};
  border gamma12(t=.5,1.){x=L*t;y=0.;label=1;};
@@ -155,6 +160,7 @@ IFMACRO(case,2DViscousShockTube)
  border gamma5(t=0.,1.){x=0.5*L;y=Ht*(1.-t);label=5;};
  func bndy = gamma11(nx/2.)+gamma12(nx/2.)+gamma2(my)+gamma31(nx/2.)+gamma32(nx/2.)+gamma4(my);
  mesh Th=buildmesh(bndy+gamma5(my),splitpbedge=1);// the interface x = L/2 (label 5): not in bndy
+ Th=change(Th,rmInternalEdges=1,fregion=0);
  func rhoc=((x<0.5)? 120. : 1.2);
  func rho0=rhoc; func rhou0=0.; func rhov0=0.; func E0=rhoc/(gamma-1.)/gamma;
  int[int] labBC=[1,2,2,2,3,2,4,2];// walls
@@ -165,10 +171,32 @@ IFMACRO(case,2DForwardStep)
  real Cv=1.78571;
  real gamma=1.+Rg/Cv;
  real Tf=4., dtplot=.05;
- int nfl=0;// HLL: at the order 2, HLLC gives the carbuncle (odd-even decoupling) behind the Mach stem
- int iscos=0;// without viscosity https://www.gasflow-mpi.com/validation-fd4.html https://lsdyna.ansys.com/forwardfacingstep/
- // the viscous terms (iscos = 1): air, no slip on the step, the inflow on 4
- macro VISCOUSDATA()1// EOM
+ int nfl=2;// HLLC
+ // https://www.gasflow-mpi.com/validation-fd4.html https://lsdyna.ansys.com/forwardfacingstep/
+ int nx = 200, my = 80; //number of intervals on the boundaries
+ real L=3.,Ht=1.;
+ real percL=0.2;// part of bottom step
+ border gamma11(t=0.,1.){x=percL*L*t;y=0.;label=11;};
+ border gamma12(t=0.,1.){x=percL*L;y=0.2*Ht*t;label=12;};
+ border gamma13(t=0.,1.){x=L-(1.-percL)*L*(1.-t);y=0.2*Ht;label=13;};
+ border gamma2(t=0.,1.){x=L;y=Ht-.8*Ht*(1.-t);label=2;};
+ border gamma3(t=0.,1.){x=L*(1.-t);y=Ht;label=3;};
+ border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
+ func bndy = gamma11(nx*percL)+gamma12(my/5)+gamma13(nx*(1.-percL))+gamma2(my*4/5)+gamma3(nx)+gamma4(my);
+ mesh Th=buildmesh(bndy,splitpbedge=1);
+ real rhoc=1./(gamma-1.)/Cv;
+ func rho0=rhoc; func rhou0=rhoc*3.; func rhov0=0.; func E0=.5*rhoc*9.+rhoc*Cv;
+ func rhoBC=rhoc; func rhouBC=rhoc*3.; func rhovBC=0.; func EBC0=.5*rhoc*9.+rhoc*Cv;// the inflow state (Mach 3)
+ int[int] labBC=[11,2,12,2,13,2,2,1,3,2,4,0];
+ENDIFMACRO
+IFMACRO(case,2DViscousForwardStep)
+ macro bbsw() [[0.,0.],[3.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+ real Rg=0.714286;// perfect gas constant
+ real Cv=1.78571;
+ real gamma=1.+Rg/Cv;
+ real Tf=4., dtplot=.05;
+ int nfl=2;// HLLC
+ // the data of the viscous terms: air, no slip on the step (11, 12, 13), uy = 0 on the top (3), the inflow on 4
  real cmu=18.1e-6, clambda=0., kcondT=32.3e-6/Cv/(gamma-1.);
  int[int] labwall=[11,12,13], labslip=[3], labin=[4];
  real uxin=3., eiin=Cv;
@@ -192,7 +220,7 @@ IFMACRO(case,2DPeriodicConstant)
  macro bbsw() [[0.,0.5],[1.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
  real gamma=1.4;
  real Tf=1., dtplot=.1;
- int nfl=2, iscos=0;
+ int nfl=2;
  int Npx=getARGV("-n",50);
  mesh Th = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
  func rho0 = 1.;
@@ -204,7 +232,7 @@ IFMACRO(case,2DPeriodicContact)
  macro bbsw() [[0.,0.5],[1.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
  real gamma=1.4;
  real Tf=1., dtplot=.1;
- int nfl=2, iscos=0;
+ int nfl=2;
  int Npx=getARGV("-n",50);
  mesh Th = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
  // the periodic initial data (the Gaussian and its neighboring images)
@@ -221,7 +249,7 @@ ENDIFMACRO
 IFMACRO(case,2DPeriodicVortex)
  real gamma=1.4;
  real L=getARGV("-L",5.), Tf=2.*L, dtplot=.5;
- int nfl=2, iscos=0;
+ int nfl=2;
  int Npx=getARGV("-n",40);
  macro bbsw() [[-L,0.],[L,L]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
  border aa(t=0.,1.){x=L*(2.*t-1.); y=-L; label=1;};
@@ -237,11 +265,4 @@ IFMACRO(case,2DPeriodicVortex)
  func rho0=rhoexact(0.); func rhou0=rhoexact(0.)*uxexact(0.); func rhov0=rhoexact(0.)*uyexact(0.);
  func E0=.5*rhoexact(0.)*(uxexact(0.)^2+uyexact(0.)^2)+1./(gamma-1.)*rhoexact(0.)^gamma;// p = rho^gamma
  int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
-ENDIFMACRO
-
-// the data of the viscous terms (iscos = 1), for the cases without their own: those of 2DViscousShockTube
-IFMACRO(!VISCOUSDATA)
- real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;// Prandtl 0.73
- int[int] labwall=[1,2,4], labslip=[3], labin=[-1];
- real uxin=0., eiin=0.;
 ENDIFMACRO

@@ -1,0 +1,105 @@
+// Euler equations of gas dynamics in 1D (meshL) by finite volumes on the median dual mesh, with mesh adaptation (P1
+//   unknowns on Th, one control volume of Thstar = builddualmesh(Th) per vertex)
+//   rho_t + (rho u)_x = 0, (rho u)_t + (rho u^2 + p)_x = 0, E_t + ((E + p) u)_x = 0, p = (gamma-1)(E - rho u^2/2)
+// cases (macro case, the data in eulerdm_cases_1D.idp): the Riemann problems 1DSod, 1DLax, 1DToro123 (two
+//   rarefactions), 1DCollision (two shocks) on [0,1], a left and a right state separated at x = 0.5, Neumann at both
+//   ends (the waves stay inside), with their exact solution
+// each time step: fvscheme(..., eq="eulerdm"), MUSCL and Heun
+// adaptation (every nadapt steps): adaptmesh on rho, Thstar = builddualmesh(Th), conservative transfer by remapP1
+// the plots: rho and the exact density on the control volumes; at the end rho, u and p with the exact ones
+// at the end: the mass and energy balance errors (with the fluxes at the ends), the minimum of rho over all the
+//   steps, the L1 errors on rho, u and p (one value per control volume)
+// see also: freevol_eulerdm1d.edp (without adaptation), freevol_eulerdm1d_with_viscosity_adapt.edp, and on the cells
+//   of the primal mesh ../../freevol/freevol_euler_primal/freevol_euler1d_without_viscosity_adapt.edp
+// options: -adapt (1; 0: fixed mesh), -n (segments, 400), -nadapt (20), -err (0.002), -hmin (L/4000), -hmax (L/50)
+//          (L = 1), -Tf, -order (2 or 1), -nf (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; 2), -lim (limiter, 1),
+//          -nw: no plot
+// PARAM -Tf 0.05
+include "getARGV.idp"
+real s0=clock();
+load "msh3"
+// cases: 1DSod, 1DLax, 1DToro123, 1DCollision
+macro case() 1DSod//
+include "eulerdm_cases_1D.idp"// the data of the case and the exact solution riemann(xi), exact(r,xx,tt)
+Tf=getARGV("-Tf",Tf);
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "euler 1D dual adapted" : "euler 1D dual fixed";
+int Npx=getARGV("-n",400), order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+int nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.002), hmin = getARGV("-hmin", 1./4000), hmax = getARGV("-hmax", 1./50);
+
+meshL Th = segment(Npx, [x, 0, 0]);// labels: 1 at x=0, 2 at x=1
+meshdualL Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes
+fespace VhK(Th,[P1,P1,P1]);
+fespace Vh(Th,P1);
+fespace Phstar(Thstar,P0);                 // for the plots
+VhK [H,Hu,E]=[0,0,0],[HBC,HuBC,EBC]=[0,0,0],[Hr,Hur,Er]=[0,0,0];
+VhK [Hp,Hup,Ep];// for the Heun scheme
+// the left state for x < x0, the right state for x > x0, their mean at the vertex x0
+real EL=.5*rhoL*uL^2+pL/(gamma-1.), ER=.5*rhoR*uR^2+pR/(gamma-1.);
+func wL=(x<x0-1.e-8)+0.5*(abs(x-x0)<=1.e-8);
+[H,Hu,E]=[wL*rhoL+(1-wL)*rhoR,wL*rhoL*uL+(1-wL)*rhoR*uR,wL*EL+(1-wL)*ER];
+int[int] labBC=[1,1,2,1];// Neumann
+real m0=int1d(Th)(H), e0=int1d(Th)(E);// the sums |C_i| U_i
+Vh rex, xv=x;// the exact density and the vertices (the centers of the control volumes)
+
+real[int] params=[gamma];
+fvscheme FV([H,Hu,E],order=order,eq="eulerdm",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+
+real t = 0, dt, dtsub, CFL = 0.5, rmin=min(rhoL,rhoR);
+real tplot = min(dtplot, Tf);// the next plot time
+{// the numerical and the exact density, both on the control volumes
+  exact(rex[],xv[],t);
+  Vh rho=H; Phstar rhow, rexw; rhow[]=rho[]; rexw[]=rex[];
+  plot(rhow,rexw,cmm=name+": rho at t = 0 ("+Thstar.ncv+" control volumes) | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0);
+}
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    meshL Tho = Th;                         // the old mesh and the old values
+    fespace VhoK(Tho, [P1,P1,P1]);
+    VhoK [Ho,Huo,Eo], [HBCo,HuBCo,EBCo];
+    Ho[] = H[]; HBCo[] = HBC[];
+    Th = adaptmesh(Th, H, err=erru, hmin=hmin, hmax=hmax, verbosity=0);
+    Thstar = builddualmesh(Th);             // the dual of the new mesh
+    [H,Hu,E] = [0,0,0]; [HBC,HuBC,EBC] = [0,0,0];// on the new mesh
+    int Rmap = 0;
+    remapP1Build(Tho, Th, Rmap);            // conservative transfer
+    remapP1Apply(Rmap, Ho[], H[]);
+    remapP1Apply(Rmap, HBCo[], HBC[]);
+    remapP1Free(Rmap);
+    [Hr,Hur,Er] = [0,0,0]; [Hp,Hup,Ep] = [0,0,0];
+    xv = x; rex = 0;                        // on the new mesh
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu,E], [Hr,Hur,Er], [HBC,HuBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  { Vh rho=H; rmin=min(rmin,rho[].min); }
+  if (t > tplot - 1e-10) {
+    {
+      exact(rex[],xv[],t);
+      Vh rho=H; Phstar rhow, rexw; rhow[]=rho[]; rexw[]=rex[];
+      plot(rhow,rexw,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes) | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0);
+    }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plots of rho, u and p with the exact solution on the control volumes, and the errors (one value per
+// control volume, at its vertex: the lumped quadrature)
+Vh rho=H, u=Hu/max(H,1.e-13), p=(gamma-1.)*(E-.5*Hu^2/max(H,1.e-13)), rhoe, ue, pe;
+for (int i=0;i<Th.nv;i++) { riemann((xv[][i]-x0)/t); rhoe[][i]=rexa; ue[][i]=uexa; pe[][i]=pexa; }
+{ Phstar w, wex; w[]=rho[]; wex[]=rhoe[]; plot(w,wex,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes) | xlabel=x | ylabel=rho | legend=numerical,exact",wait=1); }
+{ Phstar w, wex; w[]=u[]; wex[]=ue[]; plot(w,wex,cmm=name+": u at t = "+t+" | xlabel=x | ylabel=u | legend=numerical,exact",wait=1); }
+{ Phstar w, wex; w[]=p[]; wex[]=pe[]; plot(w,wex,cmm=name+": p at t = "+t+" | xlabel=x | ylabel=p | legend=numerical,exact",wait=1); }
+cout << name << " (case " << Stringification(case) << ", order " << order << "): t = " << t << " , " << it << " steps , "
+     << Thstar.ncv << " control volumes , cputime = " << clock()-s0 << endl;
+// the mass and the energy change by the fluxes at the ends (the waves stay inside): in at x=0, out at x=1
+cout << "  mass balance error = " << (int1d(Th)(H)-m0-(rhoL*uL-rhoR*uR)*t)/m0
+     << " , energy balance error = " << (int1d(Th)(E)-e0-((EL+pL)*uL-(ER+pR)*uR)*t)/e0 << " , min rho (all the steps) = " << rmin << endl;
+cout << "  L1 error on rho = " << int1d(Th,qfe=qf1pElump)(abs(rho-rhoe)) << " , on u = " << int1d(Th,qfe=qf1pElump)(abs(u-ue))
+     << " , on p = " << int1d(Th,qfe=qf1pElump)(abs(p-pe)) << endl;

@@ -1,0 +1,171 @@
+// the cases of freevol_euler1d.edp (Riemann problems, Neumann), of freevol_euler1d_periodic_adapt.edp (periodic,
+//   1DPeriodic...), of freevol_euler1d_with_viscosity_adapt.edp (1DViscousShockTube) and of
+//   freevol_euler1d_with_viscosity_exact_adapt.edp (1DViscousShock) (the Euler system of gas dynamics in 1D, meshL,
+//   p = (gamma-1)(E - rho u^2/2)), chosen in the script by macro case() <name>// before include "euler_cases_1D.idp"
+// each case defines: gamma (the gas law), Tf (final time) and dtplot (plot interval); the Riemann problems (E. F.
+// Toro, on [0,1], Neumann at both ends: the waves stay inside): x0 (the discontinuity), rhoL, uL, pL | rhoR, uR, pR;
+// the periodic cases: the domain [xp,xp1], Npx (segments), rho0, rhou0, E0 (the initial data) and rhoexact(tt) (the
+// exact density at the time tt)
+// the Riemann problems (macro riemanncase defined) also get their exact solution, at the end of this file: the
+// intermediate state ps, us (bisection on the pressure function), riemann(xi) which sets rexa, uexa, pexa (and
+// returns rexa) at xi = (x-x0)/t, and exact(r,xx,tt) which sets r[i] = rho(xx[i],tt)
+//   - 1DSod: a rarefaction to the left, a contact, a shock to the right, up to t = 0.2
+//   - 1DLax: the Lax shock tube, a stronger shock and contact, up to t = 0.14
+//   - 1DToro123: two rarefactions which separate (test 2 of Toro): a low density and pressure in the middle, up
+//     to t = 0.15
+//   - 1DCollision: two flows which collide: two shocks, up to t = 0.15
+//   - 1DViscousShockTube: the viscous shock tube (the data of Daru and Tenaud 2000, in 1D) on [0,1]: rho = 120
+//     (x < 0.5), 1.2 (x > 0.5), u = 0, p = rho/gamma, walls (no slip: u = 0) at x = 0 and x = 1, up to t = 1; the
+//     viscous terms: cmu, clambda (the viscous stress), kcondT (the heat conduction), labwall (the labels of the walls)
+//   - 1DViscousShock: the viscous shock wave of Becker (R. Becker, Stosswelle und Detonation, Z. Phys. 8, 1922; B. M.
+//     Johnson, J. Fluid Mech. 726, 2013), an exact solution of the Navier-Stokes system for a constant viscosity,
+//     clambda = -2/3 cmu and a Prandtl number 3/4 (the total enthalpy is constant): a steady shock from the velocity
+//     v0 (x -> -infinity) to v1 (x -> +infinity), moved at the velocity vinf; the data of J.-L. Guermond, M. Maier,
+//     B. Popov, I. Tomas (Second-order invariant domain preserving approximation of the compressible Navier-Stokes
+//     equations, 2021): gamma = 1.4, cmu = 0.01, vinf = 0.2, v0 = 1, rho = 1 on the left, Mach 3, on [-1,1.5], up
+//     to t = 3 (the shock moves by 0.6); Dirichlet (the exact solution) at both ends;
+//     rhoexact(tt), uexact(tt), eexact(tt): the exact density, velocity and internal energy at the point x at the
+//     time tt (setexact(tt): the 3 values rexa, uexa, eexa at once), labdir (the labels of the Dirichlet ends)
+//   - 1DPeriodicConstant: a constant state (rho = 1, u = 1, p = 1) on [0,4] periodic: it stays constant
+//   - 1DPeriodicContact: a periodic Gaussian bump of density rho = 1 + 0.5 g(x), u = 1, p = 1 on [0,4]: a contact
+//     discontinuity transported at the velocity 1, up to t = 4 (one turn: the density is back to the initial data)
+IFMACRO(case,1DSod)
+   macro riemanncase() 1//
+   real gamma=1.4, x0=0.5;
+   real rhoL=1., uL=0., pL=1., rhoR=0.125, uR=0., pR=0.1, Tf=0.2, dtplot=Tf/10;
+ENDIFMACRO
+IFMACRO(case,1DLax)
+   macro riemanncase() 1//
+   real gamma=1.4, x0=0.5;
+   real rhoL=0.445, uL=0.698, pL=3.528, rhoR=0.5, uR=0., pR=0.571, Tf=0.14, dtplot=Tf/10;
+ENDIFMACRO
+IFMACRO(case,1DToro123)
+   macro riemanncase() 1//
+   real gamma=1.4, x0=0.5;
+   real rhoL=1., uL=-2., pL=0.4, rhoR=1., uR=2., pR=0.4, Tf=0.15, dtplot=Tf/10;
+ENDIFMACRO
+IFMACRO(case,1DCollision)
+   macro riemanncase() 1//
+   real gamma=1.4, x0=0.5;
+   real rhoL=1., uL=1., pL=1., rhoR=1., uR=-1., pR=1., Tf=0.15, dtplot=Tf/10;
+ENDIFMACRO
+IFMACRO(case,1DViscousShockTube)
+   real gamma=1.4, x0=0.5;
+   real xa=0., xb=1.;// the domain [xa,xb]
+   real rhoL=120., uL=0., pL=120./gamma, rhoR=1.2, uR=0., pR=1.2/gamma, Tf=1., dtplot=Tf/50;
+   // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73), no slip on labwall
+   real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
+   int[int] labwall=[1,2];
+ENDIFMACRO
+IFMACRO(case,1DViscousShock)
+   real gamma=1.4, xa=-1., xb=1.5, Tf=3., dtplot=Tf/30;// the domain [xa,xb]
+   // the viscous terms: the viscosity cmu, clambda = -2/3 cmu, the heat conductivity kcondT (Prandtl 3/4)
+   real Prandtl=0.75, cmu=0.01, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/Prandtl;
+   int[int] labdir=[1,2];
+   // the steady shock: the velocities v0 (left) and v1 (right), v01 = sqrt(v0 v1) at x = 0, the momentum m0 = rho v
+   real vinf=0.2, v0=1., rhoinf=1., Mach0=3.;
+   real m0=rhoinf*v0, v1=v0*(gamma-1.+2./Mach0^2)/(gamma+1.), v01=sqrt(v0*v1);
+   real Lshock=2./(gamma+1.)*gamma*cmu/(Prandtl*m0);// the length scale of the profile (kappa/(m0 cv) = gamma cmu/(Pr m0))
+   // the profile, implicit: x as a function of the velocity v (v1 < v < v0), decreasing
+   func real xbecker(real v) { return Lshock*(v0/(v0-v1)*log((v0-v)/(v0-v01))-v1/(v0-v1)*log((v-v1)/(v01-v1))); }
+   // the velocity at xi: far from the shock v0 or v1 (v0 - v and v - v1 decrease as exponentials, below 1e-17:
+   // no computation, the case of the 2 ends); otherwise Newton (dx/dv = -Lshock v/((v0-v)(v-v1))) in an interval
+   // [a,b] which contains the solution and shrinks at each step (a bisection when Newton leaves it)
+   func real vbecker(real xi) {
+      if (xi*(v0-v1)/(Lshock*v0) < -40.) return v0;
+      if (-xi*(v0-v1)/(Lshock*v1) < -40.) return v1;
+      real a=v1, b=v0, v=v01;
+      for (int i=0; i<100; i++) {
+         real f=xbecker(v)-xi;
+         if (f > 0.) a=v; else b=v;// x decreases with v
+         real vn=v+f*(v0-v)*(v-v1)/(Lshock*v);
+         if (vn <= a || vn >= b) vn=(a+b)/2;
+         if (abs(vn-v) < 1.e-15) { v=vn; break; }
+         v=vn;
+      }
+      return v;
+   }
+   // the exact solution at the point x at the time tt (the steady shock moved at the velocity vinf)
+   real rexa, uexa, eexa;// set by setexact(tt): the 3 values with one computation of the velocity
+   func real setexact(real tt) { real v=vbecker(x-vinf*tt); rexa=m0/v; uexa=vinf+v; eexa=((gamma+1.)/(gamma-1.)*v01^2-v^2)/(2.*gamma); return rexa; }
+   func real rhoexact(real tt) { return m0/vbecker(x-vinf*tt); }
+   func real uexact(real tt) { return vinf+vbecker(x-vinf*tt); }
+   func real eexact(real tt) { real v=vbecker(x-vinf*tt); return ((gamma+1.)/(gamma-1.)*v01^2-v^2)/(2.*gamma); }
+ENDIFMACRO
+IFMACRO(case,1DPeriodicConstant)
+   real gamma=1.4;
+   real xp=0., xp1=4., Tf=4., dtplot=.1;
+   int Npx=200;
+   func rho0 = 1.;
+   func rhou0 = rho0;// u = 1
+   func E0 = 1./(gamma-1.) + 0.5*rho0;// p = 1
+   func real rhoexact(real tt) { return 1.; }
+ENDIFMACRO
+IFMACRO(case,1DPeriodicContact)
+   real gamma=1.4;
+   real xp=0., xp1=4., Tf=4., dtplot=.1;
+   int Npx=200;
+   // the periodic initial data: the Gaussian and its neighboring images
+   func real gp(real xx) { real s = 0; for (int i = -1; i <= 1; i++) s += exp(-((xx-1-i*xp1)/.3)^2); return s; }
+   func rho0 = 1. + 0.5*gp(x);
+   func rhou0 = rho0;// u = 1
+   func E0 = 1./(gamma-1.) + 0.5*rho0;// p = 1
+   func real rhoexact(real tt) { return 1. + 0.5*gp(x - tt - floor((x - tt)/xp1)*xp1); }// rho0 translated by tt
+ENDIFMACRO
+IFMACRO(riemanncase)
+  // ---- the exact solution of the Riemann problem (E. F. Toro, Riemann Solvers and Numerical Methods for Fluid
+  // Dynamics, chapter 4; no vacuum generated): p*, u* by bisection on the pressure function, then riemann(xi) sets
+  // rexa, uexa, pexa, the exact solution at xi = (x-x0)/t, and returns rexa
+  real gm1=gamma-1., gp1=gamma+1.;
+  real cL=sqrt(gamma*pL/rhoL), cR=sqrt(gamma*pR/rhoR);
+  if (2./gm1*(cL+cR) <= uR-uL) { cout << "freevol_euler_riemann.idp: vacuum is generated, not treated" << endl; exit(1); }
+  // the velocity change across the wave from the state (rk,pk) to the pressure p (shock if p > pk, else rarefaction)
+  func real fK(real p, real rk, real pk) {
+     real ck=sqrt(gamma*pk/rk);
+     if (p > pk) { real A=2./(gp1*rk), B=gm1/gp1*pk; return (p-pk)*sqrt(A/(p+B)); }
+     return 2.*ck/gm1*((p/pk)^(gm1/(2.*gamma))-1.);
+  }
+  real ps, us;// the intermediate state
+  {
+     real a=1.e-14, b=max(pL,pR);
+     while (fK(b,rhoL,pL)+fK(b,rhoR,pR)+uR-uL < 0.) b*=2.;
+     for (int i=0; i<200; i++) { real m=(a+b)/2; if (fK(m,rhoL,pL)+fK(m,rhoR,pR)+uR-uL > 0.) b=m; else a=m; }
+     ps=(a+b)/2;
+     us=.5*(uL+uR)+.5*(fK(ps,rhoR,pR)-fK(ps,rhoL,pL));
+  }
+  real rexa, uexa, pexa;// the exact solution at xi = (x-x0)/t, set by riemann(xi)
+  func real riemann(real xi) {
+     if (xi <= us) {// left of the contact: the 1-wave
+        if (ps > pL) {// shock
+           real SL=uL-cL*sqrt(gp1/(2.*gamma)*ps/pL+gm1/(2.*gamma));
+           if (xi <= SL) { rexa=rhoL; uexa=uL; pexa=pL; }
+           else { rexa=rhoL*(ps/pL+gm1/gp1)/(gm1/gp1*ps/pL+1.); uexa=us; pexa=ps; }
+        } else {// rarefaction
+           real csL=cL*(ps/pL)^(gm1/(2.*gamma));
+           if (xi <= uL-cL) { rexa=rhoL; uexa=uL; pexa=pL; }
+           else if (xi >= us-csL) { rexa=rhoL*(ps/pL)^(1./gamma); uexa=us; pexa=ps; }
+           else { uexa=2./gp1*(cL+gm1/2.*uL+xi); real c=2./gp1*(cL+gm1/2.*(uL-xi));
+                  rexa=rhoL*(c/cL)^(2./gm1); pexa=pL*(c/cL)^(2.*gamma/gm1); }
+        }
+     } else {// the 3-wave
+        if (ps > pR) {// shock
+           real SR=uR+cR*sqrt(gp1/(2.*gamma)*ps/pR+gm1/(2.*gamma));
+           if (xi >= SR) { rexa=rhoR; uexa=uR; pexa=pR; }
+           else { rexa=rhoR*(ps/pR+gm1/gp1)/(gm1/gp1*ps/pR+1.); uexa=us; pexa=ps; }
+        } else {// rarefaction
+           real csR=cR*(ps/pR)^(gm1/(2.*gamma));
+           if (xi >= uR+cR) { rexa=rhoR; uexa=uR; pexa=pR; }
+           else if (xi <= us+csR) { rexa=rhoR*(ps/pR)^(1./gamma); uexa=us; pexa=ps; }
+           else { uexa=2./gp1*(-cR+gm1/2.*uR+xi); real c=2./gp1*(cR-gm1/2.*(uR-xi));
+                  rexa=rhoR*(c/cR)^(2./gm1); pexa=pR*(c/cR)^(2.*gamma/gm1); }
+        }
+     }
+     return rexa;
+  }
+  // the exact density at the time tt at the points xx: r[i] = rho(xx[i],tt) (the initial data at tt = 0)
+  func int exact(real[int] & r, real[int] & xx, real tt) {
+    for (int i=0;i<xx.n;i++) r[i] = tt>0 ? riemann((xx[i]-x0)/tt) : (xx[i]<x0 ? rhoL : rhoR);
+    return 0;
+  }
+  cout << "exact intermediate state: p* = " << ps << " , u* = " << us << endl;
+ENDIFMACRO

@@ -1,34 +1,19 @@
-// the Euler system of gas dynamics in 2D (mesh) by finite volumes, without viscosity, parallel (PETSc) with
-//   distributed mesh adaptation, no global mesh: the parallel version of freevol_euler2d_without_viscosity_adapt.edp:
-//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, E_t + div((E + p) u) = 0,
-//   p = (gamma-1)(E - rho |u|^2/2)
-//   gamma = 1.4 (parameters=[gamma]; 2DForwardStep: gamma = 1 + Rg/Cv), up to t = Tf (the final time of the case)
-//   data (macro case, here 2DDoubleMach; the data of the cases: euler_cases_2D.idp, included after macro case()):
-//   - 2DRiemann: a 2D Riemann problem (4 states) on the unit square, Neumann, Tf = 0.3
-//   - 2DDoubleMach: the double Mach reflection on [0,4]x[0,1], Tf = 0.2
-//   - 2DRarefactionVacuum: a 1D rarefaction wave with vanishing temperature and density on the unit square,
-//     Tf = 0.12
-//   - 2DForwardStep: the supersonic forward-facing step (Mach 3 in a wind tunnel, Woodward and Colella 1984) on
-//     [0,3]x[0,1] with a step, Tf = 4, numflux HLL
-//   (with the viscous terms: 2DViscousShockTube of freevol_euler2d_with_viscosity.edp, sequential)
-//   distribution: MatCreate (macro_ddm.idp); A: the matrix of a P0 (the partition of unity), AK: the matrix of
-//   [P0,P0,P0,P0] (the exchanges of the 4 components)
-//   scheme: fvscheme(..., eq="euler"), P0 unknowns [rho,rhou,rhov,E], MUSCL (order 2) and Heun in time; at each
-//   stage: the time step is the min on all the processes, then the residual of the overlap cells is the one of
-//   their process (exchange); the interfaces between the processes (label -111111): Neumann, and not touched by
-//   the time dependent Dirichlet data (2DDoubleMach)
-//   distributed adaptation (every nadapt iterations), no global mesh:
-//   - ThNew = adaptmeshddm(Th, rho, ..., owned=Dunity[]): each process remeshes its part (the owned cells, Dunity =
-//     1), then the interfaces between the processes by bands of triangles
-//   - DmeshReconstruct(ThNew), remapP0ddmBuild + remapP0ddmApply: [rho,rhou,rhov,E] and the boundary values
-//     transferred (the 4 components together, one limiter: the mass, the momentum and the energy conserved
-//     exactly), DmeshCopy(ThNew, Th), MatCreate (fvscheme rebuilds itself); 2DForwardStep: the inflow state in
-//     [HBC,HuBC,HvBC,EBC] transferred by remapP0ddm too (a constant: exact)
-//   the plots: rho (P0) in 3D of all the processes in one window (plot(H, dim=3, fill=1, comm=mpiCommWorld))
-// options: -adapt (1, or 0: fixed mesh), -nadapt (20), -err (0.01), -hmin (L/500), -hmax (L/30) (L: the largest
-//          side of the bounding box of the domain), -Tf (the final time of the case), -nw: no plot
+// Euler equations of gas dynamics in 2D by finite volumes, without viscosity, in parallel (PETSc), with distributed
+//   mesh adaptation: the parallel version of freevol_euler2d_without_viscosity_adapt.edp (the same equations, scheme
+//   and cases: 2DForwardStep (the default), 2DRiemann, 2DDoubleMach, 2DRarefactionVacuum; the numerical flux: HLLC,
+//   nfl of the case)
+// distribution: MatCreate (macro_ddm.idp) with an overlap of order cells; A (P0, the partition of unity), AK
+//   ([P0,P0,P0,P0], the exchanges)
+// each time step: the Euler step on each local mesh, dt = the min on the processes, exchange of the residuals (the
+//   interfaces between the processes, label -111111: Neumann, not touched by the Dirichlet data of 2DDoubleMach)
+// adaptation (every nadapt steps), without any global mesh:
+//   - ThNew = adaptmeshddm(Th, rho, ..., owned=Dunity[]): the new part of the process
+//   - DmeshReconstruct (the overlap), remapP0ddm (conservative transfer: the unknowns and the boundary data),
+//     DmeshCopy, MatCreate
+// the plots: rho on the cells of all the processes in one window, in 3D
+// options: -adapt (1; 0: fixed mesh), -nadapt (20), -err (0.01), -hmin (L/500), -hmax (L/30) (L: the size of the
+//          domain), -Tf, -lim (limiter, 1), -nw: no plot
 // run: ff-mpirun -np 4 freevol_euler2d_without_viscosity_adapt_ddm.edp -wg
-//   (PARAM: the options of make check, bin/test-driver-ff: a short computation)
 // PARAM -Tf 0.01
 // NBPROC 2
 load "PETSc"// PETSc plugin
@@ -44,7 +29,7 @@ real Ldom;
 { real[int] bb(4); boundingbox(Th, bb); Ldom = max(bb[1]-bb[0], bb[3]-bb[2]); }// the size of the domain (global mesh)
 bool adapt = getARGV("-adapt", 1);
 string name = adapt ? "euler 2D adapted" : "euler 2D fixed";
-int order = 2, nadapt = getARGV("-nadapt", 20);
+int order = 2, lim = getARGV("-lim", 1), nadapt = getARGV("-nadapt", 20);
 real erru = getARGV("-err", 0.01), hmin = getARGV("-hmin", Ldom/500), hmax = getARGV("-hmax", Ldom/30);
 macro ThOverlap()order// EOM overlap of 2 cells (order 2)
 macro ThNewOverlap()order// EOM the same for the adapted mesh
@@ -64,11 +49,11 @@ Dunity[] = A.D;
 PhK [H,Hu,Hv,E] = [rho0, rhou0, rhov0, E0];
 PhK [HBC,HuBC,HvBC,EBC] = [0,0,0,0], [Hr,Hur,Hvr,Er] = [0,0,0,0], [Hp,Hup,Hvp,Ep];
 IFMACRO(case,2DForwardStep)
-[HBC,HuBC,HvBC,EBC] = [rhoBC,rhouBC,rhovBC,EBC0];// the inflow state
+  [HBC,HuBC,HvBC,EBC] = [rhoBC,rhouBC,rhovBC,EBC0];// the inflow state
 ENDIFMACRO
 real[int] params = [gamma];
 // labBC of the case; the interfaces (-111111): Neumann
-fvscheme FV([H,Hu,Hv,E], order=order, eq="euler", labelBC=labBC, numflux=nfl, limiter=1, parameters=params);// rebuilt after each adaptation
+fvscheme FV([H,Hu,Hv,E], order=order, eq="euler", labelBC=labBC, numflux=nfl, limiter=lim, parameters=params);// rebuilt after each adaptation
 real t = 0, dt, dtsub, dtl, CFL = 0.5;
 real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
 plot(H, dim=3, fill=1, value=1, wait=0, cmm=name + ": rho at t = 0 | ddmborder=0", comm=mpiCommWorld);
@@ -103,19 +88,19 @@ for (it = 0; t < Tf - 1e-10; it++) {
   Hp[] = H[];
   for (int l = 1; l <= 2; l++) {           // Heun, second order in time
     IFMACRO(case,2DDoubleMach)
-    // time dependent boundary values: the Dirichlet data in the cells of the boundary edges (not the interfaces)
-    for (int ib=0; ib<Th.nbe; ++ib) {
-      if (Th.be(ib).label == -111111) continue;// an interface between the processes
-      int kib=Th.be(ib).Element;           // the triangle of the boundary edge
-      int ee, iib=Th.be(ib).whoinElement;  // the edge in this triangle
-      if (Th[kib].adj((ee=iib)) != kib) continue;// an internal border: not on the boundary
-      x=.5*(Th.be(ib)[0].x+Th.be(ib)[1].x);
-      y=.5*(Th.be(ib)[0].y+Th.be(ib)[1].y);
-      HBC[][4*kib]=rhoDir;
-      HBC[][4*kib+1]=rhoDir*uxDir;
-      HBC[][4*kib+2]=rhoDir*uyDir;
-      HBC[][4*kib+3]=.5*rhoDir*(uxDir^2+uyDir^2)+rhoDir*eiDir;
-    }
+      // time dependent boundary values: the Dirichlet data in the cells of the boundary edges (not the interfaces)
+      for (int ib=0; ib<Th.nbe; ++ib) {
+        if (Th.be(ib).label == -111111) continue;// an interface between the processes
+        int kib=Th.be(ib).Element;           // the triangle of the boundary edge
+        int ee, iib=Th.be(ib).whoinElement;  // the edge in this triangle
+        if (Th[kib].adj((ee=iib)) != kib) continue;// an internal border: not on the boundary
+        x=.5*(Th.be(ib)[0].x+Th.be(ib)[1].x);
+        y=.5*(Th.be(ib)[0].y+Th.be(ib)[1].y);
+        HBC[][4*kib]=rhoDir;
+        HBC[][4*kib+1]=rhoDir*uxDir;
+        HBC[][4*kib+2]=rhoDir*uyDir;
+        HBC[][4*kib+3]=.5*rhoDir*(uxDir^2+uyDir^2)+rhoDir*eiDir;
+      }
     ENDIFMACRO
     dtl = fluxupdate(FV, [H,Hu,Hv,E], [Hr,Hur,Hvr,Er], [HBC,HuBC,HvBC,EBC]);
     mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);

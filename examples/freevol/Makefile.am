@@ -30,6 +30,7 @@ all-local: all.edp freefem++.pref
 # (a line // NBPROC n) are run by ff-mpirun (TEST_FFPPMPI) on n processes, only with MPI and PETSc (and ParMmg for
 # parmmg3d, parmmgs); the long ones are shortened by a line // PARAM -Tf ... or -nadapt ... (bin/test-driver-ff)
 TESTS_DDM = freevol_advection_primal/freevol_advection2d_ddm_periodic_adaptddm.edp \
+	freevol_euler_primal/freevol_euler2d_with_viscosity_adapt_ddm.edp \
 	freevol_euler_primal/freevol_euler2d_without_viscosity_adapt_ddm.edp \
 	freevol_igd_primal/freevol_igd2d_ddm_periodic_adaptddm.edp \
 	freevol_swtopo_primal/freevol_swtopo2d_ddm_periodic_adaptddm.edp
@@ -53,11 +54,12 @@ TESTS_SEQ = freevol_advection_primal/freevol_advection1d.edp \
 	freevol_bbm2d.edp \
 	freevol_bbm2d_circle.edp \
 	freevol_euler1d.edp \
-	freevol_euler1d_periodic.edp \
 	freevol_euler2d.edp \
-	freevol_euler2d_periodic.edp \
 	freevol_euler3d.edp \
-	freevol_euler3d_periodic.edp \
+	freevol_euler_primal/freevol_euler1d_with_viscosity_adapt.edp \
+	freevol_euler_primal/freevol_euler1d_with_viscosity_exact_adapt.edp \
+	freevol_euler_primal/freevol_euler1d_without_viscosity_adapt.edp \
+	freevol_euler_primal/freevol_euler2d_with_viscosity_adapt.edp \
 	freevol_euler_primal/freevol_euler2d_without_viscosity_adapt.edp \
 	freevol_igd_primal/freevol_igd1d.edp \
 	freevol_igd_primal/freevol_igd1d_periodic_adapt.edp \
@@ -90,6 +92,9 @@ endif MPI
 LIST_CONDITIONAL = $(TESTS_SEQ) $(CONDITIONAL_DDM) $(CONDITIONAL_DDM_PARMMG)
 
 EXTRA_DIST = *.edp freevol_advection_primal/*.edp freevol_igd_primal/*.edp freevol_igd_primal/*.idp \
+	freevol_euler_primal/freevol_euler1d_with_viscosity_adapt.edp freevol_euler_primal/freevol_euler1d_with_viscosity_exact_adapt.edp \
+	freevol_euler_primal/freevol_euler1d_without_viscosity_adapt.edp freevol_euler_primal/euler_cases_1D.idp \
+	freevol_euler_primal/freevol_euler2d_with_viscosity_adapt.edp freevol_euler_primal/freevol_euler2d_with_viscosity_adapt_ddm.edp \
 	freevol_euler_primal/freevol_euler2d_without_viscosity_adapt.edp \
 	freevol_euler_primal/freevol_euler2d_without_viscosity_adapt_ddm.edp freevol_euler_primal/euler_cases_2D.idp \
 	freevol_swtopo_primal/*.edp freevol_swtopo_primal/*.idp all.edp
