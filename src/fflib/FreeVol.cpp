@@ -37,6 +37,7 @@
 // *INDENT-ON* //
 
 #include "FreeVol.hpp"
+#include <functional>
 
 typedef const Fem2D::Mesh *pMesh;
 typedef double R;
