@@ -183,9 +183,9 @@ class OptimBMO : public OneOperator {
       double epsloc = arg(6, stack, 1e-4);
       double epsij = arg(7, stack, 1e-6);
       int n100 = arg(8, stack, 100L);
-      int diagrand = arg(9, stack, 0L);
-      R cmin = arg(9, stack, -1000.);
-      R cmax = arg(10, stack, 1000.);
+      int diagrand = 0;    // no named parameter (index 9 is "max", a double)
+      R cmin = arg(10, stack, -1000.);    // "min"
+      R cmax = arg(9, stack, 1000.);      // "max"
       string *datahist = arg(13, stack, (string *)0);
       string *datachist = arg(14, stack, (string *)0);
       int typealgo = arg(15, stack, 1L);
@@ -196,8 +196,8 @@ class OptimBMO : public OneOperator {
         Kn xmin(n), xmax(n);
         xmin = cmin;
         xmax = cmax;
-        Set_arg(11, stack, xmin);
-        Set_arg(12, stack, xmax);
+        Set_arg(12, stack, xmin);    // "vmin"
+        Set_arg(11, stack, xmax);    // "vmax"
 
         // Kn * para =
         GetAny< KN< double > * >(inittheparam.eval(stack));    // do allocation
@@ -257,8 +257,8 @@ basicAC_F0::name_and_type OptimBMO::E_BMO::name_param[] = {
   {"epsloc", &typeid(double)},      {"epsij", &typeid(double)},   {"n100", &typeid(long)},    // 8
   {"max", &typeid(double)},                                                                   // 9
   {"min", &typeid(double)},                                                                   // 10
-  {"vmax", &typeid(double)},                                                                  // 11
-  {"vmin", &typeid(double)},                                                                  // 12
+  {"vmax", &typeid(KN_< double >)},                                                                  // 11
+  {"vmin", &typeid(KN_< double >)},                                                                  // 12
   {"histfile", &typeid(string *)},                                                            // 13
   {"histcfile", &typeid(string *)},                                                           // 14
   {"algo", &typeid(long)}                                                                     // 15

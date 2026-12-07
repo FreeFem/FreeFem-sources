@@ -1093,6 +1093,20 @@ AnyType mmg_Op<MeshS>::operator( )(Stack stack) const {
         }
       }
     }
+    if (nargs[7]) {    // localParameter= (was declared but never read for a meshS)
+      const KNM< double > &localParameter = *GetAny< KNM< double > * >((*nargs[7])(stack));
+      if (localParameter.M( ) > 0) {
+        ffassert(localParameter.N() == 4);
+        if ( MMGS_Set_iparameter(mesh,sol,MMGS_IPARAM_numberOfLocalParam,localParameter.M()) != 1 ) {
+          exit(EXIT_FAILURE);
+        }
+        for(int j = 0; j < localParameter.M(); ++j) {
+          if ( MMGS_Set_localParameter(mesh,sol,MMG5_Triangle,localParameter(0,j),localParameter(1,j),localParameter(2,j),localParameter(3,j)) != 1 ) {
+            exit(EXIT_FAILURE);
+          }
+        }
+      }
+    }
 
   long iso=0L;
 

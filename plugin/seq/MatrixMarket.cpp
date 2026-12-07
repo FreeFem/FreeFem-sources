@@ -791,6 +791,9 @@ long savemtx(std::string *const &hb_filename, Matrice_Creuse< R > *const &sparse
     return savemtx(hb_filename,sparse_mat,false);
 };
 
+inline double mm_conj(double x) { return x; }
+inline complex<double> mm_conj(const complex<double> &x) { return std::conj(x); }
+
 template< typename R >
 long readmtx(const char *fname, MatriceMorse<R> *&pA,bool  bin)
 {
@@ -836,7 +839,13 @@ long readmtx(const char *fname, MatriceMorse<R> *&pA,bool  bin)
             if(verbosity >1999)  cout << " -- " <<k << " " <<  I <<" " << J << " " << V << endl;
             assert(I<=M && J <=N);
 
+            if (mm_is_pattern(matcode)) V = R(1.);    // no value in the file
             (*pA)(I-1,J-1)= V;
+            if (I != J) {    // only one triangle is stored in the file
+                if (mm_is_symmetric(matcode)) (*pA)(J-1,I-1)= V;
+                else if (mm_is_skew(matcode)) (*pA)(J-1,I-1)= -V;
+                else if (mm_is_hermitian(matcode)) (*pA)(J-1,I-1)= mm_conj(V);
+            }
         }
     }
     return 0;

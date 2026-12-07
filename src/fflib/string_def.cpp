@@ -51,6 +51,7 @@ class SubString {
     long i, n;
     SubString(string **ss, long ii, long jj) : s(*ss), i(ii), n(jj) {}
     SubString(string **ss, const SubArray &sb) : s(*ss), i(sb.start), n(sb.n) {
+      if (!s) s = *ss = newstring(); // string declared but never set
       ffassert(sb.step == 1);
     }
 };
@@ -64,7 +65,7 @@ extern int TheCurrentLine; // unset: by default
 extern long mpisize, mpirank;
 
 long get_size(string *p) { ffassert(p); return p->size(); }
-long get_sizep(string **p)  { ffassert(p && *p); return (*p)->size(); }
+long get_sizep(string **p)  { ffassert(p); return *p ? (*p)->size() : 0; } // *p == 0 : string declared but never set
 
 string **get_replace(string **pp, long i, long j, string *rr) {
   ffassert(pp && *pp);
@@ -116,7 +117,7 @@ template<bool B>
 String_find<B> to_String_find(string *p) { return String_find<B>(p); }
 
 template<bool B>
-String_find<B> to_String_findp(string ** p) { return String_find<B>(*p); }
+String_find<B> to_String_findp(string ** p) { if (!*p) *p = newstring(); return String_find<B>(*p); }
 
 template<bool B>
 long string_find(String_find<B> sf, string *s) { return sf.find(s); }

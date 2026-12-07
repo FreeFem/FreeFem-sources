@@ -133,8 +133,8 @@ void extract_token(ifstream &input_stream, char *token, int max_size) {
     input_stream.read((char *)&ch, sizeof(char));
     // if we've hit a comment char then read till the next "\n"
     if (ch == '#') {
-      while (ch != '\n') {
-        input_stream.read((char *)&ch, sizeof(char *));
+      while (ch != '\n' && input_stream.good( )) {
+        input_stream.read((char *)&ch, sizeof(char));
       }
     }
   } while (ch == ' ' || ch == '\t' || ch == '\n');

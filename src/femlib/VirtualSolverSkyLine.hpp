@@ -167,14 +167,17 @@ Z order_CutHill_McKee(Z n, Z *Ap, Z* Ai,Z*p)
                           << " size " << SL->size() << " typesolver: " <<typesolver
                           << std::endl;
 
+            // trans means A^H (as in addMatMul, UMFPACK_At, ...) but the LU skyline solves A^T:
+            // A^H x = b  <=>  A^T conj(x) = conj(b)   (conj is the identity for real K)
+            const bool cj = trans && typesolver==3;
             for(int k=0,oo=0; k<N;++k, oo+= A->n)
             {
                 K * xx = x+oo,  *bb =  b+oo;
                 for(Z i=0; i<A->n; ++i)
-                    v[i] = bb[p[i]];
+                    v[i] = cj ? HMat::conj(bb[p[i]]) : bb[p[i]];
                 SL->solve(v,trans);
                 for(Z i=0; i<A->n; ++i)
-                    xx[p[i]] = v[i];
+                    xx[p[i]] = cj ? HMat::conj(v[i]) : v[i];
                 
             }
         }

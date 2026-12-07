@@ -19,7 +19,7 @@ public:
     static const int TS_SYM=1,TS_DEF_POS=2,TS_PARA=4;
     typedef VirtualMatrix<I,R> VMat ;
     typedef void (*ERRORFunc)(int i,const char *cmm);
-    ERRORFunc ERRORHandle;
+    ERRORFunc ERRORHandle=nullptr;
     class VSolver {public:
         virtual R* solve(R *x,R*b,int N=0,int trans=0) =0;
         virtual void factorize(int st){ if(verbosity>4)  cout << " ** warning no factorisation" << st << endl;}

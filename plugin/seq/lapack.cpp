@@ -771,7 +771,7 @@ long lapack_dgelsy(KNM< double > *const &A, KNM< double > *const &B) {
    * integer     INFO
    * )
    */
-  intblas N = A->M( ), M = A->N( ), NB = B->N( ), LDA = &(*A)(0, 1) - &(*A)(0, 0);
+  intblas N = A->M( ), M = A->N( ), NB = B->M( ), LDA = &(*A)(0, 1) - &(*A)(0, 0);
   intblas INFO, LW = 3 * N + NB * (N + 1), RANK;
 
   KN< double > W(LW);
@@ -1253,9 +1253,9 @@ KNM< R > *Add4(KNM< R > *const &pS, KNM< R > *const &pA, KN_< long > const &I,
     for (int i = 0; i < n; ++i) {
       int ii = I[i];
       if (ii >= 0 && ii < An)
-        for (int j = 0; j < n; ++j) {
+        for (int j = 0; j < m; ++j) {
           int jj = J[j];
-          if (jj >= 0 && jj < An) S(i, j) += A(ii, jj);
+          if (jj >= 0 && jj < Am) S(i, j) += A(ii, jj);
         }
     }
   }

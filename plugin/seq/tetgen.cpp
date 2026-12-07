@@ -1716,11 +1716,11 @@ class Remplissage_Op : public E_F0mps {
     }
 
     args.SetNameParam(n_name_param, name_param, nargs);
-    if (nargs[2] && nargs[9]) {
+    if (nargs[1] && nargs[9]) {
       CompileError("uncompatible movemesh3 (Th, region= , reftet=  ");
     }
 
-    if (nargs[3] && nargs[10]) {
+    if (nargs[2] && nargs[10]) {
       CompileError("uncompatible movemesh3 (Th, label= , refface=  ");
     }
 
@@ -1769,7 +1769,7 @@ basicAC_F0::name_and_type Remplissage_Op::name_param[] = {
   {"region", &typeid(long)},                 // 9
   {"label", &typeid(KN_< long >)},           // 10
   {"addpointlist", &typeid(KN_< double  >)},    // 11
-  {"metric", &typeid(KN_< long >)}};
+  {"metric", &typeid(KN_< double >)}};
 
 class Remplissage : public OneOperator {
  public:
@@ -2033,11 +2033,11 @@ class ReconstructionRefine_Op : public E_F0mps {
     }
 
     args.SetNameParam(n_name_param, name_param, nargs);
-    if (nargs[2] && nargs[10]) {
+    if (nargs[1] && nargs[10]) {
       CompileError("uncompatible ... (Th, region= , reftet=  ");
     }
 
-    if (nargs[3] && nargs[11]) {
+    if (nargs[2] && nargs[11]) {
       CompileError("uncompatible ... (Th, label= , refface=  ");
     }
   }

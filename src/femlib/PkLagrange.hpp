@@ -425,13 +425,13 @@ public:
           f0[i] =0.;
         if (whatd & Fop_D0) {
             if(k==1) // edge
-            {   // close edge ie = arg min_e l[e2]+l[e1]
+            {   // close edge ie = arg max_e l[e0]+l[e1]  (l[e0]+l[e1] = 1 on edge e)
                 int ie = 0;
-                double lm = 2;
+                double lm = -2;
                 for(int i=0;i<Element::ne; ++i)
                 {
                     double li = (l[E::nvedge[i][0]] + l[E::nvedge[i][1]]);
-                    if( li < lm)  { ie= i;lm =li;}
+                    if( li > lm)  { ie= i;lm =li;}
                 }
                 f0[ie]=1;
             }

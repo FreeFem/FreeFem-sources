@@ -3507,7 +3507,6 @@ template< class R >
 AnyType IntFunction< R >::operator( )(Stack stack) const {
   MeshPoint mp = *MeshPointStack(stack);
   StackOfPtr2Free *wsptr2free = WhereStackOfPtr2Free(stack);
-  size_t swsptr2free = wsptr2free->size( );
   R r = 0;
 
   SHOWVERB(cout << " int " << endl);
@@ -3518,6 +3517,8 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
   const GQuadratureFormular< R1 > &FIE = di->FIE(stack);
   const GQuadratureFormular< R2 > &FIT = di->FIT(stack);
   const GQuadratureFormular< R3 > &FIV = di->FIV(stack);
+  // taken after FIE/FIT/FIV: a temporary quadrature formula (e.g. tripleQF(...)) must survive the loops
+  size_t swsptr2free = wsptr2free->size( );
 
   CDomainOfIntegration::typeofkind kind = di->kind;
   set< int > setoflab;
@@ -3539,7 +3540,7 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
     } else if (dim == 3 && !surface && !curve) {
       if (CDomainOfIntegration::int2d == kind)
         cout << "  -- boundary int border ( nQP: " << FIT.n << ") ,";
-      else if (CDomainOfIntegration::intalledges == kind)
+      else if (CDomainOfIntegration::intallfaces == kind)
         cout << "  -- boundary int all faces ( nQP: " << FIT.n << "),";
       else if (CDomainOfIntegration::intallVFedges == kind)
         cout << "  -- boundary int all VF face nQP: (" << FIT.n << "),";
@@ -3672,29 +3673,14 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
             }
             double area = K.area;
             if (umn >= 0) continue;    //  all positif => nothing
-            if (umx > 0) {             // coupe ..
-              int i0 = 0, i1 = 1, i2 = 2;
-
-              if (f[i0] > f[i1]) swap(i0, i1);
-              if (f[i0] > f[i2]) swap(i0, i2);
-              if (f[i1] > f[i2]) swap(i1, i2);
-
-              double c = (f[i2] - f[i1]) / (f[i2] - f[i0]);    // coef Up Traing
-              if (f[i1] < 0) {
-                double y = f[i2] / (f[i2] - f[i1]);
-                c *= y * y;
-              } else {
-                double y = f[i0] / (f[i0] - f[i1]);
-                c = 1. - (1. - c) * y * y;
-              };
-              assert(c > 0 && c < 1);
-              area *= 1 - c;
-            }
-            //  warning  quadrature  wrong just ok for constante FH, we must also change the
-            //  quadaturer points ..
-            // just order 1  here ???
-            for (int npi = 0; npi < FI.n; npi++) {
-              QuadraturePoint pi(FI[npi]);
+            //  quadrature on the sub-triangles where levelset<0 (as in the bilinear form)
+            R2 QQ[2][3];
+            double vol6[2];
+            QuadratureFormular FIM(FI, 3);
+            int ntK = UnderIso(f, QQ, vol6, 1e-14);
+            setQF< R2 >(FIM, FI, QuadratureFormular_T_1, QQ, vol6, ntK);
+            for (int npi = 0; npi < FIM.n; npi++) {
+              QuadraturePoint pi(FIM[npi]);
               MeshPointStack(stack)->set(Th, K(pi), pi, K, K.lab);
               r += area * pi.a * GetAny< R >((*fonc)(stack));
             }
@@ -3856,9 +3842,9 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
 
       {
         const GQuadratureFormular< R2 > &FI = FIT;
-        int lab;
         for (int e = 0; e < Th.nbe; e++) {
-          if (all || setoflab.find(lab = Th.be(e).lab) != setoflab.end( )) {
+          int lab = Th.be(e).lab;
+          if (all || setoflab.find(lab) != setoflab.end( )) {
             int ie, i = Th.BoundaryElement(e, ie);
             const Mesh3::Element &K(Th[i]);
             R3 NN = K.N(ie);
@@ -3924,14 +3910,14 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
           wsptr2free->clean(swsptr2free);    // ADD FH 11/2017
         }
       }
-    } else if (kind == CDomainOfIntegration::intalledges) {
+    } else if (kind == CDomainOfIntegration::intallfaces) {
       const GQuadratureFormular< R2 > &FI = FIT;
-      int lab;
       for (int i = 0; i < Th.nt; i++)
         if (all || setoflab.find(Th[i].lab) != setoflab.end( ))
           for (int ie = 0; ie < 4; ie++)    // Coorection mai 2018 FH ???????????????? never tested
           {
             const Mesh3::Element &K(Th[i]);
+            int lab = K.lab;    // same convention as the varf version (problem.cpp)
             R3 NN = K.N(ie);
             double mes = NN.norme( );
             NN /= mes;
@@ -3947,6 +3933,8 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
             }
           }
       wsptr2free->clean(swsptr2free);    // ADD FH 11/2017
+    } else {
+      InternalError("CDomainOfIntegration kind unknown");
     }
 
   }
@@ -4089,29 +4077,14 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
             }
             double area = K.mesure( );
             if (umn >= 0) continue;    //  all positif => nothing
-            if (umx > 0) {             // coupe ..
-              int i0 = 0, i1 = 1, i2 = 2;
-
-              if (f[i0] > f[i1]) swap(i0, i1);
-              if (f[i0] > f[i2]) swap(i0, i2);
-              if (f[i1] > f[i2]) swap(i1, i2);
-
-              double c = (f[i2] - f[i1]) / (f[i2] - f[i0]);    // coef Up Traing
-              if (f[i1] < 0) {
-                double y = f[i2] / (f[i2] - f[i1]);
-                c *= y * y;
-              } else {
-                double y = f[i0] / (f[i0] - f[i1]);
-                c = 1. - (1. - c) * y * y;
-              };
-              assert(c > 0 && c < 1);
-              area *= 1 - c;
-            }
-            //  warning  quadrature  wrong just ok for constante FH, we must also change the
-            //  quadaturer points ..
-            // just order 1  here ???
-            for (int npi = 0; npi < FI.n; npi++) {
-              QuadraturePoint pi(FI[npi]);
+            //  quadrature on the sub-triangles where levelset<0 (as in the bilinear form)
+            R2 QQ[2][3];
+            double vol6[2];
+            QuadratureFormular FIM(FI, 3);
+            int ntK = UnderIso(f, QQ, vol6, 1e-14);
+            setQF< R2 >(FIM, FI, QuadratureFormular_T_1, QQ, vol6, ntK);
+            for (int npi = 0; npi < FIM.n; npi++) {
+              QuadraturePoint pi(FIM[npi]);
               MeshPointStack(stack)->set(Th, K(pi), pi, K, NNt, K.lab);
               r += area * pi.a * GetAny< R >((*fonc)(stack));
             }

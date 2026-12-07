@@ -236,7 +236,7 @@ class Vtkwritesol_Op : public E_F0mps {
       what = 1;
       nbfloat = 1;
       evct = to< double >(args[2]);
-    } else if (BCastTo< pfer >(args[2])) {
+    } else if (BCastTo< pf3r >(args[2])) {    // a finite element function on a mesh3 (was pfer: 2d)
       what = 1;
       nbfloat = 1;
       evct = to< double >(args[2]);

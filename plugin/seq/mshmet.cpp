@@ -624,10 +624,10 @@ AnyType mshmet2d_Op::operator( )(Stack stack) const {
   KN< double > *pmetric = new KN< double >(Th.nv);
   KN< double > &metric = *pmetric;
 
-  if (intopt[1] == 1) {
-    metric.resize(6 * Th.nv);
-    metric = 0.;
+  if (intopt[1] == 0) {
+    metric.resize(3 * Th.nv);    // anisotropic 2d metric: m11, m12, m22 per vertex
   }
+  metric = 0.;
 
   // definiton d'une metric par default
   if (nargs[2]) {
@@ -692,7 +692,12 @@ AnyType mshmet2d_Op::operator( )(Stack stack) const {
     exit(1);
   }
 
-  metric_mshmet_to_ff_metric(mshmetsol, &mshmetmesh->info, metric);
+  if (mshmetmesh->info.iso == 1) {
+    metric_mshmet_to_ff_metric(mshmetsol, &mshmetmesh->info, metric);
+  } else {    // 2d: the library stores 3 coefficients per vertex (not 6 as in 3d)
+    metric.resize(3 * nv);
+    for (int k = 0; k < 3 * nv; k++) metric[k] = mshmetsol->met[k + 1];
+  }
 
   // faire les free
   myMSHMET_free(mshmetmesh, mshmetsol);

@@ -300,7 +300,7 @@ ostream *Write(Stream_b<ostream> const &io, KNM<T> *const &data) {
 template< class T,class TW >
 ostream *Write( ostream * f, T data) {
     TW dataw=data;
-    f->write(reinterpret_cast< const char * >(&dataw), sizeof(T));
+    f->write(reinterpret_cast< const char * >(&dataw), sizeof(TW));
     return f;
 }
 // correction 27/09/24 FH..

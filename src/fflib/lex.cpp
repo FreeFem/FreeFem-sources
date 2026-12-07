@@ -395,6 +395,7 @@ debut:
         {
             real=true;
             buf[i++]=source().get(),nc=source().peek();
+            buf[i-1]='e'; // atof does not know the fortran exponent d or D : 1d3 was read as 1
             if (nc =='+' || nc =='-' || isdigit(nc))  buf[i++]=source().get(),nc=source().peek();
             while ( isdigit(nc) && i < 1024 ) buf[i++]=source().get(),nc=source().peek();
         }
@@ -430,7 +431,7 @@ debut:
         int i;
         char cc,ccc;
         for (     i = 0,cc=source().peek();
-                  i < 1024 &&  ( (isprint(cc)|isspace(cc)) && cc !='\n'  && cc !='"');
+                  i < 1024 &&  ( ((cc & 0x80) || isprint(cc) || isspace(cc)) && cc !='\n'  && cc !='"'); // (cc & 0x80) : byte of a non ascii char (utf8, latin1)
                   cc=source().peek(),++i
             )
         {
@@ -736,9 +737,27 @@ bool mylex::SetMacro(int &ret)
         int nbparam =0;
         MacroData macroparm;
 
-        int rr=basescanprint();
+        // an empty definition without parameter: "macro name //" or "NewMacro name EndMacro"
+        // (basescan eats the comment // and the newlines, and the definition was the following lines of the script)
+        bool emptydef=false;
+        if(oldmacro)
+        {
+            int cs;
+            while( (cs=source().peek()) == ' ' || cs == '\t') source().get();
+            if(cs == '/')
+            {
+                source().get();
+                emptydef = source().peek() == '/';
+                source().putback('/');
+            }
+        }
+        int rr= emptydef ? 0 : basescanprint();
         string def;
-        if (rr!='(')
+        if( !oldmacro && rr == ID && strcmp(buf,endmacro) == 0)
+            emptydef=true; // EndMacro is already read
+        else if (emptydef)
+            ; // the reading loop stops on the //
+        else if (rr!='(')
             def += buf;
         else
         {
@@ -772,6 +791,7 @@ bool mylex::SetMacro(int &ret)
 
         macroparm.l = linenumber;
         macroparm.f = file();
+        if( !(emptydef && !oldmacro) )
         do
         {
             int lk=0,nl=0;
@@ -1414,7 +1434,7 @@ void  mylex::xxxx::open(mylex *lex,const char * ff,int ts)
         }
     }
     else
-        filename=newstring(ff);
+        filename=newstring(dirname+ff); // dirname is not empty if the file was found in the directory of the including file
 
     // Error message if no path was right
     if (!f || !*f)
@@ -1530,11 +1550,10 @@ mylex::mylex(ostream & out,bool eecho,const KN<String> *pargs)
         for (int i=1; i<args.N(); ++i)
         {
             const string &a= args[i];
-            size_t id=a.find_first_of("-D");
-            if( id == 0)
+            if( a.compare(0,2,"-D") == 0) // begin with -D  (find_first_of("-D") is true for all strings beginning with - or D)
             {
                 size_t ie=a.find_first_of("=");
-                if( ie != std::string::npos && ie > 3)
+                if( ie != std::string::npos && ie > 2) // -DN=1 : macro name with 1 char is ok
                     AddMacro(a.substr(2,ie-2),a.substr(ie+1,a.length()-ie-1));
 
             }

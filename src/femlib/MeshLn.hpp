@@ -127,15 +127,15 @@ namespace Fem2D {
     }
     R3 NormalT() const {
         R3 V(at(0),at(1));
-	ffassert(V.x != 0 || V.y != 0);
         R3 N = V^R3(0,0,1);
+        if (V.x == 0 && V.y == 0) N = V^R3(1,0,0); // edge parallel to the z axis: take another orthogonal direction
 	return N;
     }
 
     R3 NormalTUnitaire() const {
         R3 V(at(0),at(1));
-	ffassert(V.x != 0 || V.y != 0);
 	R3 N = V^R3(0,0,1);
+	if (V.x == 0 && V.y == 0) N = V^R3(1,0,0); // edge parallel to the z axis: take another orthogonal direction
 	return N/N.norme();
     }
    R3 TangenteUnitaire() const {
