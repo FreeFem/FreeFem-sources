@@ -805,7 +805,7 @@ template<class A,class B>
 template<class A> 
   AnyType UnRefCopyPtr(Stack s,const AnyType &a) { 
     A ** ppa=PGetAny<A*>(a);
-    A * pc = *ppa ? new A(**ppa) : nullptr;
+    A * pc = *ppa ? new A(**ppa) : new A(); // a declared but never set variable (null) is an empty value
     return   SetPtrAny(Add2StackOfPtr2Free(s,pc)) ;}
        
     
@@ -3531,7 +3531,7 @@ class ForAllLoopOpBase :  public E_F0mps { public:
     AnyType v(Stack s)   const { return epl->fv(s);}
     AnyType i(Stack s)   const { return epl->fi(s);}
     AnyType j(Stack s)   const { return epl->fj(s);}
-    void code(Stack s) const { (*ecode)(s) ;}
+    void code(Stack s) const { if(ecode) (*ecode)(s) ;} // ecode == 0 : empty instruction, for [i,ai : a] ;
   //  void end(Stack s) const { if(efin) (*efin)(s);}
     
     

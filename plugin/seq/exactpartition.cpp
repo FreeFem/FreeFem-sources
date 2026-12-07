@@ -95,7 +95,7 @@ long exactpartition(FEbaseArrayKn< double > *const &p, KN< long > *const &pj) {
       kerr++;
     }
 
-    v[i] = vi ? *vi : 0;
+    v[i] = vi ? (double *)*vi : 0;
   }
 
   ffassert(kerr == 0);

@@ -318,7 +318,7 @@ class MeshPointBase { public:
      Th3=&K.Vh.Th;
      region = T3->lab;
      label = ll;
-     t=(*Th)(T);
+     t=(*Th3)(T3);
      v=f=e=-1;
      N=R3();
      Nt=R3();
@@ -347,7 +347,7 @@ class MeshPointBase { public:
      else if (kk==3)
       {
 	 v = 6-ll[0]-ll[1]-ll[2];// 3 = 0+1+2 sommet oppose
-	 label=(*T)[v].lab;
+	 label=(*T3)[v].lab;
       }
      else  {
        //  on edge
@@ -462,7 +462,7 @@ class MeshPointBase { public:
         region = TS->lab;
         label = ll;
         v=f=-1;
-        t=(*Th)(T);
+        t=(*ThS)(TS);
         e=iedge;
         throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
         N=NN;
@@ -483,7 +483,7 @@ class MeshPointBase { public:
         region = TS->lab;
         label = ll;
         v=f=-1;
-        t=(*Th)(T);
+        t=(*ThS)(TS);
         e=iedge;
       //  throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
         Nt = TS->NormalTUnitaire();//
@@ -535,7 +535,7 @@ class MeshPointBase { public:
         if (kk==0) label=0;
         else if (kk==2) {
           v = 3-ll[0]-ll[1];// 3 = 0+1+2 sommet oppose
-          label=(*T)[v].lab;
+          label=(*TS)[v].lab;
         }
         else  {
           //  e = ll[0];
@@ -670,7 +670,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
         region = TS->lab;
         label = ll;
         v=f=e=-1;
-        t=(*Th)(T);
+        t=(*ThL)(TL);
         v=ipoint;// correction FH juin 2021
         throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
         N=NN;
@@ -689,7 +689,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
         region = TS->lab;
         label = ll;
         v=f=e=-1;
-        t=(*Th)(T);
+        t=(*ThL)(TL);
         v=ipoint;// correction FH juin 2021
         throwassert( ipoint <0 || Abs( (NN,NN) -1.0) < 1e-5 );
         N=NN;
@@ -959,7 +959,7 @@ class MeshPoint : public MeshPointBase { public:
               if(VF==0)
               {
                   int ieo=v,to=t,ie=v;
-                  t=ThS->ElementAdj(t,ie);
+                  t=ThL->ElementAdj(t,ie);
                   if ( t == to ||  t <  0 ) { t=to; return false;}
                   v=ie;
                   TL = &(*ThL)[t];
@@ -1011,7 +1011,7 @@ class MeshPoint : public MeshPointBase { public:
               }
              
           }
-          if( dHat==3)
+          else if( dHat==3)
           {
               if (!(Th3 && T3 && t >=0 && f>=0)) return false;//  modif
               if(VF==0)

@@ -287,7 +287,7 @@ long copyfile(string *const &filecp, string *const &target) {
     cout << "  cpfile :" << filein << "-> " << filetarget << endl;
   }
 
-  if (!source && !dest) {
+  if (!source || !dest) {
     cout << " erreur copy file form " << endl;
     cout << " file in    : " << filein << " " << source << endl;
     cout << " file taget : " << filetarget << " " << dest << endl;
@@ -313,21 +313,21 @@ static void init( ) {
   zzzfff->Add("Directory", atype< DIR ** >( ));
   TheOperators->Add("<-", new OneOperator2< DIR **, DIR **, string * >(OpenDir));
   Global.Add("readdir", "(", new OneOperator1s_< string *, DIR ** >(ReadDir));
-  Global.New("modeRWXu long", CConstant< bool >(0700));
-  Global.New("modeRWXg long", CConstant< bool >(070));
-  Global.New("modeRWXo long", CConstant< bool >(07));
+  Global.New("modeRWXu", CConstant< long >(0700));
+  Global.New("modeRWXg", CConstant< long >(070));
+  Global.New("modeRWXo", CConstant< long >(07));
 
-  Global.New("modeRu long", CConstant< bool >(0400));
-  Global.New("modeRg long", CConstant< bool >(040));
-  Global.New("modeRo long", CConstant< bool >(04));
+  Global.New("modeRu", CConstant< long >(0400));
+  Global.New("modeRg", CConstant< long >(040));
+  Global.New("modeRo", CConstant< long >(04));
 
-  Global.New("modeWu long", CConstant< bool >(0200));
-  Global.New("modeWg long", CConstant< bool >(020));
-  Global.New("modeWo long", CConstant< bool >(02));
+  Global.New("modeWu", CConstant< long >(0200));
+  Global.New("modeWg", CConstant< long >(020));
+  Global.New("modeWo", CConstant< long >(02));
 
-  Global.New("modeXu long", CConstant< bool >(0100));
-  Global.New("modeXg long", CConstant< bool >(010));
-  Global.New("modeXo long", CConstant< bool >(01));
+  Global.New("modeXu", CConstant< long >(0100));
+  Global.New("modeXg", CConstant< long >(010));
+  Global.New("modeXo", CConstant< long >(01));
 
   Global.Add("unlink", "(", new OneOperator1< long, string * >(ff_unlink));
   Global.Add("rmdir", "(", new OneOperator1< long, string * >(ff_rmdir));

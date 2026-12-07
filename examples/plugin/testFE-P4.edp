@@ -39,9 +39,10 @@ for (int i=0;i<Vh.ndofK;++i)
 //  cout << "Flux  edges = " << edges[] << endl; 
   edges[]=vMean(0,Eh);
 //  cout << " Mean   edges = " << edges[] << endl; 
-  real je= intallfaces(Th)(square(jump(a1)));
+  real je= intallfaces(Th)(InternalBE*square(jump(a1)));
+  
   if( je > 1e-10) err++;
-  if( je > 1e-10) plot(a1, wait=1,cmm="w_"+i); 
+  if( je > 1e-10) plot(a1, wait=1,cmm="w_"+i+" err="+err+ " " + je ); 
   b1=a1;// interpolation 
 
  // plot(a1,b1,cmm="w"+i, wait=1); 

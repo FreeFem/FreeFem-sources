@@ -463,10 +463,10 @@ double TypeOfFE_P0VF::Pi_h_coef[]={1.,1.,1.}; //  bofbof a verifier ...
    R r=0;
    if (op==0)
     {
-      R l0=0,l1=PHat.x,l2=PHat.y;
-      l1 = l1 * 3. < 1;
-      l2 = l2 * 3. < 1;
-      l0 = 1 - l1 -l2;// // FH & AS july 2020 
+      R l0=1-PHat.x-PHat.y,l1=PHat.x,l2=PHat.y;
+      // indicator function of the dual cell of the nearest vertex (largest barycentric coordinate)
+      int im = (l0>=l1 && l0>=l2) ? 0 : (l1>=l2 ? 1 : 2);
+      l0 = (im==0); l1 = (im==1); l2 = (im==2);
 
       r = u0*l0+u1*l1+l2*u2;
     }
@@ -485,9 +485,9 @@ void TypeOfFE_P0VF::FB(const bool *whatd,const Mesh & ,const Triangle & K,const 
    {
   R2 A(K[0]), B(K[1]),C(K[2]);
   R l0=1-PHat.x-PHat.y,l1=PHat.x,l2=PHat.y;
-  l1 = l1 * 3. < 1;
-  l2 = l2 * 3. < 1;
-  l0 = 1 - l1 -l2;// FH & AS july 2020
+  // indicator function of the dual cell of the nearest vertex (largest barycentric coordinate)
+  int im = (l0>=l1 && l0>=l2) ? 0 : (l1>=l2 ? 1 : 2);
+  l0 = (im==0); l1 = (im==1); l2 = (im==2);
 
   throwassert(val.N() >=3);
   throwassert(val.M()==1 );
@@ -1201,10 +1201,10 @@ void TypeOfFE_P1Bubble::FB(const bool *whatd,const Mesh & ,const Triangle & K,co
   {
     assert(val.K()>op_dxy);
     RN_ fxy(val('.',0,op_dxy));
-    R lbdxy= 9*(Dl0.x*Dl1.y+ Dl0.y*Dl1.x)*l2+(Dl1.x*Dl2.y+Dl1.y*Dl2.x)*l0+(Dl2.x*Dl0.y+Dl2.y*Dl0.x)*l1;
-    fxy[0] = 4*Dl0.x*Dl0.y-lbdxy;
-    fxy[1] = 4*Dl1.x*Dl1.y-lbdxy;
-    fxy[2] = 4*Dl2.x*Dl2.y-lbdxy;
+    R lbdxy= 9*((Dl0.x*Dl1.y+ Dl0.y*Dl1.x)*l2+(Dl1.x*Dl2.y+Dl1.y*Dl2.x)*l0+(Dl2.x*Dl0.y+Dl2.y*Dl0.x)*l1);
+    fxy[0] = -lbdxy;
+    fxy[1] = -lbdxy;
+    fxy[2] = -lbdxy;
     fxy[3] = +3*lbdxy;
   }
   }
@@ -1385,7 +1385,7 @@ void TypeOfFE_P2bLagrange::FB(const bool *whatd,const Mesh & ,const Triangle & K
   {
     assert(val.K()>op_dxy);
     RN_ fxy(val('.',0,op_dxy));
-    R lbdxy= 3*(Dl0.x*Dl1.y+ Dl0.y*Dl1.x)*l2+(Dl1.x*Dl2.y+Dl1.y*Dl2.x)*l0+(Dl2.x*Dl0.y+Dl2.y*Dl0.x)*l1;
+    R lbdxy= 3*((Dl0.x*Dl1.y+ Dl0.y*Dl1.x)*l2+(Dl1.x*Dl2.y+Dl1.y*Dl2.x)*l0+(Dl2.x*Dl0.y+Dl2.y*Dl0.x)*l1);
     R lbd4xy= lbdxy*4;
 
     fxy[0] = 4*Dl0.x*Dl0.y + lbdxy;

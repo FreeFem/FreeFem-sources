@@ -131,7 +131,7 @@ int gladys(double q[3][2], double u[2], double c[3], double a[3][3]) {    // PSI
 
   if (!oneaval) {
     if (i1 < 0) {
-      cout << "bug\n";
+      return 0;    // u.grad(w_i) = 0 for the 3 vertices (zero velocity): no contribution
     }
 
     int i = i1, ip = (i + 1) % 3, ipp = (i + 2) % 3;

@@ -34,6 +34,30 @@ inline double pow(double x,long l) { return pow(x,(double)l);}
 #endif
 
 
+// Size check of the array operations: the checks of RNM (K_throwassert) are off without CHECK_KN
+// and assert(SameShape(..)) is off with NDEBUG, so a too short right hand side was read out of bound.
+// The loops are on the left hand side array a: every array of the right hand side must have at least a.N() items.
+inline void ErrorArraySize(long n,long m)
+{ cerr << " Error: array operation, left size " << n << " > right size " << m << endl;
+  ExecError("array operation with incompatible sizes");}
+template<class A,class B> inline void CheckArraySize(const A & ,const B & ) {} // other types: no check
+template<class K> inline void CheckArraySize(const KN_<K> & a,const KN_<K> & b) { if(a.N() > b.N() && b.step != 0) ErrorArraySize(a.N(),b.N());} // step == 0: a constant seen as an array (c ? a : 1.)
+template<class K> inline void CheckArraySize(const KN_<K> & a,const KN<K> & b) { if(a.N() > b.N()) ErrorArraySize(a.N(),b.N());}
+template<class K> inline void CheckArraySize(const KN_<K> & a,const Add_KN_<K> & b) { CheckArraySize(a,b.a); CheckArraySize(a,b.b);}
+template<class K> inline void CheckArraySize(const KN_<K> & a,const Sub_KN_<K> & b) { CheckArraySize(a,b.a); CheckArraySize(a,b.b);}
+template<class K> inline void CheckArraySize(const KN_<K> & a,const DotStar_KN_<K> & b) { CheckArraySize(a,b.a); CheckArraySize(a,b.b);}
+template<class K> inline void CheckArraySize(const KN_<K> & a,const DotSlash_KN_<K> & b) { CheckArraySize(a,b.a); CheckArraySize(a,b.b);}
+template<class K> inline void CheckArraySize(const KN_<K> & a,const Add_Mulc_KN_<K> & b) { CheckArraySize(a,b.a); CheckArraySize(a,b.b);}
+template<class K> inline void CheckArraySize(const KN_<K> & a,const if_arth_KN_<K> & b) { CheckArraySize(a,b.a); CheckArraySize(a,b.b); CheckArraySize(a,b.c);}
+template<class K> inline void CheckArraySize(const KN_<K> & a,const Mulc_KN_<K> & b) { CheckArraySize(a,b.a);}
+template<class K> inline void CheckArraySize(const KN_<K> & a,const Divc_KN_<K> & b) { CheckArraySize(a,b.a);}
+template<class K> inline void CheckArraySize(const KN_<K> & a,const Mul_KNM_KN_<K> & b)
+{ if(a.N() > b.A.N()) ErrorArraySize(a.N(),b.A.N()); if(b.A.M() > b.b.N()) ErrorArraySize(b.A.M(),b.b.N());}
+template<class K,class A,class B,class BB> inline void CheckArraySize(const KN_<K> & a,const F_KN_<K,A,B,BB> & b) { if(a.N() > b.N()) ErrorArraySize(a.N(),b.N());}
+template<class K> inline void CheckArraySize(const KNM<K> & a,const outProduct_KN_<K> & b)
+{ if(a.N() > b.N()) ErrorArraySize(a.N(),b.N()); if(a.M() > b.M()) ErrorArraySize(a.M(),b.M());}
+
+
 template<class R,class A=R> 
 struct Op1_neg {
   using argument_type  = A;
@@ -132,7 +156,11 @@ struct Op2_mod {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = R;
-  static R f(const A & a,const B & b)  { return ((R)a % (R)b);} }; 
+  static R f(const A & a,const B & b)  {
+     if (b == B())
+       {cerr <<  a << "%" << b << " : " <<  typeid(A).name()  << " " << typeid(B).name()
+             << " " << typeid(R).name() << endl;ExecError(" Mod by 0");}
+     return ((R)a % (R)b);} }; 
 
 template<class A,class B=A> 
 struct Op2_lt {
@@ -269,6 +297,17 @@ struct Op2_pow {
   using second_argument_type = B;
   using result_type          = R;
   static R f(const A & a,const B & b)  { return R(pow(a,b));}};
+// int^int : exact integer computation (pow in double is wrong after 2^53, 3^37 for example)
+template<>
+struct Op2_pow<long,long,long> {
+  using first_argument_type  = long;
+  using second_argument_type = long;
+  using result_type          = long;
+  static long f(const long & a,const long & b)  {
+    if (b < 0) return long(pow((double) a,(double) b));
+    long r=1, x=a, n=b;
+    while (n) { if (n&1) r *= x; n >>= 1; if (n) x *= x; }
+    return r;}};
   
 
 
@@ -281,7 +320,7 @@ struct Op_Read {
    {
        if( !f || !*f) ExecError("Fatal Error: file not open in read value (Op_Read)");
        *f >> *a;
-       if(!f->good()) ExecError("Fatal Error: file  not good in read array (Op_ReadKN)");
+       if(f->fail()) ExecError("Fatal Error: file  not good in read array (Op_ReadKN)");
      return f;
    }
 };
@@ -297,7 +336,7 @@ struct Op_ReadP {
      if( ! *a)  *a= new A ;
      if( !f || !*f) ExecError("Fatal Error: file not open in read value (Op_Read)");
      *f >> **a;
-     if(!f->good()) ExecError("Fatal Error: file  not good in read array (Op_ReadKN)");
+     if(f->fail()) ExecError("Fatal Error: file  not good in read array (Op_ReadKN)");
      return f;
    }
 };
@@ -312,7 +351,7 @@ struct Op_ReadKN {
      if( !f || !*f) ExecError("Fatal Error: file not open in read array (Op_ReadKN)");
      int n;char c;
      *f >> n;
-     if(!f->good()) ExecError("Fatal Error: file  not good in read array (Op_ReadKN)");
+     if(f->fail()) ExecError("Fatal Error: file  not good in read array (Op_ReadKN)");
      
      if(n !=a->N()) {
         cerr << " length on the array " << a->N() << " != " << n << " length in file " << endl;
@@ -324,7 +363,7 @@ struct Op_ReadKN {
        // buffer problem if reading value are out range
        for (int i=0;i<n;i++) {
            *f >> (*a)[i] ;
-           if (!f->good()) {
+           if (f->fail()) {
                cerr << " reading problem with value i:" << i << " .... " <<(*a)[i]<<endl;
                ExecError("Fatal Error: file  not good in read array (Op_ReadKN)");
                cout << "test i: " << i << " -> " << (*a)[i] << " " << f->good() << endl;
@@ -343,7 +382,7 @@ struct Op_ReadKNM {
         if( !f || !*f) ExecError("Fatal Error: file not open in read array (Op_ReadKNM)");
         int n,m;char c;
         *f >> n >> m;
-        if(!f->good()) ExecError("Fatal Error: file  not good in read array (Op_ReadKNM)");
+        if(f->fail()) ExecError("Fatal Error: file  not good in read array (Op_ReadKNM)");
         
         if(n !=a->N() || m != a->M()    ) {
             cerr << " length on the array  N " << a->N() << " != " << n << " n in file " << endl;
@@ -356,7 +395,7 @@ struct Op_ReadKNM {
         for (int i=0;i<n;i++)
             for (int j=0;j<m;j++) {
                 *f >> (*a)(i,j) ;
-                if (!f->good()) {
+                if (f->fail()) {
                     cerr << " reading problem with value i:" << i << " .... " <<(*a)[i]<<endl;
                     ExecError("Fatal Error: file  not good in read array (Op_ReadKN)");
                     cout << "test (i,j): (" << i <<","<<j<<")"<< " -> " << (*a)(i,j) << " " << f->good() << endl;
@@ -481,7 +520,10 @@ struct set_eq_div {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a,const B & b)  { *a /= b; return a;}
+  static A* f(A* const  & a,const B & b)  {
+     if (b == B())
+       {cerr <<  *a << "/=" << b << " : " <<  typeid(A).name()  << " " << typeid(B).name() << endl;ExecError(" Div by 0");}
+     *a /= b; return a;}
 };
 
 
@@ -515,7 +557,7 @@ struct set_eqarrayp_add {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  { assert(SameShape(*a,*b)); *a += *b; return a;}
+  static A* f(A* const  & a, B const & b)  { CheckArraySize(*a,*b); *a += *b; return a;}
 };
 
 template<class A,class B>
@@ -523,7 +565,7 @@ struct set_eqarrayp_sub {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  { assert(SameShape(*a,*b)); *a -= *b; return a;}
+  static A* f(A* const  & a, B const & b)  { CheckArraySize(*a,*b); *a -= *b; return a;}
 };
 
 template<class A,class B>
@@ -531,7 +573,7 @@ struct set_eqarrayp_mul {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  { assert(SameShape(*a,*b)); *a *= *b; return a;}
+  static A* f(A* const  & a, B const & b)  { CheckArraySize(*a,*b); *a *= *b; return a;}
 };
 
 
@@ -540,7 +582,7 @@ struct set_eqarrayp_div {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  { assert(SameShape(*a,*b)); *a /= *b; return a;}
+  static A* f(A* const  & a, B const & b)  { CheckArraySize(*a,*b); *a /= *b; return a;}
 };
 
 //  ---------------------------------------------
@@ -549,7 +591,7 @@ struct set_eqarraypd {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  {assert(SameShape(*a,*b));  *a = *b;
+  static A* f(A* const  & a, B const & b)  {CheckArraySize(*a,*b);  *a = *b;
    delete b;
    return a;}
 };
@@ -560,7 +602,7 @@ struct set_eqarraypd_add {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  {assert(SameShape(*a,*b));  *a += *b; 
+  static A* f(A* const  & a, B const & b)  {CheckArraySize(*a,*b);  *a += *b; 
   delete b;
   return a;}
 };
@@ -570,7 +612,7 @@ struct set_eqarraypd_sub {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  {assert(SameShape(*a,*b));  *a -= *b; 
+  static A* f(A* const  & a, B const & b)  {CheckArraySize(*a,*b);  *a -= *b; 
   delete b;
   return a;}
 };
@@ -580,7 +622,7 @@ struct set_eqarraypd_mul {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  {assert(SameShape(*a,*b));  *a *= *b;
+  static A* f(A* const  & a, B const & b)  {CheckArraySize(*a,*b);  *a *= *b;
    delete b;
    return a;}
 };
@@ -590,7 +632,7 @@ struct set_eqarraypd_div {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  {assert(SameShape(*a,*b));  *a /= *b;
+  static A* f(A* const  & a, B const & b)  {CheckArraySize(*a,*b);  *a /= *b;
    delete b;
    return a;}
 };
@@ -651,7 +693,7 @@ struct set_eqarray_add {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  {assert(SameShape(*a,b));  *a += b; return a;}
+  static A* f(A* const  & a, B const & b)  {CheckArraySize(*a,b);  *a += b; return a;}
 };
 
 template<class A,class B>
@@ -659,7 +701,7 @@ struct set_eqarray_sub {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  {assert(SameShape(*a,b));  *a -= b; return a;}
+  static A* f(A* const  & a, B const & b)  {CheckArraySize(*a,b);  *a -= b; return a;}
 };
 
 template<class A,class B>
@@ -667,7 +709,7 @@ struct set_eqarray_mul {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  {assert(SameShape(*a,b));  *a *= b; return a;}
+  static A* f(A* const  & a, B const & b)  {CheckArraySize(*a,b);  *a *= b; return a;}
 };
 
 template<class A,class B>
@@ -675,7 +717,7 @@ struct set_eqarray_div {
   using first_argument_type  = A*;
   using second_argument_type = B;
   using result_type          = A*;
-  static A* f(A* const  & a, B const & b)  {assert(SameShape(*a,b));  *a /= b; return a;}
+  static A* f(A* const  & a, B const & b)  {CheckArraySize(*a,b);  *a /= b; return a;}
 };
 
 template<class A,class B>
@@ -684,7 +726,7 @@ struct set_eq_array{
   using second_argument_type = B;
   using result_type          = A;
   static A f(const A & a, B const & b)  
-  {  A aa=a;aa = b;
+  {  CheckArraySize(a,b); A aa=a;aa = b;
      return a;}
 };
 
@@ -702,7 +744,7 @@ struct set_eq_array_add  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  {assert(SameShape(a,b));  A aa(a);  aa += b; return a;}
+  static A f(A const  & a, B const & b)  {CheckArraySize(a,b);  A aa(a);  aa += b; return a;}
 };
 
 template<class A,class B>
@@ -710,7 +752,7 @@ struct set_eq_array_sub  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  {assert(SameShape(a,b));  A aa(a);  aa -= b; return a;}
+  static A f(A const  & a, B const & b)  {CheckArraySize(a,b);  A aa(a);  aa -= b; return a;}
 };
 
 template<class A,class B>
@@ -718,7 +760,7 @@ struct set_eq_array_mul  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  {assert(SameShape(a,b));  A aa(a);  aa *= b; return a;}
+  static A f(A const  & a, B const & b)  {CheckArraySize(a,b);  A aa(a);  aa *= b; return a;}
 };
 
 template<class A,class B>
@@ -726,14 +768,14 @@ struct set_eq_array_div  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  {assert(SameShape(a,b));  A aa(a);  aa /= b; return a;}
+  static A f(A const  & a, B const & b)  {CheckArraySize(a,b);  A aa(a);  aa /= b; return a;}
 };
 template<class A,class B>
 struct set_eq_arrayp  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  {  A aa(a);  aa = *b; return a;}
+  static A f(A const  & a, B const & b)  {  CheckArraySize(a,*b); A aa(a);  aa = *b; return a;}
 };
 //  ---------------------------------------------
 template<class A,class B>
@@ -741,7 +783,7 @@ struct set_eq_arraypd  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  {assert(SameShape(a,*b));A aa(a);  aa = *b;
+  static A f(A const  & a, B const & b)  {CheckArraySize(a,*b);A aa(a);  aa = *b;
   delete b;
   return a;}
 };
@@ -751,7 +793,7 @@ struct set_eq_arrayp_sub  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  { assert(SameShape(a,*b));  A aa(a);  aa -= *b; return a;}
+  static A f(A const  & a, B const & b)  { CheckArraySize(a,*b);  A aa(a);  aa -= *b; return a;}
 };
 
 template<class A,class B>
@@ -759,7 +801,7 @@ struct set_eq_arrayp_mul  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  { assert(SameShape(a,*b));  A aa(a);  aa *= *b; return a;}
+  static A f(A const  & a, B const & b)  { CheckArraySize(a,*b);  A aa(a);  aa *= *b; return a;}
 };
 
 template<class A,class B>
@@ -767,7 +809,7 @@ struct set_eq_arrayp_div  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  { assert(SameShape(a,*b));  A aa(a);  aa /= *b; return a;}
+  static A f(A const  & a, B const & b)  { CheckArraySize(a,*b);  A aa(a);  aa /= *b; return a;}
 };
 
 template<class A,class B>
@@ -775,14 +817,14 @@ struct set_eq_arrayp_add  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  { assert(SameShape(a,*b));  A aa(a);  aa += *b; return a;}
+  static A f(A const  & a, B const & b)  { CheckArraySize(a,*b);  A aa(a);  aa += *b; return a;}
 };
 template<class A,class B>
 struct set_eq_arraypd_add  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  {assert(SameShape(a,*b)); A aa(a);  aa += *b;
+  static A f(A const  & a, B const & b)  {CheckArraySize(a,*b); A aa(a);  aa += *b;
    delete b;
    return a;}
 };
@@ -791,7 +833,7 @@ struct set_eq_arraypd_sub  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  {assert(SameShape(a,*b)); A aa(a);  aa -= *b;
+  static A f(A const  & a, B const & b)  {CheckArraySize(a,*b); A aa(a);  aa -= *b;
    delete b;
    return a;}
 };
@@ -801,7 +843,7 @@ struct set_eq_arraypd_mul  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  {assert(SameShape(a,*b)); A aa(a);  aa *= *b;
+  static A f(A const  & a, B const & b)  {CheckArraySize(a,*b); A aa(a);  aa *= *b;
    delete b;
    return a;}
 };
@@ -811,7 +853,7 @@ struct set_eq_arraypd_div  {
   using first_argument_type  = A;
   using second_argument_type = B;
   using result_type          = A;
-  static A f(A const  & a, B const & b)  {assert(SameShape(a,*b)); A aa(a);  aa /= *b;
+  static A f(A const  & a, B const & b)  {CheckArraySize(a,*b); A aa(a);  aa /= *b;
    delete b;
    return a;}
 };

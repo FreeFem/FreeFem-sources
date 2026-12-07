@@ -394,7 +394,7 @@ public:
   const Vertex *v;
   void Check() const {   if (!v || !pTh) { ExecError("Too bad! Unset Vertex!"); } }
   void init() { v=0;pTh.init();}
-  GlgVertex(const Mesh * Th,long kk): pTh(Th),v( &(*pTh)(kk)) {}
+  GlgVertex(const Mesh * Th,long kk): pTh(Th),v( &(*Th)(lgCheckIndex(Th,kk,Th ? Th->nv : 0,"Out of bound in mesh vertex Th(i)"))) {}
   GlgVertex(const Mesh * Th,const Vertex * kk): pTh(Th),v(kk) {}
   operator int() const { Check(); return (* pTh)(v);} 
   operator Rd*(){ Check(); return v;} 
@@ -417,10 +417,9 @@ typedef typename Mesh::Element Element;
 	    int ee,ko;
 	    ffassert(pTh && k && e >=0 && e < Element::nv );
 	    long kk=pTh->ElementAdj(ko=(*pTh)(k),ee=e);
-	    if(ee>=0) e=ee;//  ok adj exist
-	    else  return  GlgElement<Mesh>(pTh,ko);// return same .. 
-	    
-	return  GlgElement<Mesh>(pTh,kk);}
+           // cout << "Adj ::: "<< kk << " " << ee <<endl;
+            if(! (ee>=0 && kk >= 0 )) return  GlgElement<Mesh>(pTh,ko);// return same ..
+	    else return  GlgElement<Mesh>(pTh,kk);}
     }; 
     
     CountPointer<const Mesh> pTh;
@@ -430,10 +429,15 @@ typedef typename Mesh::Element Element;
   void  Check() const  {   if (!k || !pTh) { ExecError("Unset Triangle,Sorry!"); } }
   void init() { k=0;pTh.init();}
   void destroy() {pTh.destroy();}
-  GlgElement(const Mesh * Th,long kk): pTh(Th),k( &(*pTh)[kk]) {}
+    GlgElement(const Mesh * Th,long kk): pTh(Th),k( kk >=0 ? &(*pTh)[kk]: 0) {
+        // BUG here because kk <0 => not element adj ... => k = 0;
+        //cout << "..." << kk << endl;
+        ffassert(pTh &&  kk <Th->nt);}
   GlgElement(const Mesh * Th,Element * kk): pTh(Th),k(kk) {}
   operator int() const { Check(); return (* pTh)(k);} 
-  GlgVertex<Mesh> operator [](const long & i) const { Check(); return GlgVertex<Mesh>(pTh,&(*k)[i]);}   
+  GlgVertex<Mesh> operator [](const long & i) const { Check();
+    if (i < 0 || i >= Element::nv) ExecError("Out of bound in vertex of element Th[k][i]");
+    return GlgVertex<Mesh>(pTh,&(*k)[i]);}
   long lab() const {Check() ; return k ? k->lab : LONG_MIN;}
   double mes() const {Check() ; return k->mesure() ;}
   long n() const { return k ? Element::nv: 0 ;}
@@ -466,12 +470,15 @@ class GlgBoundaryElement { public:
     void  Check() const  {   if (!k || !pTh) { ExecError("Unset BoundaryEdge,Sorry!"); } }
     void init() { k=0;pTh.init();}
     void destroy() {pTh.destroy();}
-    GlgBoundaryElement(const Mesh * Th,long kk): pTh(Th),k( &(*pTh).be(kk)) {}
+    GlgBoundaryElement(const Mesh * Th,long kk): pTh(Th),k( &(*Th).be(lgCheckIndex(Th,kk,Th ? Th->nbe : 0,"Out of bound in boundary element Th.be(k)"))) {}
     GlgBoundaryElement(const Mesh * Th,BoundaryEdge * kk): pTh(Th),k(kk) {}
-    GlgBoundaryElement(const BE & be,long kk): pTh(be.p),k( &(*pTh).be(kk)) {}
+    GlgBoundaryElement(const BE & be,long kk): pTh(be.p),k( &(*be.p).be(lgCheckIndex(be.p,kk,be.p ? be.p->nbe : 0,"Out of bound in boundary element Th.be(k)"))) {}
     GlgBoundaryElement(const BE & be,BoundaryEdge * kk): pTh(be.p),k(kk) {}
     operator int() const { Check(); return (* pTh)(k);} 
-    GlgVertex<Mesh> operator [](const long & i) const { Check(); return GlgVertex<Mesh>(pTh,&(*k)[i]);}   
+    GlgVertex<Mesh> operator [](const long & i) const { Check();
+        if (i < 0 || i >= BorderElement::nv) {
+            ExecError("Out of bound in vertex of boundary element Th.be(k)[i]");}
+      return GlgVertex<Mesh>(pTh,&(*k)[i]);}
     long lab() const {Check() ; return k ? k->lab : 0;}
     double mes() const {Check() ; return k ? k->mesure() : 0;}
     double length() const {Check() ; return k->length()  ;}
@@ -2252,7 +2259,7 @@ AnyType pf3r2R(Stack s,const AnyType &a)
      PHat=mp.PHat;
    }
   else if ( mp.other.Th3 
-            && (mp.other.Th3->elements ==  Th.elements)
+            && (mp.other.Th3 == &Th)
             && (mp.other.P.x == mp.P.x) && (mp.other.P.y == mp.P.y) && (mp.other.P.z == mp.P.z)   )
     {
       K=mp.other.T3;
@@ -2354,7 +2361,7 @@ AnyType pfSr2R(Stack s,const AnyType &a)
      PHat.y = mp.PHat.y;
    }
   else if (mp.other.ThS
-            && (mp.other.ThS->elements ==  Th.elements)
+            && (mp.other.ThS == &Th)
             && (mp.other.P.x == mp.P.x) && (mp.other.P.y == mp.P.y) && (mp.other.P.z == mp.P.z)   )
     {
       K=mp.other.TS;
@@ -2432,7 +2439,7 @@ AnyType pfLr2R(Stack s,const AnyType &a)
         PHat.x = mp.PHat.x;
     }
     else if (mp.other.ThL
-             && (mp.other.ThL->elements ==  Th.elements)
+             && (mp.other.ThL == &Th)
              && (mp.other.P.x == mp.P.x) && (mp.other.P.y == mp.P.y) && (mp.other.P.z == mp.P.z)   )
     {
         K=mp.other.TL;

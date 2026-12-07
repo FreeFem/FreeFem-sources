@@ -506,6 +506,7 @@ class VirtualSolverSuperLU : public VirtualSolver< int, R >, public SuperLUDrive
   mutable SuperMatrix A, L, U;
   mutable GlobalLU_t Glu;
   R *a;
+  KN< R > acopy;    // copy of the values of the matrix (scaled in place by the equilibration)
   int *asub, *xa;
   KN< int > perm_c; /* column permutation vector */
   KN< int > perm_r; /* row permutations from partial pivoting */
@@ -556,7 +557,10 @@ class VirtualSolverSuperLU : public VirtualSolver< int, R >, public SuperLUDrive
     SuperMatrix B, X;
 
     Dtype_t R_SLU = SuperLUDriver< R >::R_SLU_T( );
-    this->Create_Dense_Matrix(&B, m, N, b, m, SLU_DN, R_SLU, SLU_GE);
+    // with equilibration (equed != 'N') gssvx overwrites B by diag(R)*B: work on a copy of the right-hand side
+    KN< R > bcopy(m * N);
+    for (int i = 0; i < m * N; ++i) bcopy[i] = b[i];
+    this->Create_Dense_Matrix(&B, m, N, (R *)bcopy, m, SLU_DN, R_SLU, SLU_GE);
     this->Create_Dense_Matrix(&X, m, N, x, m, SLU_DN, R_SLU, SLU_GE);
 
     if (t==0) // LU
@@ -636,6 +640,10 @@ class VirtualSolverSuperLU : public VirtualSolver< int, R >, public SuperLUDrive
     if (L.Store) Destroy_SuperNode_Matrix(&L);
     if (U.Store) Destroy_CompCol_Matrix(&U);
     AH->CSC(xa, asub, a);
+    // with equilibration gssvx scales the values of A in place: factorize a copy, not the user matrix
+    acopy.resize(nnz);
+    for (int i = 0; i < nnz; ++i) acopy[i] = a[i];
+    a = acopy;
     this->Create_CompCol_Matrix(&A, m, n, nnz, a, asub, xa, SLU_NC, R_SLU, SLU_GE);
     /* Indicate not to solve the system  ncol = 0 */
     // no X and B ..
@@ -671,6 +679,6 @@ static void Load_Init( ) {
   setptrstring(def_solver, "SuperLU");
   addsolver< VirtualSolverSuperLU< double , 1 > >("SuperILU", 50, 1);
   addsolver< VirtualSolverSuperLU< Complex , 1 > >("SuperILU", 50, 1);
-  setptrstring(def_solver, "SuperILU");
+  // (no setptrstring(def_solver, "SuperILU"): an incomplete factorization must not become the default "direct" solver)
 }
 LOADFUNC(Load_Init)

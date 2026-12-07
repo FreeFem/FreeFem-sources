@@ -53,7 +53,7 @@ Th[k] == Th[k].adj(e) ;// non adjacent tet return the same
   Th[k] != Th[k].adj(e) ;// true adjacent tet 
   Th.be(k).N;   // return the Normal  of  boundary element k
   
-  cout << " print mesh connectivity " << endl;
+  cout << " print mesh connectivity " <<Th.nt <<  endl;
   int nbelement = Th.nt; 
   for (int k=0;k<nbelement;++k)
     cout << k << " :  " << int(Th[k][0]) << " " << int(Th[k][1]) << " " <<  int(Th[k][2]) 

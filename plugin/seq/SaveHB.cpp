@@ -24,7 +24,7 @@ void output_matrix_entries(ofstream &fout, const int N, const double *const ccs_
                            const int nnzero, const double *const b) {
   for (int i = 0; i < nnzero; i++) {
 
-    fout << setw(20) << setprecision(17) << setiosflags(ios::scientific) << ccs_val[i];
+    fout << setw(20) << setprecision(12) << setiosflags(ios::scientific) << ccs_val[i];
 
     if ((i + 1) % 4 == 0) fout << std::endl;
   }
@@ -32,7 +32,7 @@ void output_matrix_entries(ofstream &fout, const int N, const double *const ccs_
 
   for (int i = 0; i < N; i++) {
 
-    fout << setw(20) << setprecision(17) << setiosflags(ios::scientific) << b[i];
+    fout << setw(20) << setprecision(12) << setiosflags(ios::scientific) << b[i];
 
     if ((i + 1) % 4 == 0) fout << std::endl;
   }
@@ -45,8 +45,8 @@ void output_matrix_entries(ofstream &fout, const int N, const complex< double > 
                            const int nnzero, const complex< double > *const b) {
   for (int i = 0; i < nnzero; i++) {
 
-    fout << setw(20) << setprecision(17) << setiosflags(ios::scientific) << ccs_val[i].real( )
-         << setw(20) << setprecision(17) << setiosflags(ios::scientific) << ccs_val[i].imag( );
+    fout << setw(20) << setprecision(12) << setiosflags(ios::scientific) << ccs_val[i].real( )
+         << setw(20) << setprecision(12) << setiosflags(ios::scientific) << ccs_val[i].imag( );
 
     if ((i + 1) % 2 == 0) fout << std::endl;
   }
@@ -54,8 +54,8 @@ void output_matrix_entries(ofstream &fout, const int N, const complex< double > 
 
   for (int i = 0; i < N; i++) {
 
-    fout << setw(20) << setprecision(17) << setiosflags(ios::scientific) << b[i].real( ) << setw(20)
-         << setprecision(17) << setiosflags(ios::scientific) << b[i].imag( );
+    fout << setw(20) << setprecision(12) << setiosflags(ios::scientific) << b[i].real( ) << setw(20)
+         << setprecision(12) << setiosflags(ios::scientific) << b[i].imag( );
 
     if ((i + 1) % 2 == 0) fout << std::endl;
   }
@@ -120,7 +120,7 @@ long SaveHB(std::string *const &hb_filename, Matrice_Creuse< R > *const &sparse_
   strncpy(buf, hb_title->c_str( ), HB_TITLE_LENGTH - 1);
   std::cout << "SaveHB : title = " << buf << std::endl;
 
-  for (int i = 0; i < HB_TITLE_LENGTH - strlen(hb_title->c_str( )); i++) strcat(buf, " ");
+  for (int i = strlen(buf); i < HB_TITLE_LENGTH; i++) strcat(buf, " ");
 
   strcat(buf, "     KEY");
   fout << buf << std::endl;
@@ -132,11 +132,11 @@ long SaveHB(std::string *const &hb_filename, Matrice_Creuse< R > *const &sparse_
   int indcrd = nnzero / 8;    // #lines for row (or variable) indices
   if (nnzero % 8 != 0) indcrd += 1;
 
-  int valcrd = (isDouble) ? nnzero / 4 : (2 * nnzero) / 4;    // #lines for numerical values
-  if (nnzero % 4 != 0) valcrd += 1;
+  // #lines for numerical values: 4 reals or 2 complex numbers per line
+  int valcrd = (isDouble) ? (nnzero + 3) / 4 : (nnzero + 1) / 2;
 
-  int rhscrd = (isDouble) ? N / 4 : (2 * N / 4);    // #lines for right-hand sides
-  if (N % 4 != 0) rhscrd += 1;
+  // #lines for right-hand sides: 4 reals or 2 complex numbers per line
+  int rhscrd = (isDouble) ? (N + 3) / 4 : (N + 1) / 2;
 
   // #data lines excluding header
   int totcrd = ptrcrd + indcrd + valcrd + rhscrd;

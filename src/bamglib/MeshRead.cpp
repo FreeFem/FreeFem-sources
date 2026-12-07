@@ -774,12 +774,12 @@ namespace bamg {
     // int type_file=0;
 
     int lll = strlen(filename);
-    int am_fmt = !strcmp(filename + lll - 7, ".am_fmt");
-    int amdba = !strcmp(filename + lll - 6, ".amdba");
-    int am = !strcmp(filename + lll - 3, ".am");
-    int nopo = !strcmp(filename + lll - 5, ".nopo");
-    int msh = !strcmp(filename + lll - 4, ".msh");
-    int ftq = !strcmp(filename + lll - 4, ".ftq");
+    int am_fmt = (lll >= 7 && !strcmp(filename + lll - 7, ".am_fmt"));
+    int amdba = (lll >= 6 && !strcmp(filename + lll - 6, ".amdba"));
+    int am = (lll >= 3 && !strcmp(filename + lll - 3, ".am"));
+    int nopo = (lll >= 5 && !strcmp(filename + lll - 5, ".nopo"));
+    int msh = (lll >= 4 && !strcmp(filename + lll - 4, ".msh"));
+    int ftq = (lll >= 4 && !strcmp(filename + lll - 4, ".ftq"));
 
     // cout << " Lecture type  :" << filename + lll - 7 <<":" <<am_fmt<<  endl;
 

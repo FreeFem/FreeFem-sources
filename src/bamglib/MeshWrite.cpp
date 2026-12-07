@@ -59,6 +59,11 @@ using namespace H5;
 
 namespace bamg {
 
+  // true if filename (of length lll) ends with suffix (of length ls); never reads before filename
+  static inline bool EndsWith(const char *filename, int lll, int ls, const char *suffix) {
+    return lll >= ls && !strcmp(filename + lll - ls, suffix);
+  }
+
   void Triangles::Write(const char *filename, const TypeFileMesh typein) const {
     TypeFileMesh type = typein;
     const char *gsuffix = ".gmsh";
@@ -67,33 +72,33 @@ namespace bamg {
     int bin=0;
     if (type == AutoMesh) {
       type = BDMesh;
-      if (!strcmp(filename + lll - (ls = 7), ".am_fmt"))
+      if (EndsWith(filename, lll, ls = 7, ".am_fmt"))
         type = am_fmtMesh;
-      else if (!strcmp(filename + lll - (ls = 6), ".amdba"))
+      else if (EndsWith(filename, lll, ls = 6, ".amdba"))
         type = amdbaMesh;
-      else if (!strcmp(filename + lll - (ls = 3), ".am"))
+      else if (EndsWith(filename, lll, ls = 3, ".am"))
           bin=1,type = amMesh;
-      else if (!strcmp(filename + lll - (ls = 5), ".nopo"))
+      else if (EndsWith(filename, lll, ls = 5, ".nopo"))
           bin=1,type = NOPOMesh;
-      else if (!strcmp(filename + lll - (ls = 4), ".msh"))
+      else if (EndsWith(filename, lll, ls = 4, ".msh"))
         type = mshMesh;
       //-----------------------------ajout format hdf5-----------------------------//
-      else if (!strcmp(filename + lll - (ls = 3), ".h5"))
+      else if (EndsWith(filename, lll, ls = 3, ".h5"))
           bin=1,type = hdf5Mesh;
       //-----------------------------ajout format hdf5-----------------------------//
-      else if (!strcmp(filename + lll - (ls = 4), ".ftq"))
+      else if (EndsWith(filename, lll, ls = 4, ".ftq"))
         type = ftqMesh;
-      else if (!strcmp(filename + lll - (ls = 7), ".AM_FMT"))
+      else if (EndsWith(filename, lll, ls = 7, ".AM_FMT"))
         type = am_fmtMesh;
-      else if (!strcmp(filename + lll - (ls = 6), ".AMDBA"))
+      else if (EndsWith(filename, lll, ls = 6, ".AMDBA"))
         type = amdbaMesh;
-      else if (!strcmp(filename + lll - (ls = 3), ".AM"))
+      else if (EndsWith(filename, lll, ls = 3, ".AM"))
           bin=1,type = amMesh;
-      else if (!strcmp(filename + lll - (ls = 5), ".NOPO"))
+      else if (EndsWith(filename, lll, ls = 5, ".NOPO"))
         type = NOPOMesh;
-      else if (!strcmp(filename + lll - (ls = 4), ".MSH"))
+      else if (EndsWith(filename, lll, ls = 4, ".MSH"))
         type = mshMesh;
-      else if (!strcmp(filename + lll - (ls = 4), ".FTQ"))
+      else if (EndsWith(filename, lll, ls = 4, ".FTQ"))
         type = ftqMesh;
       else
         ls = 0;

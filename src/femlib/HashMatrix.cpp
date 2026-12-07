@@ -321,7 +321,7 @@ template<class I,class R>
 void  HashMatrix<I,R>::RemoveHalf(int cas,double tol)
 {
     size_t kk=0;
-    if( cas <=0) // remove L, keep U case
+    if( cas <0) // remove L, keep U case (cas==0: keep L, as expected by UnHalf and all the half-matrix code)
     {
     for(size_t k=0; k <nnz ;++k)
         if(  abs(aij[k])> tol && ( i[k] <= j[k] ) ) // fix PHT Oct 2021 -- not used for now
@@ -1184,7 +1184,7 @@ double HashMatrix<I,R>::norm1() const
 template<class I,class R>
 double HashMatrix<I,R>::norminfty() const
 {
-    double s=abs(aij[0]);
+    double s=0.;
     for(size_t k=0; k<nnz;++k)
         s = std::max(abs(aij[k]),s);
     return  s;

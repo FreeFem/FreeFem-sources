@@ -68,18 +68,19 @@ PPMimage *load_PPM(const char *imgName, ubyte quiet) {
   FILE *fp;
   int typimg, ret, s, maxval, bitsize;
   const char *ptr;
-  char buff[1024], data[256];
+  char buff[1024];
+  std::string sdata(imgName);
 
   /* search for image */
   fprintf(stdout, "%s Loading image: %s\n", DISP_INFO, imgName);
   ptr = strstr(imgName, ".ppm");
-  strcpy(data, imgName);
   if (!ptr) {
     ptr = strstr(imgName, ".pgm");
     if (!ptr) {
-      strcat(data, ".ppm");
+      sdata += ".ppm";
     }
   }
+  const char *data = sdata.c_str( );
 
   fp = fopen(data, "rb");
   if (!fp) {
@@ -127,6 +128,7 @@ PPMimage *load_PPM(const char *imgName, ubyte quiet) {
   /* allocate memory to store image */
   result = (PPMimage *)malloc(sizeof(PPMimage));
   assert(result);
+  result->type = GREY;    // the arrays built from the image hold one grey level per pixel
 
   do {
     ret = fscanf(fp, "%s", buff);
@@ -482,6 +484,12 @@ pRnm diffPPM(pRnm const &img1, pRnm const &img2) {
   PPMimage *image1, *image2, *imageDiff;
   KNM< double > *imgDiff;
 
+  if (img1->N( ) != img2->N( ) || img1->M( ) != img2->M( )) {
+    cerr << DISP_ERROR << " diffPPM: the two images must have the same size" << endl;
+    CompileError((string)DISP_ERROR + " diffPPM: the two images must have the same size");
+    return nullptr;
+  }
+
   image1 = Rnm2PPMimage(img1);
   if (!image1) {
     cerr << DISP_ERROR << " Error convert array to PPM image" << endl;
@@ -566,7 +574,7 @@ pPPMimage Rnm2PPMimage(pRnm const &array) {
   double *d;
   PPMimage *image;
 
-  image = new PPMimage;
+  image = (PPMimage *)malloc(sizeof(PPMimage));    // released by free() in freePPMimage
   if (!image) {
     cerr << DISP_ERROR << " Error allocate memory" << endl;
     CompileError((string)DISP_ERROR + " Error allocate memory");
@@ -589,7 +597,10 @@ pPPMimage Rnm2PPMimage(pRnm const &array) {
   u = image->data;
   d = *array;
   for (int i = 0; i < n; ++i)
-    for (int j = 0; j < m; ++j) *u++ = (ubyte)(d[k++] * 256.);
+    for (int j = 0; j < m; ++j) {
+      double v = d[k++] * 256.;
+      *u++ = (ubyte)(v < 0. ? 0. : (v > 255. ? 255. : v));    // 1. -> 255 (white), no wrap to 0
+    }
 
   if (k != n * m) {
     cerr << DISP_ERROR << " Array to PPM image error" << endl;

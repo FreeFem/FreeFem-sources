@@ -199,7 +199,7 @@ KNM_<double> BSp(Stack stack,KNM_<double> const & pc, long const & np)
         b.resize(nbp2,3);
         b(0,':') = p(0,':');
         b(1,':') = p(0,':');
-        for(int i=0;i<nbp2-2;i++){
+        for(int i=0;i<=nbp;i++){
             b(i+2,':') = p(i,':');
         }
         b(nbp2-2,':') = p(nbp,':');
@@ -824,6 +824,8 @@ long ZeroLines(pf3c const & fu,double const & eps, KNM<double>*const &ppoints,KN
             be(2*(nbc-1))=nbe;
             R3 p0=Pf[s0];
             points(nbe,0)=p0.x; points(nbe,1)=p0.y; points(nbe,2)=p0.z; nbe++;
+            R3 p1=Pf[s];// the other end of the first arc (next[] starts after it)
+            points(nbe,0)=p1.x; points(nbe,1)=p1.y; points(nbe,2)=p1.z; nbe++;
             while ((ss=next[s])>=0)
             {
                 R3 pss=Pf[ss];
@@ -873,7 +875,7 @@ long curvatureL(pmeshL const &pTh, KN<double>*const &pc)
         double lAdj = EAdj.mesure();
         double scalprod = (EV,EVAdj);
         double cosa = scalprod/lE/lAdj;
-        double aa = acos(cosa);
+        double aa = acos(max(-1., min(1., cosa)));// rounding: cosa can be 1 + 1e-16 on a straight line
         c[Th(k,1)] = 2.* aa / (lE + lAdj);
     }
     return 0L;

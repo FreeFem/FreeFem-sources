@@ -78,6 +78,13 @@ namespace {
   using namespace Fem2D;
   using Fem2D::Vertex;
 
+  // index check for the script operators Th[k], Th(i), Th.be(k), Th[k][i], Th.be(k)[i]
+  inline long lgCheckIndex(const void *pTh, long i, long n, const char *what) {
+    if (!pTh) ExecError("Unset mesh, Sorry!");
+      if (i < 0 || i >= n) { cout << "Bug???  " << i << " " << n << endl;ExecError(what);}
+    return i;
+  }
+
   class lgVertex {
    public:
     typedef double R;
@@ -92,7 +99,8 @@ namespace {
       v = nullptr;
       pTh.init( );
     }
-    lgVertex(const Mesh *Th, long kk) : pTh(Th), v(&(*pTh)(kk)) {}
+    lgVertex(const Mesh *Th, long kk)
+      : pTh(Th), v(&(*Th)(lgCheckIndex(Th, kk, Th ? Th->nv : 0, "Out of bound in mesh vertex Th(i)"))) {}
     lgVertex(const Mesh *Th, Vertex *kk) : pTh(Th), v(kk) {}
     operator int( ) const {
       Check( );
@@ -146,7 +154,8 @@ namespace {
       pTh.init( );
     }
     void destroy( ) { pTh.destroy( ); }
-    lgElement(const Mesh *Th, long kk) : pTh(Th), k(&(*Th)[kk]) {}
+    lgElement(const Mesh *Th, long kk)
+      : pTh(Th), k(&(*Th)[lgCheckIndex(Th, kk, Th ? Th->nt : 0, "Out of bound in mesh element Th[k]")]) {}
     lgElement(const Mesh *Th, Triangle *kk) : pTh(Th), k(kk) {}
     operator int( ) const {
       Check( );
@@ -154,6 +163,7 @@ namespace {
     }
     lgVertex operator[](const long &i) const {
       Check( );
+      if (i < 0 || i >= 3) ExecError("Out of bound in vertex of triangle Th[k][i]");
       return lgVertex(pTh, &(*k)[i]);
     }
     long lab( ) const {
@@ -195,9 +205,11 @@ namespace {
       pTh.init( );
     }
     void destroy( ) { pTh.destroy( ); }
-    lgBoundaryEdge(const Mesh *Th, long kk) : pTh(Th), k(&(*pTh).be(kk)) {}
+    lgBoundaryEdge(const Mesh *Th, long kk)
+      : pTh(Th), k(&(*Th).be(lgCheckIndex(Th, kk, Th ? Th->neb : 0, "Out of bound in boundary edge Th.be(k)"))) {}
     lgBoundaryEdge(const Mesh *Th, BoundaryEdge *kk) : pTh(Th), k(kk) {}
-    lgBoundaryEdge(const BE &be, long kk) : pTh(be.p), k(&(*pTh).be(kk)) {}
+    lgBoundaryEdge(const BE &be, long kk)
+      : pTh(be.p), k(&(*be.p).be(lgCheckIndex(be.p, kk, be.p ? be.p->neb : 0, "Out of bound in boundary edge Th.be(k)"))) {}
     lgBoundaryEdge(const BE &be, BoundaryEdge *kk) : pTh(be.p), k(kk) {}
     operator int( ) const {
       Check( );
@@ -205,6 +217,7 @@ namespace {
     }
     lgVertex operator[](const long &i) const {
       Check( );
+      if (i < 0 || i >= 2) ExecError("Out of bound in vertex of boundary edge Th.be(k)[i]");
       return lgVertex(pTh, &(*k)[i]);
     }
     long lab( ) const {

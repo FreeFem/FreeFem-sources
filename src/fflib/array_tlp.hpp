@@ -114,7 +114,7 @@ struct Op2_dotproduct_ {
   using second_argument_type = KN_<K>;
   using result_type          = K;
   static K f( Transpose<KN_<K> > const & a, KN_<K>  const& b)
-   { return (conj(a.t),b);} };
+   { CheckArraySize(a.t,b); return (conj(a.t),b);} };
 
 
 template<class T>
@@ -247,19 +247,33 @@ RR * get_elementp_(const A & a,const B & b){
      ExecError("Out of bound in operator []");}
     return  &((*a)[b]);}
 
+// check of a sub array i:j or i:j:step of an array of size n (no check in RNM without CHECK_KN)
+inline void CheckSubArray(const SubArray & b,long n)
+{
+    if( b.n > 0 && ( b.start < 0 || b.start >= n || b.last() < 0 || b.last() >= n ) )
+    { cerr << " Out of bound in sub array: first " << b.start << ", last " << b.last() << ", step " << b.step
+           << " not in [0, " << n << "[" << endl;
+      ExecError("Out of bound in sub array ( : )");}
+}
+inline void CheckIndexArray(long i,long n)
+{
+    if( i < 0 || i >= n )
+    { cerr << " Out of bound  0 <=" << i << " < "  << n << endl;
+      ExecError("Out of bound in operator (,)");}
+}
 template<class K>
 KN_<K> fSubArray(const KN_<K> & a,const SubArray & b)
- { return a(b);}
+ { CheckSubArray(b,a.N()); return a(b);}
 template<class K>
 KN_<K> fSubArrayp( KN<K>  * const & a,const SubArray & b)
- { return (*a)(b);}
+ { CheckSubArray(b,a->N()); return (*a)(b);}
 
 template<class K>
 KNM_<K> fSubArraybb(const KNM_<K> & a,const SubArray & b,const SubArray & c)
-{ return a(b,c);}
+{ CheckSubArray(b,a.N()); CheckSubArray(c,a.M()); return a(b,c);}
 template<class K>
 KNM_<K> fSubArraypbb( KNM<K> * const & a,const SubArray & b,const SubArray & c)
-{ return (*a)(b,c);}
+{ CheckSubArray(b,a->N()); CheckSubArray(c,a->M()); return (*a)(b,c);}
 
 template<class K>
 KN_<K> fSubArrayib(const KNM_<K> & a,const long &i,const SubArray & b)
@@ -291,11 +305,13 @@ RR * get_elementp2_(const A & a,const B & b,const C & c){
 template<class RR,class A,class B,class C>
 RR get_element_is(const A &  a,const B & b,const C & c){
  //  cout << b << " .... " << ((*a)(SubArray(1,b),c)) << endl;;
+    CheckIndexArray(b,a->N()); CheckSubArray(c,a->M());
     return  ((*a)(b,'.')(c));}
 
 template<class RR,class A,class B,class C>
 RR get_element_si(const A &  a,const B & b,const C & c){
  //  cout << c << " .... " << ((*a)(b,SubArray(1,c) )) << endl;;
+     CheckIndexArray(c,a->M()); CheckSubArray(b,a->N());
      return  ((*a)('.',c)(b));}
 
 template<class A,class B,class C>
@@ -336,11 +352,13 @@ RR get_element_lineorcol(const A &  a,const B & b,const C & c){
 template<class RR,class A,class B,class C>
 RR get_element_is_(const A &  a,const B & b,const C & c){
     //  cout << b << " .... " << ((*a)(SubArray(1,b),c)) << endl;;
+    CheckIndexArray(b,a.N()); CheckSubArray(c,a.M());
 return  ((a)(b,'.')(c));}
 
 template<class RR,class A,class B,class C>
 RR get_element_si_(const A &  a,const B & b,const C & c){
     //  cout << c << " .... " << ((*a)(b,SubArray(1,c) )) << endl;;
+    CheckIndexArray(c,a.M()); CheckSubArray(b,a.N());
 return  ((a)('.',c)(b));}
 
 template<class RR,class A,class B,class C>
@@ -516,8 +534,8 @@ public:
 	{
 	  if (what[i]==0) nn[i]=1;
 	  else if (what[i]==1) nn[i]=GetAny<KN_<RR> >(v[i]).size();
-      if (nn[i]) n += nn[i];
-      else what[i] = 2; // do not go through empty arrays
+      else nn[i]=0;
+      n += nn[i];
 	}
         if(verbosity>10000)cout << " InitArrayfromArray  aa = " <<aa << " n="<< n << endl;
         KN_<RR> a =set(aa,pa,n);
@@ -529,7 +547,7 @@ public:
        // cout << " ### " << i << " " << j << endl;
         if (what[i]==0)
           a[j]= GetAny<CR>(v[i]);
-        else if (what[i]==1)
+        else if (what[i]==1 && nn[i]) // do not go through empty arrays
           a(SubArray(nn[i],j)) = GetAny<KN_<RR> >((*(tab[i]))(stack));// correct bug nov 2014
       }
         //  (due to resize=> pointer  change Fh
@@ -696,15 +714,15 @@ public:
 	{
 	  if (what[i]==0) nn[i]=1;
 	  else if (what[i]==1) nn[i]=GetAny<KN_<RR> >(v[i]).size();
-      if (nn[i]) n += nn[i];
-      else what[i] = 2; // do not go through empty arrays
+      else nn[i]=0;
+      n += nn[i];
 	}
       ffassert(n == a.size());
       for (int i=0,j=0 ;i<N; j += nn[i++])
 
         if (what[i]==0)
          * GetAny<RR*>(v[i]) = a[j];
-        else if (what[i]==1) { // hack FH
+        else if (what[i]==1 && nn[i]) { // hack FH, do not go through empty arrays
            KN_<RR> tab(GetAny<KN_<RR> >(v[i]));
            tab  =a(SubArray(nn[i],j));
            }
@@ -1141,7 +1159,9 @@ template<class K>
 struct SetArray3: public ternary_function<K,K,K,SetArray<K> > {
   static SetArray<K> f(Stack,const K & a,const K &b,const K & c)  {
     // cout << "SubArray: " << a << " " << b << " " <<  c << endl;
-    long n= long(1+abs((c-a)/b));
+    // a:b:c = from a to c with step b; the small relative tolerance is for real steps
+    // (0.3/0.1 = 2.9999999999999996), and no item if c is not on the side of the step.
+    long n= real((c-a)/b) < 0. ? 0 : long(1+abs((c-a)/b)*(1.+1e-10));
     if(verbosity>100)
       cout << "    SetArray " << n << " :  "  << " " << a << " " << b << " " << c << endl;
     return SetArray<K>(n,a,b);} };
@@ -1186,10 +1206,14 @@ template<class K>  KNM<K> * set_mat_t(KNM<K> * a,Transpose<KNM<K> * > b ){
     return a;}
 template<class K>  KNM<K> * addto_mat_t(KNM<K> * a,Transpose<KNM<K> * > b ){
     ConjKNM_<K>  tb=b.t->t();
+    if(a->N() > tb.N()) ErrorArraySize(a->N(),tb.N());
+    if(a->M() > tb.M()) ErrorArraySize(a->M(),tb.M());
     *a+=tb;
     return a;}
 template<class K>  KNM<K> * subto_mat_t(KNM<K> * a,Transpose<KNM<K> * > b ){
     ConjKNM_<K>  tb=b.t->t();
+    if(a->N() > tb.N()) ErrorArraySize(a->N(),tb.N());
+    if(a->M() > tb.M()) ErrorArraySize(a->M(),tb.M());
     *a-=tb;
     return a;}
 template<class K>  KNM<K> * set_mat(KNM<K> * a,KNM<K> *  b ){
@@ -1296,7 +1320,8 @@ class E_ForAllLoopRNM
         }
 
         ffassert(i && j && v);
-        for ( *i=0;*i<t.N();++*i)
+        bool stop=false;
+        for ( *i=0;*i<t.N() && !stop;++*i)
             for ( *j=0;*j<t.M();++*j)
             {
                 *v = t(*i,*j);
@@ -1305,8 +1330,8 @@ class E_ForAllLoopRNM
                     t(*i,*j)= *v;
                 }
                 catch ( E_exception & e) {
-                    if (e.code == E_exception::e_break) break;
-                    else if  (e.code == E_exception::e_continue) continue;
+                    if (e.code == E_exception::e_break) { t(*i,*j)= *v; stop=true; break;} // leave the 2 loops
+                    else if  (e.code == E_exception::e_continue) { t(*i,*j)= *v; continue;}
                     else throw e;
                 }
         
@@ -1345,8 +1370,8 @@ class E_ForAllLoopRN
                     t(*i)= *v;
                 }
                 catch ( E_exception & e) {
-                    if (e.code == E_exception::e_break) break;
-                    else if  (e.code == E_exception::e_continue) continue;
+                    if (e.code == E_exception::e_break) { t(*i)= *v; break;}
+                    else if  (e.code == E_exception::e_continue) { t(*i)= *v; continue;}
                     else throw e;
                 }
 
@@ -1388,7 +1413,7 @@ class E_ForAllLoopMapSI
                 String  kk = ii->first;
                 V  vv = ii->second;
 
-                *i =  kk;
+                *i =  newstring(kk); // a copy owned by the loop variable (not a pointer on the local kk)
                 *v =  vv;
                 // for  Windows otherwise trap ???? FH. march 2016
                 if(verbosity>99999) cout << " " << i << " "<< v  << " "  << kk << " " <<  vv << endl;
@@ -1397,12 +1422,14 @@ class E_ForAllLoopMapSI
                    ii->second  = *v;
                 }
                 catch ( E_exception & e) {
-                    if (e.code == E_exception::e_break) break;
-                    else if  (e.code == E_exception::e_continue) continue;
+                    freestring(*i); *i=nullptr;
+                    if (e.code == E_exception::e_break) { ii->second  = *v; break;}
+                    else if  (e.code == E_exception::e_continue) { ii->second  = *v; continue;}
                     else throw e;
                 }
+                catch (...) { freestring(*i); *i=nullptr; throw; }
 
-                
+                freestring(*i);
                 *i=nullptr;
             }
       //  data->end(s);

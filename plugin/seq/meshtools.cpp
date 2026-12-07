@@ -149,7 +149,7 @@ long connexecomponante(const Mesh * pTh,KN<K>* pcc,long flags)
     {
         KN<long> cv(pTh->nv);
         nbc = connexecomponantev(pTh,&cv);
-        if( pcc->N() != Th.nv) pcc->resize(Th.nt);
+        if( pcc->N() != Th.nt) pcc->resize(Th.nt);
         KN<K> & c = *pcc;
         const long  nvk = nbvertexElement<Mesh>::value;
         

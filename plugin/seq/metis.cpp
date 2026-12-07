@@ -97,7 +97,7 @@ KN< R > *partmetis( KN< R > *const &part, FESPACE *const &pVh, long const &lpart
       }
 
 #endif
-  } else epart = static_cast<idx_t>(0);
+  } else npart = static_cast<idx_t>(0);
   part->resize(nv);
   *part = npart;
   return part;

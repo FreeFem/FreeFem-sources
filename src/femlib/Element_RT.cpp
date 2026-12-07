@@ -660,7 +660,7 @@ R TypeOfFE_P1ttdc::operator()(const FElement & K,const  R2 & P1Hat,const KN_<R> 
        R2 D0 = T.H(0)*cshrink1 , D1 = T.H(1)*cshrink1  , D2 = T.H(2)*cshrink1 ;
        if (op==1)
          r =  D0.x*u0 + D1.x*u1 + D2.x*u2 ;
-        else 
+        else if (op==2)
          r =  D0.y*u0 + D1.y*u1 + D2.y*u2 ;
     }
  //  cout << r << "\t";

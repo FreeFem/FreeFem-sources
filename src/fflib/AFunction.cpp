@@ -158,7 +158,8 @@ struct SubArray2 {
     return SubArray(b-a+1,a);} };
 struct SubArray3: public ternary_function<long,long,long,SubArray> {
   static SubArray f(Stack s,const long & a,const long & b,const long & c)  {
-   return SubArray((b-a+1)/c,a,c);} };
+      if( c==0 ) return SubArray(1L,1L,0L); // const array correction FH 7:12/26
+      else return SubArray((b-a+1)/c,a,c);} };
 
 #ifdef OLDCPP
 template<class T> inline
@@ -279,7 +280,7 @@ AnyType FWhile(Stack s ,Expression test,Expression ins)
   StackOfPtr2Free * sptr = WhereStackOfPtr2Free(s);
   while ( GetAny<bool>((*test)(s)))
      try  {
-        a=(*ins)(s);
+        if(ins) a=(*ins)(s); // ins == 0 : empty instruction, for(...) ; or while(...) ;
         if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
        }
      catch ( E_exception & e) {
@@ -299,7 +300,7 @@ AnyType FFor(Stack s ,Expression i0,Expression i1,Expression i2,Expression ins)
   for ( (*i0)(s);GetAny<bool>((*i1)(s));(*i2)(s))
    {
      try  {
-        a=(*ins)(s);
+        if(ins) a=(*ins)(s); // ins == 0 : empty instruction, for(...) ; or while(...) ;
         if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
        }
      catch ( E_exception & e) {
@@ -594,6 +595,24 @@ struct  MIMul {
 
 };
 
+
+// a && b , a || b : as in C, b is evaluated only if a does not give the result
+template<bool isand>
+class OneOperator_AndOr : public OneOperator {
+    class Op : public E_F0 { public:
+        Expression a,b;
+        Op(Expression aa,Expression bb) : a(aa),b(bb) {}
+        AnyType operator()(Stack s)  const {
+            bool r = GetAny<bool>((*a)(s));
+            if( r == isand ) r = GetAny<bool>((*b)(s));
+            return SetAny<bool>(r);}
+        bool MeshIndependent() const { return a->MeshIndependent() && b->MeshIndependent();}
+    };
+public:
+    E_F0 * code(const basicAC_F0 & args) const
+    { return new Op(t[0]->CastTo(args[0]),t[1]->CastTo(args[1]));}
+    OneOperator_AndOr(): OneOperator(atype<bool>(),atype<bool>(),atype<bool>()) { pref = SameType<bool,bool>::OK;}
+};
 
 // add frev 2007
 class opTrans : public OneOperator{
@@ -1002,9 +1021,12 @@ class E_ForAllLoopMapSS
 
 
         ffassert(i && v);
+        bool ok = false;
         if(t->m)
+        {
             ii=t->m->begin();
-        bool ok = true;
+            ok = ii != t->m->end(); // empty map => no loop
+        }
         while(ok)
         {
             if(verbosity>99999) cout << " new n";
@@ -1012,27 +1034,35 @@ class E_ForAllLoopMapSS
             ok = ii != t->m->end();
             String  kk = iip->first;
             String  vv = iip->second;
-            const string * pvo=iip->second;
+            const string & svv = vv; // value before the body
 
-            *i =  kk;
-            *v =  vv;
-            const string * pv =*v;
+            *i =  newstring(kk); // copies owned by the loop variables (not pointers on the locals kk, vv)
+            *v =  newstring(vv);
             // for  Windows otherwise trap ???? FH. march 2016
             if(verbosity>99999) cout << "  b:" << i << " "<< v  << " "  << kk << " " <<  vv << endl;
 
-            data->code(s);
+            try { data->code(s); }
+            catch ( E_exception & e) {
+                if (e.code == E_exception::e_break) ok=false;
+                else if (e.code != E_exception::e_continue)
+                { freestring(*i); freestring(*v); *i=0; *v=0; throw e; }
+            }
+            catch (...) { freestring(*i); freestring(*v); *i=0; *v=0; throw; }
             if(verbosity>99999) cout << "  a:" << i << " "<< v  << " "  << kk << " " <<  **v << endl;
-            if( pvo  == (const string *) iip->second) // no  change m[i]=
-            {if( *v != pv ) //  v change
+            const string & smi = iip->second; // value in the map after the body
+            if( smi == svv ) // no  change m[i]=
+            {if( **v != svv ) //  v change
                 iip->second  = **v;
             }
-            else if( *v != pv )
+            else if( **v != svv )
             {//  v change
                 cerr << " Erreur forall change m[i] and mi (stupide please choosse) \n";
                 ffassert(0);
             }
             if(verbosity>99999) cout << " A;" << i << " "<< v  << " "  << kk << " " <<  vv << " ok =" << ok << endl;
 
+            freestring(*i);
+            freestring(*v);
             *i=0;
             *v=0;
             if(verbosity>99999)
@@ -1344,9 +1374,9 @@ void Init_map_type()
        new OneUnaryOperator<Op1_not<bool > >
      );
 
-     TheOperators->Add("&&", new OneBinaryOperator<Op2_and > );
+     TheOperators->Add("&&", new OneOperator_AndOr<true> );
      TheOperators->Add("&", new OneBinaryOperator<Op2_and > );
-     TheOperators->Add("||", new OneBinaryOperator<Op2_or> );
+     TheOperators->Add("||", new OneOperator_AndOr<false> );
      TheOperators->Add("|", new OneBinaryOperator<Op2_or> );
 
       // Unary_Op_Comparaision
@@ -1613,10 +1643,10 @@ void Init_map_type()
       Global.Add("y1","(",new OneOperator1<double>(y1));
       Global.Add("yn","(",new OneOperator2<double,long,double>(myyn));
 #endif
-     Global.Add("exp","(",new OneOperator1<double>(exp));
+     Global.Add("exp","(",new OneOperator1<double>(exp,2)); // 2: as sin, cos, sqrt, no ambiguity with complex for exp(1)
      Global.Add("exp2","(",new OneOperator1<double>(exp2));
      Global.Add("expm1","(",new OneOperator1<double>(expm1));
-     Global.Add("log","(",new OneOperator1<double>(log));
+     Global.Add("log","(",new OneOperator1<double>(log,2));
      Global.Add("log10","(",new OneOperator1<double>(log10));
      Global.Add("log1p","(",new OneOperator1<double>(log1p));
      Global.Add("log2","(",new OneOperator1<double>(log2));
@@ -1862,7 +1892,7 @@ C_F0  opDot::code2(const basicAC_F0 &args) const
 
     }
     if(mab) {
-	mb= b[1].LeftValue()->nbitem();
+	mb= b[0].LeftValue()->nbitem();
 	for (int i=1;i<nb;i++)
 	    if( mb != (int) b[i].LeftValue()->nbitem())
 		CompileError(" second matrix with variable number of columm");
@@ -1988,7 +2018,7 @@ C_F0  opColumn::code2(const basicAC_F0 &args) const
 
         }
         if(mab) {
-            mb= b[1].LeftValue()->nbitem();
+            mb= b[0].LeftValue()->nbitem();
             for (int i=1;i<nb;i++)
                 if( mb != (int) b[i].LeftValue()->nbitem())
                     CompileError(" second matrix with variable number of columm");
@@ -2172,7 +2202,7 @@ C_F0  opSum::code2(const basicAC_F0 &args) const
 
     }
     if(mab) {
-        mb= b[1].LeftValue()->nbitem();
+        mb= b[0].LeftValue()->nbitem();
         for (int i=1;i<nb;i++)
             if( mb != (int) b[i].LeftValue()->nbitem())
                 CompileError(" second matrix with variable number of columm");

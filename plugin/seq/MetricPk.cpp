@@ -349,6 +349,11 @@ AnyType MetricPk::operator( )(Stack stack) const {
         connectivity.equal_range(u);
       int closer_neighbors = 0;
 
+      // the weak estimate computed above is meaningless at a boundary vertex: drop it
+      for (int k = 0; k < m_dim; ++k) {
+        Deriv[m_dim * u + k] = 0;
+      }
+
       for (multimap< int, int >::iterator it = neighbors.first; it != neighbors.second; ++it) {
         const int v = it->second;
         const int dv = dist_sorted.find(v)->second;

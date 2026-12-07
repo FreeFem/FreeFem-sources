@@ -6363,7 +6363,7 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
                 Ku.BF(Dop,Pt,fu);
                 if (!same) Kv.BF(Dop,Pt,fv);
                 // int label=-999999; // a passer en argument
-                MeshPointStack(stack)->set(T(Pt),Pt,Kv,-1,R2(E.y,-E.x)/le,-1);
+                MeshPointStack(stack)->set(T(Pt),Pt,Kv,-1,R2(-E.y,E.x)/le,-1); // normal exterior to {levelset<0}, as in the scalar int1d and in 3d
                 if (classoptm) (*Op.optiexpK)(stack); // call optim version
                 int il=0;
                 for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
@@ -7298,7 +7298,7 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
                 R2 Pt(PA*sa+PB*sb ); //
                 Ku.BF(Dop,Pt,fu);
                 // int label=-999999; // a passer en argument
-                MeshPointStack(stack)->set(T(Pt),Pt,Ku,0,R2(E.y,-E.x)/le,0);
+                MeshPointStack(stack)->set(T(Pt),Pt,Ku,0,R2(-E.y,E.x)/le,0); // normal exterior to {levelset<0}, as in the scalar int1d and in 3d
                 if (classoptm) (*Op.optiexpK)(stack); // call optim version
 
                 int il=0;
@@ -9157,7 +9157,7 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
             double sa=pi.x,sb=1-sa;
             R2 Pt(PPA*sa+PPB*sb ); //
             Kv.BF(Dop,Pt,fu);
-            MeshPointStack(stack)->set(T(Pt),Pt,Kv,0,R2(E.y,-E.x)/le,0);
+            MeshPointStack(stack)->set(T(Pt),Pt,Kv,0,R2(-E.y,E.x)/le,0); // normal exterior to {levelset<0}, as in the scalar int1d and in 3d
             if (classoptm) (*Op.optiexpK)(stack); // call optim version
 
             for ( i=0;  i<n;   i++ )
@@ -10992,9 +10992,10 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
         else if (kind==CDomainOfIntegration::int2d){
             if(di.islevelset())
             {
-                QuadratureFormular FITM(FIT);
+                QuadratureFormular FITM(FIT,3); // room for the 2 sub-triangles of {levelset<0}
                 double uset = HUGE_VAL;
-                R2 Q[4];
+                R2 Q[2][3];
+                double vol6[2];
                 KN<double> phi(Th.nv);phi=uset;
                 double f[3];
                 for(int t=ti0; t< ti1;++t)
@@ -11016,23 +11017,13 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
 
                         }
                         if( umx <=0 )
-                        Element_rhs<R>(Vh[t],*l->l,buf,stack,*B,FIT,useopt);
+                        {Element_rhs<R>(Vh[t],*l->l,buf,stack,*B,FIT,useopt);}
                         else if( umn <0 )
-                        { // coupe ..
-                            int i0 = 0, i1 = 1, i2 =2;
-
-                            if( f[i0] > f[i1] ) swap(i0,i1) ;
-                            if( f[i0] > f[i2] ) swap(i0,i2) ;
-                            if( f[i1] > f[i2] ) swap(i1,i2) ;
-
-                            double c = (f[i2]-f[i1])/(f[i2]-f[i0]); // coef Up Traing
-                            if( f[i1] < 0 ) {double y=f[i2]/(f[i2]-f[i1]); c *=y*y; }
-                            else {double y=f[i0]/(f[i0]-f[i1]) ; c = 1.- (1.-c)*y*y; };
-                            assert( c > 0 && c < 1);
-                            double arean = (1-c)*Th[t].area;
-                            FITM=FIT;
-                            FITM*=1-c;
+                        { // cut element: quadrature on the sub-triangles where levelset<0 (as in the bilinear form)
+                            int nt= UnderIso(f,Q, vol6,1e-14);
+                            setQF<R2>(FITM,FIT,QuadratureFormular_T_1, Q,vol6,nt);
                             ffassert(mapt==0);
+                            if(FITM.n)
                             Element_rhs<R>(Vh[t],*l->l,buf,stack,*B,FITM,useopt);
                         }
                         if(sptrclean) sptrclean=sptr->clean();
@@ -11665,9 +11656,10 @@ void AssembleLinearForm(Stack stack,const MeshS & Th,const FESpaceS & Vh,KN_<R> 
         else if (kind==CDomainOfIntegration::int2d){
             if(di.islevelset())
             {
-                QuadratureFormular FITM(FIT);
+                QuadratureFormular FITM(FIT,3); // room for the 2 sub-triangles of {levelset<0}
                 double uset = HUGE_VAL;
-                R2 Q[4];
+                R2 Q[2][3];
+                double vol6[2];
                 KN<double> phi(Th.nv);phi=uset;
                 double f[3];
                 for(int t=ti0; t< ti1;++t)
@@ -11691,21 +11683,11 @@ void AssembleLinearForm(Stack stack,const MeshS & Th,const FESpaceS & Vh,KN_<R> 
                         if( umx <=0 )
                         {Element_rhs<R>(Vh[t],*l->l,buf,stack,*B,FIT,useopt);}
                         else if( umn <0 )
-                        { // coupe ..
-                            int i0 = 0, i1 = 1, i2 =2;
-
-                            if( f[i0] > f[i1] ) swap(i0,i1) ;
-                            if( f[i0] > f[i2] ) swap(i0,i2) ;
-                            if( f[i1] > f[i2] ) swap(i1,i2) ;
-
-                            double c = (f[i2]-f[i1])/(f[i2]-f[i0]); // coef Up Traing
-                            if( f[i1] < 0 ) {double y=f[i2]/(f[i2]-f[i1]); c *=y*y; }
-                            else {double y=f[i0]/(f[i0]-f[i1]) ; c = 1.- (1.-c)*y*y; };
-                            assert( c > 0 && c < 1);
-                            double arean = (1-c)*Th[t].mesure();
-                            FITM=FIT;
-                            FITM*=1-c;
+                        { // cut element: quadrature on the sub-triangles where levelset<0 (as in the bilinear form)
+                            int nt= UnderIso(f,Q, vol6,1e-14);
+                            setQF<R2>(FITM,FIT,QuadratureFormular_T_1, Q,vol6,nt);
                             ffassert(mapt==0);
+                            if(FITM.n)
                             Element_rhs<R>(Vh[t],*l->l,buf,stack,*B,FITM,useopt);
                         }
                         if(sptrclean) sptrclean=sptr->clean();

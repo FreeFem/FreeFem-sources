@@ -234,7 +234,7 @@ AnyType readsol_Op::operator( )(Stack stack) const {
         isol = (k - 1) * offsettab;
         GmfGetLin(inm, key, bufd);
 
-        for (i = 0; i < offset; i++) {
+        for (i = 0; i < offsettab; i++) {
           tabsol[isol + i] = bufd[i + firstelem];
         }
       }
