@@ -1,0 +1,16 @@
+remapP1(Tho, uo[], Th, u[]) : conservative transfer of the P1 unknowns of
+  the dual finite volumes (one value per vertex = the mean on its control
+  volume) from Tho to Th (meshL, mesh, mesh3, meshS): limited affine
+  reconstruction (Barth-Jespersen) per control volume, integrated exactly
+  on the new volumes (dual of F. Bouchut in 2D, median dual in 1D, 3D and
+  on a surface); sum |C_i| u_i conserved; several components together.
+  mesh3 (after mmg3d): the part of C_v in a tetrahedron (where the
+  barycentric coordinate of v is the largest) intersected exactly with the
+  new ones. meshS (after mmgs): the old pieces projected on the planes of
+  the new triangles, the mean on the new control volumes, then the mass of
+  each component corrected by the same value on all of them (the 2
+  discrete surfaces have different areas): the mass is exact and H + zb
+  stays constant (a lake at rest stays at rest). For a P1 finite element
+  (int u conserved): remapP1FE. Several fields between the same meshes:
+  remapP1Build, remapP1Apply, remapP1Free. In parallel (distributed meshes):
+  remapP1ddm.

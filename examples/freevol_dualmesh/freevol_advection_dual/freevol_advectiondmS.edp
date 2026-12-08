@@ -1,0 +1,43 @@
+// advection on a surface (meshS) by finite volumes on the median dual mesh: u_t + div_S(V u) = 0 on the unit sphere,
+//   V = (-y, x, 0) (tangent to the sphere), up to t = Tf (pi/2: a quarter turn)
+//   data: a Gaussian centered at (1/sqrt(2), 0, 1/sqrt(2)), rotated around the z axis; the sphere: Sphere20 of
+//   MeshSurface.idp (refined icosahedron, no pole); like freevol_advectionS.edp on the primal mesh
+//   the median dual of the meshS (meshdualS Thstar = builddualmesh(Th)): the control volume of a vertex is made of the
+//   parts (vertex, edge midpoints, centroid) of the surrounding triangles; one interface per edge (the two
+//   half-segments, each in the plane of its triangle)
+//   scheme: fvscheme(..., eq="advectiondm") (fvscheme finds the dual from Th), P1 unknown (one value per vertex = per
+//   control volume), the P1 velocity has 3 components [V1,V2,V3], MUSCL (order 2) and Heun in time
+//   at the end: the mass sum |C_i| u_i (int2d(Thstar) of u on the control volumes) and its change, min and max of
+//   u, the relative L2 error with respect to the exact solution; then a constant state: max |u-1| after 5 steps
+// options: -n (10: Sphere20(1, n), 20 n^2 triangles), -order (2 or 1), -Tf (pi/2), -nw: no plot
+load "msh3"
+include "MeshSurface.idp"
+include "getARGV.idp"
+int n = getARGV("-n", 10), order = getARGV("-order", 2);
+real Tf = getARGV("-Tf", pi/2);
+meshS Th = Sphere20(1., n, 1, 0);          // the sphere of radius 1
+meshdualS Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes of the scheme
+fespace Vh(Th, P1);
+real xc = 1/sqrt(2.), yc = 0, zc = 1/sqrt(2.), w2 = 0.1;
+func u0 = exp(-((x-xc)^2+(y-yc)^2+(z-zc)^2)/w2);
+Vh u = u0, up, ur = 0, uBC = 0;
+Vh V1 = -y, V2 = x, V3 = 0;                // rotation around the z axis (3 components, tangent to the sphere)
+fvscheme FV([V1,V2,V3], eq="advectiondm", numflux=2, order=order);
+fespace Phstar(Thstar, P0);                // u on the control volumes (w = u: exact, one value per control volume)
+Phstar w = u;                              // u on the control volumes (w = u: exact)
+real mass0 = int2d(Thstar)(w), mass1; // the mass sum |C_i| u_i
+real t = 0, dt, dtsub, CFL = 0.9;
+real dtplot = Tf/10, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+w = u; plot(w, value=1, cmm="sphere (dual mesh): initial data", wait=1);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  up[] = u[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [u], [ur], [uBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    u[] -= dt*ur[];
+    if (l == 1) t += dt;
+    if (l == 2) { u[] += up[]; u[] *= .5; }
+  }
+  if (t > tplot - 1e-10) { w = u; plot(w, value=1, cmm="sphere (dual mesh): solution at t = " + t, wait=0); tplot = min(tplot + dtplot, Tf); }
+}

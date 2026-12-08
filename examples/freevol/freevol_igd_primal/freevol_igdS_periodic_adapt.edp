@@ -1,0 +1,69 @@
+// isentropic gas dynamics on a surface (meshS) by finite volumes, periodic, with mesh adaptation:
+//   rho_t + div_S(rho u) = 0, (rho u)_t + div_S(rho u (x) u + p I) = 0, p = kappa rho^gamma, the momentum tangent
+//   gamma = 1.4, kappa = 1 (parameters=[gamma,kappa]), up to t = Tf (0.2)
+//   the surface: the graph z = h(x,y) over [0,1]^2, h periodic in x and y (square3, labels 1 bottom, 2 right, 3
+//   top, 4 left), of amplitude a (-a 0: the plane z = 0)
+//   data (macro case, here 3DSPeriodicBump; the data of the cases: igd_cases_3DS.idp, included after macro case()):
+//   - 3DSPeriodicConstant: a constant state at rest: it stays constant and at rest (also after the adaptations: its
+//     level changed by the difference of the areas)
+//   - 3DSPeriodicBump: a bump of density at rest, rho = 1+0.2 exp(-((x-0.5)^2+(y-0.5)^2)/0.02): the mass is
+//     conserved exactly, also by the adaptations
+//   periodic: fvscheme(..., periodic=[[1,x],[3,x],[2,y],[4,y]]) glues the edges of the borders 1-3 and 2-4
+//   scheme: P0 unknowns [rho, rho u, rho v, rho w], eq="igd" on a meshS (the momentum of each cell in the plane of
+//   its triangle, the state of the neighbour turned about the edge, the momentum flux turned back), MUSCL (order 2)
+//   and Heun in time
+//   adaptation (every nadapt iterations): Th = mmgs(Th, rho, ..., hausd=, periodic=[1, 3, 2, 4]) (the metric of rho
+//   in the tangent planes; hausd= bounds the distance to the old surface), U transferred by remapP0 (meshS: the
+//   mean of the limited reconstruction on the new triangles, then the same correction of the mass on all of them:
+//   the 4 components together, the mass exact), and the boundary data by the same operator; fvscheme rebuilds
+//   itself
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 24), -nadapt (20), -err (0.03),
+//          -hmin (0.02), -hmax (0.1), -hausd (0.01), -a (0.1), -Tf (0.2), -order (2 or 1), -nw: no plot
+load "msh3"
+load "mmg"
+include "getARGV.idp"
+// cases: 3DSPeriodicConstant, 3DSPeriodicBump
+macro case() 3DSPeriodicBump//
+include "igd_cases_3DS.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, Tf, labBC, ...)
+bool adapt = getARGV("-adapt", 1);
+string name = "igd S " + (adapt ? "adapted" : "fixed");
+int order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.03), hmin = getARGV("-hmin", 0.02), hmax = getARGV("-hmax", 0.1);
+real hausd = getARGV("-hausd", 0.01), CFL = 0.5;
+Tf = getARGV("-Tf", Tf);
+int[int] labPeriodic = [1, 3, 2, 4];       // the pairs of periodic borders for mmgs(..., periodic=)
+fespace Ph(Th, P0);
+fespace PhK(Th, [P0,P0,P0,P0]);
+PhK [H,Hu,Hv,Hw] = [rho0, 0, 0, 0], [HBC,HuBC,HvBC,HwBC] = [0,0,0,0], [Hr,Hur,Hvr,Hwr] = [0,0,0,0];
+PhK [Hp,Hup,Hvp,Hwp];
+real[int] params = [gamma, kappa];
+fvscheme FV([H,Hu,Hv,Hw], eq="igd", labelBC=labBC, parameters=params, order=order, periodic=[[1,x],[3,x],[2,y],[4,y]]);
+real t = 0, dt, dtsub;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(H, cmm=name + " periodic: rho at t = 0", fill=1, value=1, wait=1);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to rho
+    meshS Tho = Th;                          // the old mesh and the old values
+    fespace PhoN(Tho, [P0,P0,P0,P0]);
+    PhoN [Ho,Huo,Hvo,Hwo], [HBCo,HuBCo,HvBCo,HwBCo];
+    Ho[] = H[]; HBCo[] = HBC[];             // the same mesh: copies of the arrays
+    Th = mmgs(Th, H, err=erru, hmin=hmin, hmax=hmax, hausd=hausd, periodic=labPeriodic, verbose=-1);
+    [H,Hu,Hv,Hw] = [0,0,0,0]; [HBC,HuBC,HvBC,HwBC] = [0,0,0,0];// on the new mesh
+    int Rmap = 0;
+    remapP0Build(Tho, Th, Rmap);            // the transfer operator: the geometry once
+    remapP0Apply(Rmap, Ho[], H[]);          // the 4 components together, the mass corrected (meshS)
+    remapP0Apply(Rmap, HBCo[], HBC[]);      // the boundary data, with the same operator
+    remapP0Free(Rmap);
+    [Hr,Hur,Hvr,Hwr] = [0,0,0,0]; [Hp,Hup,Hvp,Hwp] = [0,0,0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu,Hv,Hw], [Hr,Hur,Hvr,Hwr], [HBC,HuBC,HvBC,HwBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) { plot(H, cmm=name + " periodic: rho at t = " + t, fill=1, value=1, wait=0); tplot = min(tplot + dtplot, Tf); }
+}

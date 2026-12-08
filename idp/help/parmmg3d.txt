@@ -1,0 +1,37 @@
+parmmg3d(Th, ...) : parallel remeshing of a mesh3 by the ParMmg library
+  (load "parmmg"): centralized (the same Th on all the processes) or
+  distributed (Th: the local mesh without overlap, nodeCommunicators=: the
+  communicators of its interface vertices, ParMmgCreateCommunicators of
+  macro_ddm.idp); metric=: a size or a tensor (6 values) per vertex.
+periodic=[A1, B1, ...], periodicLayers= (2): distributed mode: the cells
+  within periodicLayers layers of the periodic faces are sent to process 0
+  (with nobalancing=1 they stay there); give also requiredTriangle=
+  (the same array, not reordered) so that ParMmg keeps them. After ParMmg,
+  a periodic pass on the process holding the faces (process 0; the root in
+  centralized mode), as mmg3d(..., periodic=): for each pair (an even
+  number of labels) the band of 2 layers around A and B unfolded, remeshed
+  by mmg3d with A as an inner surface, folded back: the 2 faces
+  discretized in the same way (B the exact translation of A). The size at
+  a vertex: the mean length of its edges in the mesh given by ParMmg; the
+  interfaces with the other processes are required.
+parmmg3d(Th, u [, v, ...], err=, hmin=, hmax=, ...) : as adaptmesh, the
+  mesh adapted to the solution(s) u, v, ... (expressions or functions of
+  any finite element space, on Th, evaluated at the vertices; [ux, uy, uz]:
+  as adaptmesh, the hessian of each component, with one scale for the
+  vector: the max of its norm); the metric
+  is the one of mshmet(Th, u, v, ..., hmin=, hmax=, err=, aniso=) (see
+  help("mmg3d") and help("mshmet")). Distributed mode: computed on each
+  local mesh, then the same at an interface vertex on all its processes
+  (isotropic: the smallest size; aniso=1: the mean of the tensors);
+  normalization=1 (default): the error relative to the global max|u|;
+  hmax default: the diameter of the global mesh.
+  metric=, iso=1 and lag= can not be given with solutions.
+  Example (distributed): ParMmgCreateCommunicators(Th, ThPM, n2o, comms);
+           fespace PhPM(ThPM, P0); PhPM uPM; uPM[] = u[](n2o);
+           mesh3 ThNew = parmmg3d(ThPM, uPM, err=0.05, hmin=0.06,
+                                  hmax=0.1, nodeCommunicators=comms);
+           DmeshReconstruct(ThNew);
+  Periodic: int[int] labPeriodic = [1, 3, 2, 4, 5, 6];
+           mesh3 ThNew = parmmg3d(ThPM, uPM, err=0.05, hmin=0.06, hmax=0.1,
+             nodeCommunicators=comms, requiredTriangle=labPeriodic,
+             periodic=labPeriodic, periodicLayers=2, nobalancing=1);

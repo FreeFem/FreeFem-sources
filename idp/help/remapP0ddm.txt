@@ -1,0 +1,26 @@
+remapP0ddm(Tho, uo[], Do[], Th, u[]) : parallel remapP0 (load
+  "adaptmesh_ddm", MPI) between distributed local meshes: Do = 1 on the
+  cells of Tho owned by this process (the partition of unity A.D of a P0),
+  0 elsewhere; Th the new local mesh (with or without overlap); mesh and
+  mesh3 (after adaptmeshddm, parmmg3d). The global mass is conserved
+  exactly; m components together.
+remapP0ddm(Tho, uo[], Do[], Th, Dn[], u[]) : meshS (after parmmgs): Dn the
+  partition of unity of the new mesh (Dn = A.D of a P0 on Th, after
+  DmeshReconstruct); the limited slopes in the tangent plane of each old
+  triangle; an old triangle projected on the plane of a new one (normals
+  at less than 60 degrees) and clipped by it; u on a new triangle is the
+  mean of the reconstructions on its pieces (exact for a constant), then
+  the mass of each component is corrected by the same value on all the
+  new triangles (the 2 discrete surfaces have different areas): the
+  global mass is conserved exactly and H + zb stays constant (a lake at
+  rest stays at rest, components in the same group).
+  Several fields between the same meshes: remapP0ddmBuild(Tho, Do[], Th, R)
+  computes the intersections and the lists of the exchanges once, then
+  remapP0ddmApply(R, uo[], u[]) for each field (the same result, much
+  faster); see help("remapP0ddmBuild").
+  Example: mesh ThNew = adaptmeshddm(Th, m1, owned=part[], comm=mpiCommWorld);
+           real[int] un(1); remapP0ddm(Th, u[], D[], ThNew, un);
+  meshS:   meshS ThNew = parmmgs(ThPM, uo, err=0.03, hmin=0.02, hmax=0.1);
+           DmeshReconstruct(ThNew); Mat Adapt; MatCreate(ThNew, Adapt, P0);
+           real[int] Dn = Adapt.D, un(1);
+           remapP0ddm(Th, u[], D[], ThNew, Dn, un);

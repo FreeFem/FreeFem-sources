@@ -1,0 +1,67 @@
+// advection in 2D (mesh) by finite volumes on the dual mesh of F. Bouchut, periodic, with mesh adaptation:
+//   u_t + div(V u) = 0 on the unit square, V = (1, 0.5), up to t = 1
+//   data: a periodic Gaussian
+//   P1 unknown (one value per control volume); periodic in x and y: fvscheme(..., periodic=[[1,x],[3,x],[2,y],
+//   [4,y]]) links the vertices of the sides 1 and 3 with the same x (2 and 4: the same y): the control volumes of
+//   linked vertices (2, or 4 at the corners) form a single control volume
+//   scheme: fvscheme(..., eq="advectiondm"), MUSCL (order 2) and Heun in time
+//   adaptation (every nadapt iterations): Th = adaptmesh(Th, u, up, ..., periodic=...), Thstar = builddualmesh(Th)
+//   (fvscheme rebuilds itself), u and the velocity transferred by remapP1 (limited affine reconstruction on the
+//   control volumes, sum |C_i| u_i conserved)
+//   at the end: the mass sum |C_i| u_i (int2d(Thstar) of u on the control volumes) and the L2 error with respect to
+//   the exact solution
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 100), -nadapt (20), -err (0.01), -hmin (0.01),
+//          -hmax (0.1), -order (2 or 1), -nw: no plot
+include "getARGV.idp"
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "2D dual adapted" : "2D dual fixed";
+int n = getARGV("-n", 100), order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 1);
+real erru = getARGV("-err", 0.01), hmin = getARGV("-hmin", 0.01), hmax = getARGV("-hmax", 0.1);
+// the periodic initial data (the Gaussian and its neighboring images)
+func real gp(real xx, real yy) {
+  real s = 0;
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) s += exp(-((xx-0.5-i)^2+(yy-0.5-j)^2)/0.01);
+  return s;
+}
+mesh Th = square(n, n);                    // labels 1 bottom, 2 right, 3 top, 4 left
+meshdual Thstar = builddualmesh(Th);
+fespace Vh(Th, P1);
+fespace Phstar(Thstar, P0);
+Phstar ustar;                             // u on the control volumes (ustar = u): plots, mass int2d(Thstar)(ustar) = sum |C_i| u_i
+Vh u = gp(x, y), up, ur = 0, uBC = 0;
+Vh V1 = 1, V2 = 0.5;                       // constant P1 velocity
+int[int] labBC = [1,1, 2,1, 3,1, 4,1];     // no effect on the periodic boundaries
+fvscheme FV([V1,V2], eq="advectiondm", labelBC=labBC, numflux=2, order=order, periodic=[[1,x],[3,x],[2,y],[4,y]]);
+ustar = u;
+real mass0 = int2d(Thstar)(ustar);
+real t = 0, dt, dtsub, CFL = 0.9, Tf = 1.;
+real dtplot = .1, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(ustar,cmm=name + " periodic: initial data (" + Thstar.ncv + " control volumes)", fill=1, value=1, wait=1);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to u and to the solution of the previous step
+    mesh Tho = Th;                          // the old mesh and the old values
+    fespace Vho(Tho, P1);
+    Vho uo = u, V1o = V1, V2o = V2, uBCo = uBC;
+    Th = adaptmesh(Th, u, up, err=erru, hmin=hmin, hmax=hmax, nbvx=100000, periodic=[[1,x],[3,x],[2,y],[4,y]]);
+    Thstar = builddualmesh(Th);             // the dual of the new mesh: fvscheme finds it
+    u = 0; V1 = 0; V2 = 0; uBC = 0;         // on the new mesh
+    int Rmap = 0;
+    remapP1Build(Tho, Th, Rmap);             // the geometry once: the intersections of the old and new pieces
+    remapP1Apply(Rmap, uo[], u[]);           // the exact average of the limited affine reconstruction
+    remapP1Apply(Rmap, V1o[], V1[]);
+    remapP1Apply(Rmap, V2o[], V2[]);
+    remapP1Apply(Rmap, uBCo[], uBC[]);
+    remapP1Free(Rmap);
+    ur = 0; up = 0; ustar = 0;
+  }
+  up[] = u[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [u], [ur], [uBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    u[] -= dt*ur[];
+    if (l == 1) t += dt;
+    if (l == 2) { u[] += up[]; u[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {ustar = u; plot(ustar, cmm=name + " periodic: solution at t = " + t + " (" + Thstar.ncv + " control volumes)", fill=1, value=1, wait=0); tplot = min(tplot + dtplot, Tf);}
+}

@@ -1,0 +1,67 @@
+plot(obj1, obj2, ..., parameters) : draws in the ffglut window.
+
+  Objects: a mesh (mesh, mesh3, meshS, meshL), a finite element function u,
+  a vector field [ux,uy] or [ux,uy,uz], a curve [x,y] (real[int] arrays).
+
+  Main parameters:
+    wait=true          waits for a key before continuing the script
+    cmm="text"         title (see the 1D graph options below)
+    fill=true          filled isovalues
+    value=true         legend of the color values
+    nbiso=n            number of isovalues (20 by default)
+    viso=tab           given isovalues (real[int])
+    nbarrow=n, varrow=tab   same for the arrows
+    coef=c             arrow length
+    dim=3              3D view of a 2D solution
+    bb=[[xmin,ymin],[xmax,ymax]]   bounding box (fixed axes of a 1D graph)
+    aspectratio=true   same scale in x and y
+    boundary=false     without the mesh boundary
+    bw=true, grey=true black and white, grey levels
+    hsv=tab            color palette (h,s,v triplets)
+    ps="f.eps", pdf="f.pdf", svg="f.svg"   saves to a file
+    prev=true          keeps the view point of the previous plot
+
+  In parallel (FreeFem++-mpi, several processes): by default each process
+  plots its local piece (only process 0 draws in ffglut).
+    comm=c             global plot: the local pieces of all the processes of
+                       the communicator c (they all call plot) are gathered
+                       and drawn together, e.g. comm=mpiCommWorld
+    global=true        the same as comm=mpiCommWorld (global=false: local)
+  ffglut draws the pieces of a function (same kind, different meshes, with
+  overlap or not) as one function on the union of the meshes, as in
+  sequential: the elements of the overlap drawn once, no interface between
+  the processes on the boundary, S smooth over all the pieces, the
+  isosurfaces by default (3D) and the cut (c) with one curve by function.
+
+  1D graph (curves [x,y] or a function on a meshL): options in cmm,
+  separated by | :
+    cmm="title | xlabel=... | ylabel=... | legend=a,b | logx | logy | loglog
+         | xrange=a:b | yrange=a:b"   (xrange, yrange: fixed bounds of an axis)
+
+  Keys in the window: ? help, enter next plot, p previous plot,
+  f fill, m mesh (with the 3D isosurfaces: their edges, as medit), v values,
+  b black background, 3 2D/3D view, k lines/points or complex
+  part, G grid, x y log scale (1D graph), s surface/isosurfaces (3D),
+  F1 cutting plane (3D, with s: the section and the isosurfaces), F2 move it
+  with the mouse, F3 fix it on the object, x X y Y turn it,
+  c 2D cut: graph u(x) / u(y) below the view, < > move the line,
+  shift + drag an arbitrary segment (shift + drag one of its ends or the
+  line to move it, < > translate it); on a meshS: c the section by a plane
+  x, y or z = const, shift + drag a segment on the surface (the graph of
+  the solution along the curve under it, shift + click removes it),
+  S a P0 function on a meshS or a mesh3 drawn smooth (default; in 3D the
+  isosurfaces with s, as medit; also the section and the 1D graph of c)
+  or by element (threshold with s),
+  w PPM capture, W PNG capture, Esc quit.
+  Enhanced 2D and 3D rendering (default): R on/off, C change palette
+  (turbo, viridis, cool to warm, rainbow, medit: blue to red, grey;
+  default: medit), v color bar,
+  n N fewer/more isocontours (2D) or isosurfaces (3D), o isocontours
+  shown or hidden (2D and surfaces; P0: isocontours of the means at the
+  vertices), P value of the function under the mouse (2D and 3D).
+  For a ParaView rendering: include "ffparaview.idp" then paraview("u", Th, u);
+
+  Examples:
+    plot(Th, wait=1);
+    plot(u, fill=1, value=1, cmm="solution");
+    plot([x,y1], [x,y2], cmm="Title | xlabel=t | legend=a,b");

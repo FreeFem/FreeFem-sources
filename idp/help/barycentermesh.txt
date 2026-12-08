@@ -1,0 +1,64 @@
+barycentermesh(Th) : the mesh Th1 whose vertices are the barycenters of the
+  elements of Th (meshL, mesh, meshS, mesh3; Th1 of the same type): the
+  vertex i of Th1 is the barycenter of the element i of Th, so the values of
+  a P0 function of Th are the values of a P1 function of Th1 at its first
+  vertices, in the same order. For the coupling of the finite volumes (P0 on
+  Th) with finite elements (P1 on Th1), see freevol_bbm2d.edp.
+  The elements of Th1: label 0. The border of Th1: the labels of the border
+  of Th. By default Th1 also has the vertices of the border of Th and covers
+  Th (see below); addborder=0: Th1 stops at the barycenters of the elements
+  of the border.
+  A barycenter in no element of Th1: error.
+  mesh (2D): the Delaunay triangulation of the barycenters and of the
+    vertices of the border of Th, then only the triangles between
+    barycenters. Condition on Th: no triangle with 2 edges on the border,
+    buildmesh(..., splitpbedge=1).
+  meshL (1D): the middles of the segments; the border: the middles of the
+    segments of the border points of Th, with their labels (a closed curve:
+    no border).
+  meshS (surface): the polygon of the barycenters around each vertex of Th,
+    cut in triangles, with the orientation of Th (a closed surface: no
+    border).
+  mesh3 (3D): the Delaunay triangulation of the barycenters (TetGen; the
+    plugin tetgen is loaded by barycentermesh, no load in the script), with
+    a condition on Th: no tetrahedron with 2 faces on the border,
+    Th = splitpbface(Th) (a warning otherwise). It does not depend on the
+    numbering of Th nor on its extent: where barycenters are on a same
+    sphere (a structured part: the triangulation is not unique) the
+    polyhedron is cut by a rule on the coordinates, without flat
+    tetrahedron, so 2 processes which see the same cells build the same
+    tetrahedra. barycentermesh(Th, method): method = 0 (default) or 2: this
+    Delaunay version; 1: the dual cells of the vertices of Th (the
+    structured meshes of cube; it depends on the numbering).
+    The internal border faces of Th (interfaces between regions or between
+    processes) are ignored.
+  The border of Th (mesh, meshL, mesh3; the default, addborder=1): after
+    the barycenters (0..nt-1: the vertex i is the barycenter of the element
+    i), the vertices of Th1 are the vertices of the border of Th; Th1
+    covers Th and its border is the border of Th, with its labels. For
+    finite elements with conditions on the true border (a wall: u = 0 at
+    the vertices of the wall). The vertices of the border are in no cell:
+    no mass there in a lumped mass matrix of the cells. mesh3: the border
+    of Th is not imposed to the Delaunay triangulation (exact on a convex
+    domain; near a re-entrant edge Th1 only follows the border vertices).
+  barycentermesh(Th, addborder=0): only the barycenters; Th1 stops at the
+    barycenters of the elements of the border (u1[] = u[] for the whole
+    arrays; natural conditions on the border of Th1).
+  barycentermesh(Th, owned=D[]) (mesh, mesh3; in parallel, the scripts with
+    the two meshes): only the part of Th1 of the process. Th: the local
+    mesh with its overlap, D (P0 on Th): 1 on the cells of the process (the
+    partition of unity of a P0 Mat). An element of Th1 goes to the process
+    of the cell of its smallest vertex (x, then y, then z): the same choice
+    on all the processes, so their parts are a partition of the mesh of the
+    barycenters of the whole mesh. The new border (between the processes):
+    label -111111; the vertices are renumbered (no longer u1[] = u[]).
+    Example: Th1New = barycentermesh(ThW, owned=DW[]);
+              DmeshReconstruct(Th1New);
+  Example (2D):
+    mesh Th = buildmesh(C(50), splitpbedge=1);
+    mesh Th1 = barycentermesh(Th);
+    fespace Ph(Th, P0); fespace Vh1(Th1, P1);
+    Ph u = x*y; Vh1 u1; u1[] = u[];   // P0 on Th -> P1 on Th1
+  Example (3D):
+    mesh3 Th = cube(8, 8, 8); Th = splitpbface(Th);
+    mesh3 Th1 = barycentermesh(Th);

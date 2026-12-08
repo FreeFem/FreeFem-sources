@@ -1,0 +1,9 @@
+splitpbface(Th) : the mesh3 Th with no tetrahedron with 2 faces on the
+  border, the 3D version of buildmesh(..., splitpbedge=1): each tetrahedron
+  with 2 faces or more on the border is cut in 4 by its barycenter (a new
+  vertex, label 0; the 4 tetrahedra keep the label of the tetrahedron); the
+  other tetrahedra and the border are not changed.
+  The condition on Th for barycentermesh(Th) in 3D (see barycentermesh).
+  Example:
+    mesh3 Th = cube(8, 8, 8); Th = splitpbface(Th);
+    mesh3 Th1 = barycentermesh(Th);

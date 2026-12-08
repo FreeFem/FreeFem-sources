@@ -1,0 +1,268 @@
+// the cases of freevol_euler2d.edp (Neumann, Dirichlet, walls) and of freevol_euler2d_periodic_adapt.edp,
+//   freevol_euler2d_ddm_periodic_adaptddm.edp (periodic, 2DPeriodic...) (the Euler system of gas dynamics in 2D,
+//   mesh, P0 unknowns, p = (gamma-1)(E - rho |u|^2/2)), chosen in the script by macro case() <name>// before
+//   include "euler_cases_2D.idp" (getARGV.idp included before: options of the cases); the same cases as
+//   eulerdm_cases_2D.idp of freevol_euler_dual (P1 unknowns on the dual mesh)
+// each case defines: gamma (the gas law), the mesh Th and (not periodic) its border bndy (the mesh Th1 of the viscous
+// terms), rho0, rhou0, rhov0, E0 (the initial data), Tf (final time), dtplot (plot interval), bbsw (the window of the
+// plots, plotFreeVolbb), labBC ([label,type,...], type 0 Dirichlet, 1 Neumann (default), 2 wall), nfl (numflux: 2
+// Suliciu/HLLC, 0 HLL, 1 Rusanov), the cases with the viscous terms (2DViscous..., finite
+// elements on Th1) also give their data: the viscosity cmu, clambda, the heat conductivity kcondT, no slip on labwall,
+// uy = 0 on labslip, ux = uxin, uy = 0 and ei = eiin on labin (-1: none)
+//   - 2DRiemann: a 2D Riemann problem (4 states) on the unit square, Neumann, Tf = 0.3
+//   - 2DDoubleMach: the double Mach reflection on [0,4]x[0,1], time dependent Dirichlet data rhoDir, uxDir, uyDir,
+//     eiDir, Tf = 0.2
+//   - 2DVortex: a traveling vortex on [-5,5]^2 (time dependent Dirichlet data rhoDir, qxDir, qyDir, EDir from the
+//     exact solution rhoexact, uxexact, uyexact), Tf = 3
+//   - 2DRarefactionVacuum: a 1D rarefaction wave with vanishing temperature and density on the unit square,
+//     Tf = 0.12
+//   - 2DViscousShockTube: the viscous shock tube (Daru and Tenaud 2000) on [0,1]x[0,0.5], walls, Tf = 1, with the
+//     viscous terms, numflux HLLC
+//   - 2DForwardStep: the supersonic forward-facing step (Mach 3 in a wind tunnel, Woodward and Colella 1984) on
+//     [0,3]x[0,1] with a step, Tf = 4, numflux HLLC, the inflow state rhoBC, rhouBC, rhovBC, EBC0 (Dirichlet on x =
+//     0), without viscosity
+//   - 2DViscousForwardStep: the same forward-facing step with the viscous terms: the air, no slip on the
+//     step, uy = 0 on the top, the inflow velocity and internal energy on x = 0
+//   - 2DPeriodicConstant: a constant state (rho = 1, u = (1, 0.5), p = 1) on the unit square, periodic in x and y:
+//     it stays constant (option -n: segments per side, 50)
+//   - 2DPeriodicContact: a periodic Gaussian bump of density rho = 1 + 0.5 g(x,y), u = (1, 0.5), p = 1, up to t = 1:
+//     a contact discontinuity transported at the velocity u (the exact density rhoexact(tt): rho0 translated)
+//     (option -n)
+//   - 2DPeriodicVortex: the vortex of 2DVortex in [-L,L]^2 periodic in x and y (option -L, 5; option -n: segments
+//     per side, 40), transported at the velocity (1, 0), up to t = 2L: one period, the vortex back at its initial
+//     position (the exact solution rhoexact, uxexact, uyexact)
+IFMACRO(case,2DRiemann)
+ macro bbsw() [[0.,0.5],[1.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+ real gamma=1.4;
+ real Tf=.3, dtplot=.01;
+ int nfl=2;
+ int nx = 300; //number of intervals on the boundaries
+ real L=1.,Ht=1.;
+ border gamma1(t=0.,1.){x=L*t;y=0.;label=1;};
+ border gamma2(t=0.,1.){x=L;y=Ht*t;label=2;};
+ border gamma3(t=0.,1.){x=L*(1.-t);y=Ht;label=3;};
+ border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
+ func bndy = gamma1(nx)+gamma2(nx)+gamma3(nx)+gamma4(nx);
+ mesh Th=buildmesh(bndy,splitpbedge=1);
+ func rhoc=((((x<0.5)&&(y<.5) )? .138 : 0.)+(((x<0.5)&&(y>=.5) )? .5323 : 0.)
+     +(((x>=0.5)&&(y<.5) )? .5323 : 0.)+(((x>=0.5)&&(y>=.5) )? 1.5 : 0.));
+ func uxc=((x<0.5)? 1.206 : 0.);
+ func uyc=((y<0.5)? 1.206 : 0.);
+ func eic=(1./(gamma-1.)*((((x<0.5)&&(y<.5) )? .029/.138 : 0.)+(((x<0.5)&&(y>=.5) )? .3/.5323 : 0.)
+     +(((x>=0.5)&&(y<.5) )? .3/.5323 : 0.)+(((x>=0.5)&&(y>=.5) )? 1.5/1.5 : 0.)));
+ func rho0=rhoc; func rhou0=rhoc*uxc; func rhov0=rhoc*uyc; func E0=.5*rhoc*(uxc*uxc+uyc*uyc)+rhoc*eic;
+ int[int] labBC=[1,1,2,1,3,1,4,1];// Neumann
+ENDIFMACRO
+IFMACRO(case,2DDoubleMach)
+ macro bbsw() [[0.,0.],[4.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+ real gamma=1.4;
+ real Tf=.2, dtplot=.005;
+ int nfl=2;
+ int nx = 120, my = 30; //number of intervals on the boundaries
+ real L=4.,Ht=1.;
+ border gamma11(t=0.,1.){x=t/6.;y=0.;label=11;};
+ border gamma12(t=0.,1.){x=(1.-t)/6.+L*t;y=0.;label=12;};
+ border gamma2(t=0.,1.){x=L;y=Ht*t;label=2;};
+ border gamma3(t=0.,1.){x=L*(1.-t);y=Ht;label=3;};
+ border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
+ func bndy = gamma11(nx/24)+gamma12(nx-nx/24)+gamma2(my)+gamma3(nx)+gamma4(my);
+ mesh Th=buildmesh(bndy,splitpbedge=1);
+ func rhoc=(((y)>=sqrt(3.)*(x-1./6.)) ? 8. : 1.4);
+ func uxc=(((y)>=sqrt(3.)*(x-1./6.)) ? 57.16/8. : 0./1.4);
+ func uyc=(((y)>=sqrt(3.)*(x-1./6.)) ? -33./8. : 0./1.4);
+ func eic=(((y)>=sqrt(3.)*(x-1./6.)) ? 563.52/8.-.5*((57.16/8.)^2+(33./8.)^2) : 2.5/1.4-0.);
+ func rho0=rhoc; func rhou0=rhoc*uxc; func rhov0=rhoc*uyc; func E0=.5*rhoc*(uxc*uxc+uyc*uyc)+rhoc*eic;
+ int[int] labBC=[11,0,12,2,2,0,3,0,4,0];
+ // the time dependent Dirichlet data (t: the time of the script)
+ NewMacro rhoDir()
+  ((y/Ht-.5<-abs(x/L-.5))? 8. : ((x/L-.5<-abs(y/Ht-.5))? 8. : ((x/L-.5>abs(y/Ht-.5))? 1.4 : (((1.+20.*t)/sqrt(3.)>=x-1./6.) ? 8. : 1.4))))
+ EndMacro
+ NewMacro uxDir()
+  ((y/Ht-.5<-abs(x/L-.5))? 57.16/8. : ((x/L-.5<-abs(y/Ht-.5))? 57.16/8. : ((x/L-.5>abs(y/Ht-.5))? 0. : (((1.+20.*t)/sqrt(3.)>=x-1./6.) ? 57.16/8. : 0./1.4))))
+ EndMacro
+ NewMacro uyDir()
+  ((y/Ht-.5<-abs(x/L-.5))? -33./8. : ((x/L-.5<-abs(y/Ht-.5))? -33./8. : ((x/L-.5>abs(y/Ht-.5))? 0. : (((1.+20.*t)/sqrt(3.)>=x-1./6.) ? -33./8. : 0./1.4))))
+ EndMacro
+ NewMacro eiDir()
+  ((y/Ht-.5<-abs(x/L-.5))? 563.52/8.-.5*((57.16/8.)^2+(33./8.)^2) : ((x/L-.5<-abs(y/Ht-.5))? 563.52/8.-.5*((57.16/8.)^2+(33./8.)^2) : ((x/L-.5>abs(y/Ht-.5))? 2.5/1.4 : (((1.+20.*t)/sqrt(3.)>=x-1./6.) ? 563.52/8.-.5*((57.16/8.)^2+(33./8.)^2) : 2.5/1.4))))
+ EndMacro
+ENDIFMACRO
+IFMACRO(case,2DVortex)
+ macro bbsw() [[-5.,0.],[5.,5.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+ real gamma=1.4;
+ real Tf=3., dtplot=.1;
+ int nfl=2;
+ int nx = 30; //number of intervals on the boundaries
+ real L=5.,Ht=5.;
+ border gamma1(t=0.,1.){x=L*(2.*t-1.);y=-Ht;label=1;};
+ border gamma2(t=0.,1.){x=L;y=Ht*(2.*t-1.);label=2;};
+ border gamma3(t=0.,1.){x=L*(1.-2.*t);y=Ht;label=3;};
+ border gamma4(t=0.,1.){x=-L;y=Ht*(1.-2.*t);label=4;};
+ func bndy = gamma1(nx)+gamma2(nx)+gamma3(nx)+gamma4(nx);
+ mesh Th=buildmesh(bndy,splitpbedge=1);
+ // the exact solution at the time targ: the vortex centered at (-3+targ, 0) (periodic in x, of period 2L)
+ func real posxv(real targ) { real px = x + 3. - targ + 4.*L; int nx = int(px/(2.*L)); px = px - nx*2.*L; if (px > L) px = px - 2.*L; return px; }
+ func real rhoexact(real targ) { real px = posxv(targ); return (1.-(gamma-1.)*5.^2/(8.*gamma*pi^2)*exp(1.-px^2-y^2))^(1./(gamma-1.)); }
+ func real uxexact(real targ) { real px = posxv(targ); return 1.+5./(2.*pi)*exp(.5*(1.-px^2-y^2))*(-y); }
+ func real uyexact(real targ) { real px = posxv(targ); return 5./(2.*pi)*exp(.5*(1.-px^2-y^2))*px; }
+ func rho0=rhoexact(0.); func rhou0=rhoexact(0.)*uxexact(0.); func rhov0=rhoexact(0.)*uyexact(0.);
+ func E0=.5*rhoexact(0.)*(uxexact(0.)^2+uyexact(0.)^2)+1./(gamma-1.)*rhoexact(0.)^gamma;
+ int[int] labBC=[1,0,2,0,3,0,4,0];// time dependent Dirichlet
+ // the time dependent Dirichlet data (t: the time of the script)
+ NewMacro rhoDir()
+  (((y>abs(x))||(y<-abs(x)))? 1. : rhoexact(t))
+ EndMacro
+ NewMacro qxDir()
+  (((y>abs(x))||(y<-abs(x)))? 1. : rhoexact(t)*uxexact(t))
+ EndMacro
+ NewMacro qyDir()
+  (((y>abs(x))||(y<-abs(x)))? 0. : rhoexact(t)*uyexact(t))
+ EndMacro
+ NewMacro EDir()
+  (((y>abs(x))||(y<-abs(x)))? .5+1./(gamma-1.) : .5*rhoexact(t)*(uxexact(t)^2+uyexact(t)^2)+1./(gamma-1.)*rhoexact(t)^gamma)
+ EndMacro
+ENDIFMACRO
+IFMACRO(case,2DRarefactionVacuum)
+ macro bbsw() [[0.,0.5],[1.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+ real gamma=1.4;
+ real Tf=0.12, dtplot=.005;
+ int nfl=2;
+ int nx = 30, my = 30; //number of intervals on the boundaries
+ real L=1.,Ht=1.;
+ border gamma1(t=0.,1.){x=t*L;y=0.;label=1;};
+ border gamma2(t=0.,1.){x=L;y=t*Ht;label=2;};
+ border gamma3(t=0.,1.){x=L*(1.-t);y=Ht;label=3;};
+ border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
+ func bndy = gamma1(nx)+gamma2(my)+gamma3(nx)+gamma4(my);
+ mesh Th=buildmesh(bndy,splitpbedge=1);
+ func h0 = (x<0.5)? 0. : 1.;
+ func e0 = (x<0.5)? 1.e-12 : 2.;
+ func rho0=h0; func rhou0=0.; func rhov0=0.; func E0=h0*e0;
+ int[int] labBC=[1,1,2,1,3,1,4,1];
+ENDIFMACRO
+IFMACRO(case,2DViscousShockTube)
+ macro bbsw() [[0.,0.],[1.,0.5]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+ real gamma=1.4;
+ real Tf=1., dtplot=.02;
+ int nfl=2;// HLLC
+ // the data of the viscous terms: Prandtl 0.73, no slip on the walls (1, 2, 4), uy = 0 on the symmetry line (3)
+ real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;// Prandtl 0.73
+ int[int] labwall=[1,2,4], labslip=[3], labin=[-1];
+ real uxin=0., eiin=0.;
+ int nx = 90*2, my = 45*2; //number of intervals on the boundaries
+ real L=1.,Ht=0.5;
+ border gamma11(t=0.,.5){x=L*t;y=0.;label=1;};
+ border gamma12(t=.5,1.){x=L*t;y=0.;label=1;};
+ border gamma2(t=0.,1.){x=L;y=Ht*t;label=2;};
+ border gamma31(t=0.,.5){x=L*(1.-t);y=Ht;label=3;};
+ border gamma32(t=0.5,1.){x=L*(1.-t);y=Ht;label=3;};
+ border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
+ border gamma5(t=0.,1.){x=0.5*L;y=Ht*(1.-t);label=5;};
+ func bndy = gamma11(nx/2.)+gamma12(nx/2.)+gamma2(my)+gamma31(nx/2.)+gamma32(nx/2.)+gamma4(my);
+ mesh Th=buildmesh(bndy+gamma5(my),splitpbedge=1);// the interface x = L/2 (label 5): not in bndy
+ Th=change(Th,rmInternalEdges=1,fregion=0);
+ func rhoc=((x<0.5)? 120. : 1.2);
+ func rho0=rhoc; func rhou0=0.; func rhov0=0.; func E0=rhoc/(gamma-1.)/gamma;
+ int[int] labBC=[1,2,2,2,3,2,4,2];// walls
+ENDIFMACRO
+IFMACRO(case,2DForwardStep)
+ macro bbsw() [[0.,0.],[3.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+ real Rg=0.714286;// perfect gas constant
+ real Cv=1.78571;
+ real gamma=1.+Rg/Cv;
+ real Tf=4., dtplot=.05;
+ int nfl=2;// HLLC
+ // https://www.gasflow-mpi.com/validation-fd4.html https://lsdyna.ansys.com/forwardfacingstep/
+ int nx = 200, my = 80; //number of intervals on the boundaries
+ real L=3.,Ht=1.;
+ real percL=0.2;// part of bottom step
+ border gamma11(t=0.,1.){x=percL*L*t;y=0.;label=11;};
+ border gamma12(t=0.,1.){x=percL*L;y=0.2*Ht*t;label=12;};
+ border gamma13(t=0.,1.){x=L-(1.-percL)*L*(1.-t);y=0.2*Ht;label=13;};
+ border gamma2(t=0.,1.){x=L;y=Ht-.8*Ht*(1.-t);label=2;};
+ border gamma3(t=0.,1.){x=L*(1.-t);y=Ht;label=3;};
+ border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
+ func bndy = gamma11(nx*percL)+gamma12(my/5)+gamma13(nx*(1.-percL))+gamma2(my*4/5)+gamma3(nx)+gamma4(my);
+ mesh Th=buildmesh(bndy,splitpbedge=1);
+ real rhoc=1./(gamma-1.)/Cv;
+ func rho0=rhoc; func rhou0=rhoc*3.; func rhov0=0.; func E0=.5*rhoc*9.+rhoc*Cv;
+ func rhoBC=rhoc; func rhouBC=rhoc*3.; func rhovBC=0.; func EBC0=.5*rhoc*9.+rhoc*Cv;// the inflow state (Mach 3)
+ int[int] labBC=[11,2,12,2,13,2,2,1,3,2,4,0];
+ENDIFMACRO
+IFMACRO(case,2DViscousForwardStep)
+ macro bbsw() [[0.,0.],[3.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+ real Rg=0.714286;// perfect gas constant
+ real Cv=1.78571;
+ real gamma=1.+Rg/Cv;
+ real Tf=4., dtplot=.05;
+ int nfl=2;// HLLC
+ // the data of the viscous terms: air, no slip on the step (11, 12, 13), uy = 0 on the top (3), the inflow on 4
+ real cmu=18.1e-6, clambda=0., kcondT=32.3e-6/Cv/(gamma-1.);
+ int[int] labwall=[11,12,13], labslip=[3], labin=[4];
+ real uxin=3., eiin=Cv;
+ int nx = 200, my = 80; //number of intervals on the boundaries
+ real L=3.,Ht=1.;
+ real percL=0.2;// part of bottom step
+ border gamma11(t=0.,1.){x=percL*L*t;y=0.;label=11;};
+ border gamma12(t=0.,1.){x=percL*L;y=0.2*Ht*t;label=12;};
+ border gamma13(t=0.,1.){x=L-(1.-percL)*L*(1.-t);y=0.2*Ht;label=13;};
+ border gamma2(t=0.,1.){x=L;y=Ht-.8*Ht*(1.-t);label=2;};
+ border gamma3(t=0.,1.){x=L*(1.-t);y=Ht;label=3;};
+ border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
+ func bndy = gamma11(nx*percL)+gamma12(my/5)+gamma13(nx*(1.-percL))+gamma2(my*4/5)+gamma3(nx)+gamma4(my);
+ mesh Th=buildmesh(bndy,splitpbedge=1);
+ real rhoc=1./(gamma-1.)/Cv;
+ func rho0=rhoc; func rhou0=rhoc*3.; func rhov0=0.; func E0=.5*rhoc*9.+rhoc*Cv;
+ func rhoBC=rhoc; func rhouBC=rhoc*3.; func rhovBC=0.; func EBC0=.5*rhoc*9.+rhoc*Cv;// the inflow state (Mach 3)
+ int[int] labBC=[11,2,12,2,13,2,2,1,3,2,4,0];
+ENDIFMACRO
+IFMACRO(case,2DPeriodicConstant)
+ macro bbsw() [[0.,0.5],[1.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+ real gamma=1.4;
+ real Tf=1., dtplot=.1;
+ int nfl=2;
+ int Npx=getARGV("-n",50);
+ mesh Th = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
+ func rho0 = 1.;
+ func rhou0 = rho0; func rhov0 = 0.5*rho0; func E0 = 1./(gamma-1.) + 0.5*rho0*(1.^2+0.5^2);// u = (1, 0.5), p = 1
+ func real rhoexact(real tt) { return 1.; }
+ int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
+ENDIFMACRO
+IFMACRO(case,2DPeriodicContact)
+ macro bbsw() [[0.,0.5],[1.,1.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+ real gamma=1.4;
+ real Tf=1., dtplot=.1;
+ int nfl=2;
+ int Npx=getARGV("-n",50);
+ mesh Th = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
+ // the periodic initial data (the Gaussian and its neighboring images)
+ func real gp(real xx, real yy) {
+   real s = 0;
+   for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) s += exp(-((xx-0.5-i)^2+(yy-0.5-j)^2)/0.01);
+   return s;
+ }
+ func rho0 = 1. + 0.5*gp(x, y);
+ func rhou0 = rho0; func rhov0 = 0.5*rho0; func E0 = 1./(gamma-1.) + 0.5*rho0*(1.^2+0.5^2);// u = (1, 0.5), p = 1
+ func real rhoexact(real tt) { return 1. + 0.5*gp(x - tt - floor(x - tt), y - 0.5*tt - floor(y - 0.5*tt)); }// translated by tt*(1, 0.5)
+ int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
+ENDIFMACRO
+IFMACRO(case,2DPeriodicVortex)
+ real gamma=1.4;
+ real L=getARGV("-L",5.), Tf=2.*L, dtplot=.5;
+ int nfl=2;
+ int Npx=getARGV("-n",40);
+ macro bbsw() [[-L,0.],[L,L]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
+ border aa(t=0.,1.){x=L*(2.*t-1.); y=-L; label=1;};
+ border bb(t=0.,1.){x=L; y=L*(2.*t-1.); label=2;};
+ border cc(t=0.,1.){x=L*(1.-2.*t); y=L; label=3;};
+ border dd(t=0.,1.){x=-L; y=L*(1.-2.*t); label=4;};
+ mesh Th=buildmesh(aa(Npx)+bb(Npx)+cc(Npx)+dd(Npx),splitpbedge=1);// the same vertices on the opposite borders
+ // the exact solution at the time targ: the vortex centered at (-3+targ, 0) (periodic in x, of period 2L)
+ func real posxv(real targ) { real px = x + 3. - targ + 4.*L; int nx = int(px/(2.*L)); px = px - nx*2.*L; if (px > L) px = px - 2.*L; return px; }
+ func real rhoexact(real targ) { real px = posxv(targ); return (1.-(gamma-1.)*5.^2/(8.*gamma*pi^2)*exp(1.-px^2-y^2))^(1./(gamma-1.)); }
+ func real uxexact(real targ) { real px = posxv(targ); return 1.+5./(2.*pi)*exp(.5*(1.-px^2-y^2))*(-y); }
+ func real uyexact(real targ) { real px = posxv(targ); return 5./(2.*pi)*exp(.5*(1.-px^2-y^2))*px; }
+ func rho0=rhoexact(0.); func rhou0=rhoexact(0.)*uxexact(0.); func rhov0=rhoexact(0.)*uyexact(0.);
+ func E0=.5*rhoexact(0.)*(uxexact(0.)^2+uyexact(0.)^2)+1./(gamma-1.)*rhoexact(0.)^gamma;// p = rho^gamma
+ int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
+ENDIFMACRO

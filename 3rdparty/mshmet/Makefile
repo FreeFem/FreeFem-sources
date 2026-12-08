@@ -28,7 +28,8 @@ $(FAIRE):$(SRCDIR)/FAIT
 	$(MAKE) WHERE $(SRCDIR)/$(INSTALL)  
 	touch $(FAIRE)
 
-$(SRCDIR)/FAIT:$(SRCDIR)/tag-tar
+# src/Makefile in the dependencies: the library is built again when its rules change (an updated tree)
+$(SRCDIR)/FAIT:$(SRCDIR)/tag-tar $(SRCDIR)/Makefile
 	cd $(MSHMET_DIR); $(MAKE)
 	touch $(SRCDIR)/FAIT
 

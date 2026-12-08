@@ -1,0 +1,113 @@
+// isentropic gas dynamics in 3D (mesh3) by finite volumes, periodic, parallel (PETSc) with parallel mesh adaptation,
+//   no global mesh: the parallel version of freevol_igd3d_periodic_adapt.edp
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, p = kappa rho^gamma
+//   gamma = 1.4, kappa = 1 (parameters=[gamma,kappa]), in the unit cube, up to t = Tf (0.1)
+//   data (macro case, here 3DPeriodicWave; the data of the cases: igd_cases_3D.idp, included after macro case()):
+//   - 3DPeriodicConstant: a constant state (rho = 1, u = (1, 0.5, 0.25))
+//   - 3DPeriodicWave: the periodic wave rho = 1+0.2 sin(2 pi (x+y+z)), u = (1, 0.5, 0.25)
+//   distribution: MatCreate with macro ThPeriodicity()labPeriodic// (macro_ddm.idp): the cells near the periodic
+//   sides on process 0, so fvscheme(..., periodic=...) glues the 2 sides in one local mesh; A (P0): the partition of
+//   unity, AK ([P0,P0,P0,P0]): the exchange of the residual of the 4 components on the overlap
+//   scheme: P0 unknowns [rho, rho u, rho v, rho w], MUSCL (order 2) and Heun in time
+//   adaptation (every nadapt iterations):
+//   - ThNew = parmmg3d(Th, rho, err=..., owned=Dunity[], periodic=labPeriodic,
+//     periodicLayers=order, nobalancing=1) (Dunity: the P0 partition of unity; the part of the local mesh owned by
+//     the process and the communicators of its interface vertices built by parmmg3d): as adaptmesh, the metric of
+//     mshmet on rho (isotropic, the same at an interface vertex on all its processes), the local meshes adapted by
+//     ParMmg; the cells near the periodic sides sent to process 0, where the periodic faces are remeshed (the 2 faces
+//     of a pair kept the translation of each other); nobalancing=1: the band on process 0 is kept (the
+//     redistribution of ParMmg fails on these unbalanced meshes)
+//   - DmeshReconstruct(ThNew), remapP0ddmBuild + remapP0ddmApply: [rho, rho u, rho v, rho w] (the 4 components
+//     together) and the boundary data transferred (mass and momentum conserved exactly), DmeshCopy(ThNew, Th),
+//     MatCreate (fvscheme rebuilds itself)
+//   the cells near the periodic sides are all on process 0: with the coarse default mesh, 2 processes
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 16), -nadapt (20), -err (0.05),
+//          -hmin (0.06), -hmax (0.15), -Tf (0.1), -order (2 or 1), -nw: no plot
+//   coarse meshes: -n >= 9 with -order 2 (the band of 1 + (1 + overlap) layers along the periodic sides of
+//   macro_ddm.idp must not cover the whole mesh)
+// run: ff-mpirun -np 2 freevol_igd3d_ddm_periodic_adaptddm.edp -wg
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "parmmg"// parmmg3d: parallel mmg3d
+load "adaptmesh_ddm"// remapP0ddmBuild, remapP0ddmApply: parallel conservative transfer
+macro dimension()3// EOM
+include "macro_ddm.idp"// additional DDM functions
+include "getARGV.idp"
+// cases: 3DPeriodicConstant, 3DPeriodicWave
+macro case() 3DPeriodicWave//
+include "igd_cases_3D.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, rhou0, rhov0, rhow0, Tf, labBC, ...)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "igd 3D adapted" : "igd 3D fixed";
+int order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.05), hmin = getARGV("-hmin", 0.06), hmax = getARGV("-hmax", 0.15);
+Tf = getARGV("-Tf", 0.1);                  // shorter than in the sequential version
+dtplot = .01;
+real CFL = .5;
+macro ThOverlap()order// EOM overlap of 2 cells (order 2)
+macro ThNewOverlap()order// EOM the same for the adapted mesh
+int[int] labPeriodic = [1, 3, 2, 4, 5, 6];
+macro ThPeriodicity()labPeriodic// EOM the cells near the periodic sides on one process
+func PK = [P0,P0,P0,P0];
+Mat A;
+MatCreate(Th, A, P0);                      // Th: the local mesh (with overlap)
+Mat AK;
+{                                          // the exchange of the 4 components on the overlap
+  macro def(u)[u, u#B, u#C, u#D]// EOM
+  macro init(u)[u, u, u, u]// EOM
+  MatCreate(Th, AK, PK);
+}
+fespace Ph(Th, P0);
+fespace PhK(Th, PK);
+Ph Dunity;                                 // the P0 partition of unity: each cell counted once
+Dunity[] = A.D;
+PhK [H,Hu,Hv,Hw] = [rho0, rhou0, rhov0, rhow0], [HBC,HuBC,HvBC,HwBC] = [0,0,0,0], [Hr,Hur,Hvr,Hwr] = [0,0,0,0];
+PhK [Hp,Hup,Hvp,Hwp];
+real[int] params = [gamma, kappa];
+// labBC of the case: no effect on the periodic sides; the interfaces (-111111): Neumann
+fvscheme FV([H,Hu,Hv,Hw], order=order, eq="igd", labelBC=labBC, limiter=1, numflux=2, parameters=params,
+            periodic=[[1,x,z],[3,x,z],[2,y,z],[4,y,z],[5,x,y],[6,x,y]]);// rebuilt after each adaptation
+real t = 0, dt, dtsub, dtl;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(H, cmm=name + " periodic: rho at t = 0 | ddmborder=0", wait=1, comm=mpiCommWorld);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) {
+    Ph rho = H;
+    mesh3 ThNew = parmmg3d(Th, rho, err=erru, hmin=hmin, hmax=hmax,
+                           owned=Dunity[], periodic=labPeriodic, periodicLayers=order, nobalancing=1);
+    DmeshReconstruct(ThNew);
+    real[int] HNew(1), HBCNew(1);
+    int Rmap = 0;
+    remapP0ddmBuild(Th, Dunity[], ThNew, Rmap);// the parallel conservative transfer: the geometry once
+    remapP0ddmApply(Rmap, H[], HNew);      // then applied to each field (the 4 components together)
+    remapP0ddmApply(Rmap, HBC[], HBCNew);
+    remapP0ddmFree(Rmap);
+    DmeshCopy(ThNew, Th);
+    Mat Adapt;
+    MatCreate(Th, Adapt, P0);
+    A = Adapt;
+    Mat AdaptK;
+    {
+      macro def(u)[u, u#B, u#C, u#D]// EOM
+      macro init(u)[u, u, u, u]// EOM
+      MatCreate(Th, AdaptK, PK);
+    }
+    AK = AdaptK;
+    Dunity = 0;
+    Dunity[] = A.D;
+    [H,Hu,Hv,Hw] = [0,0,0,0]; H[] = HNew;
+    [HBC,HuBC,HvBC,HwBC] = [0,0,0,0]; HBC[] = HBCNew;
+    [Hp,Hup,Hvp,Hwp] = [0,0,0,0]; [Hr,Hur,Hvr,Hwr] = [0,0,0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [H,Hu,Hv,Hw], [Hr,Hur,Hvr,Hwr], [HBC,HuBC,HvBC,HwBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, Hr[], scaled=true);       // the residual of the overlap cells: the one of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {plot(H, cmm=name + " periodic: rho at t = " + t+" | ddmborder=0", wait=0, comm=mpiCommWorld); tplot = min(tplot + dtplot, Tf);}
+}

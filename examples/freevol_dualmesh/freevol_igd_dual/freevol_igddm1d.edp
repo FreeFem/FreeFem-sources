@@ -1,0 +1,73 @@
+// isentropic gas dynamics in 1D (meshL) by finite volumes on the median dual mesh:
+//   rho_t + (rho u)_x = 0, (rho u)_t + (rho u^2 + p)_x = 0, p = kappa rho^gamma (parameters=[gamma,kappa])
+//   data: the same Riemann problems as freevol_igd1d.edp (P0 unknowns), rhoL, uL | rhoR, uR at x = x0, Neumann at
+//   both ends (the waves stay inside) (macro case, here 1DDambreak; the data of the cases: igddm_cases_1D.idp,
+//   included after macro case()):
+//   - 1DDambreak: gamma = 2, kappa = 9.81/2 (the shallow water system, rho = H), on [0,200], x0 = 100, rhoL = 2,
+//     rhoR = 1, uL = uR = 0, up to t = 10
+//   - 1DShockTube: gamma = 1.4, kappa = 1, on [0,1], x0 = 0.5, rhoL = 1, rhoR = 0.125, uL = uR = 0, up to t = 0.15
+//   - 1DVacuum: gamma = 1.4, kappa = 1, on [0,2], x0 = 1, rhoL = rhoR = 1, uL = -7, uR = 7, up to t = 0.08
+//   - 1DCollision: gamma = 1.4, kappa = 1, on [0,1], x0 = 0.5, rhoL = rhoR = 1, uL = 1, uR = -1, up to t = 0.15
+//   scheme: P1 unknowns, one control volume by vertex (from the middle of the segment on the left to the middle of
+//   the segment on the right); the same command fvscheme as in 2D (freevol_igddm2d.edp), eq="igddm", with the dual
+//   mesh built in the script (meshdualL): the dimension is given by the mesh of [rho,rhou]; MUSCL (order 2) and
+//   Heun in time
+//   exact solution (riemann(xi) of igddm_cases_1D.idp): rho*, u* by bisection on the wave curves (rarefaction or
+//   shock), then the solution sampled at xi = (x-x0)/t at the vertices
+//   the plots: rho on the control volumes with the exact solution rex (P1 on Th)
+// options: -n (segments, 400: n+1 control volumes), -order (2 or 1), -nf (numflux, 2),
+//          -lim (limiter, 1), -nw: no plot
+include "getARGV.idp"
+load "msh3"
+
+// cases: 1DDambreak, 1DShockTube, 1DVacuum, 1DCollision
+macro case() 1DDambreak//
+include "igddm_cases_1D.idp"// the data of the case (gamma, kappa, the domain, x0, rhoL, uL, rhoR, uR, Tf, dtplot)
+                            // and the exact solution riemann(xi) (rexa, uexa), exact(r,xx,tt)
+
+int Npx=getARGV("-n",400), order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+
+meshL Th = segment(Npx, [xp+(xp1-xp)*x, 0, 0]);// labels: 1 at x=xp, 2 at x=xp1
+meshdualL Thstar = builddualmesh(Th);// the dual mesh: the control volumes of the scheme (fvscheme finds it from the mesh Th of the unknowns)
+fespace Phstar(Thstar,P0);// the plots on the dual mesh: one value by control volume (w[] = u[])
+fespace VhK(Th,[P1,P1]);
+fespace Vh(Th,P1);
+VhK [H,Hu]=[0,0],[HBC,HuBC]=[0,0],[Hr,Hur]=[0,0];
+VhK [Hp,Hup];// for the Heun scheme
+[H,Hu]=[(x<x0)*rhoL+(x>=x0)*rhoR,(x<x0)*rhoL*uL+(x>=x0)*rhoR*uR];
+int[int] labBC=[1,1,2,1];// Neumann
+
+// the exact solution rex, P1 on Th (at the vertices: the centers of the control volumes): exact(rex[],xv[],t) of
+// igddm_cases_1D.idp, plotted with the numerical one: plot(rhow,rex)
+Vh rex, xv=x;
+
+real[int] params=[gamma,kappa];//sets the exponent gamma and the coefficient kappa of the polytropic gas law
+fvscheme FV([H,Hu],order=order,eq="igddm",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+
+// the plot of rho on the control volumes with the exact solution
+real t = 0, dt, dtsub, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+{
+  exact(rex[],xv[],t);
+  Vh rho=H; Phstar rhow; rhow[] = rho[];
+  plot(rhow,rex,cmm="rho at t="+(t)+" | xlabel=x | ylabel=rho | legend=numerical (dual mesh),exact",wait=0);
+}
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu], [Hr,Hur], [HBC,HuBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    {
+      exact(rex[],xv[],t);
+      Vh rho=H; Phstar rhow; rhow[] = rho[];
+      plot(rhow,rex,cmm="rho at t="+(t)+" | xlabel=x | ylabel=rho | legend=numerical (dual mesh),exact",wait=0);
+    }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

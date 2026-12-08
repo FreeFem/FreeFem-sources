@@ -862,24 +862,30 @@ ENDIFMACRO
             real tmp = ThName.hmax;
             mpiAllReduce(tmp, hmax, ThName#Comm, mpiMAX);
         }
+        /* the neighbors: the processes whose bounding box is at most (overlap + 1) hmax away, so that the overlap
+           layers and the ownership of their vertices see all the elements around them */
+        real margin = hmax;
+IFMACRO(ThName#Overlap)
+        margin = (ThName#Overlap + 1) * hmax;
+ENDIFMACRO
         int between = 0;
         int size = mpiSize(ThName#Comm);
         int rank = mpiRank(ThName#Comm);
         for(int i = 0; i < size; ++i) {
             if(i != rank &&
 IFMACRO(dimension,2)
-            !(bbAll[1 + 4 * i] < bb[0] - hmax
-              || bbAll[0 + 4 * i] > bb[1] + hmax
-              || bbAll[3 + 4 * i] < bb[2] - hmax
-              || bbAll[2 + 4 * i] > bb[3] + hmax)
+            !(bbAll[1 + 4 * i] < bb[0] - margin
+              || bbAll[0 + 4 * i] > bb[1] + margin
+              || bbAll[3 + 4 * i] < bb[2] - margin
+              || bbAll[2 + 4 * i] > bb[3] + margin)
 ENDIFMACRO
 IFMACRO(dimension,3)
-            !(bbAll[1 + 6 * i] < bb[0] - hmax
-              || bbAll[0 + 6 * i] > bb[1] + hmax
-              || bbAll[3 + 6 * i] < bb[2] - hmax
-              || bbAll[2 + 6 * i] > bb[3] + hmax
-              || bbAll[5 + 6 * i] < bb[4] - hmax
-              || bbAll[4 + 6 * i] > bb[5] + hmax)
+            !(bbAll[1 + 6 * i] < bb[0] - margin
+              || bbAll[0 + 6 * i] > bb[1] + margin
+              || bbAll[3 + 6 * i] < bb[2] - margin
+              || bbAll[2 + 6 * i] > bb[3] + margin
+              || bbAll[5 + 6 * i] < bb[4] - margin
+              || bbAll[4 + 6 * i] > bb[5] + margin)
 ENDIFMACRO
                                                  ) {
                 neighbors.resize(neighbors.n + 1);
@@ -911,7 +917,12 @@ ENDIFMACRO
         fespace VhGammaPrivate(ThName, P1);
         VhGammaPrivate gamma;
         gamma[] = vG(0, VhGammaPrivate, tgv = -1);
+IFMACRO(!ThName#Overlap)
         meshN[int] ThTab(neighborsName.n + 2);
+ENDIFMACRO
+IFMACRO(ThName#Overlap)
+        meshN[int] ThTab(neighborsName.n + 1);/* the last element of n + 2 is only set without overlap (gluemesh 3d of an unset mesh3) */
+ENDIFMACRO
         neighborsName.sort;
         int between = 0;
         int rank = mpiRank(ThName#Comm);
@@ -946,7 +957,12 @@ ENDIFMACRO
         mpiWaitAll(rqRecv);
 IFMACRO(dimension,3)
         ThName = gluemesh(ThTab);
+IFMACRO(meshtype,S)
+        ThName = change(ThName, rmledge = -111112);/* meshS: the boundary elements are edges */
+ENDIFMACRO
+IFMACRO(!meshtype,S)
         ThName = change(ThName, rmlfaces = -111112);
+ENDIFMACRO
 ENDIFMACRO
 IFMACRO(dimension,2)
         ThName = gluemesh(ThTab, labtodel = -111112);
@@ -1238,6 +1254,11 @@ IFMACRO(!privateDmesh#CartesianPartitioning)
                 while(1) {
                     AddLayers(VhGlobalPrivate, partPeriodic[], 1 + overlap, marker[]);
                     partPeriodic = marker > 0.001;
+                    if(partPeriodic[].min > 0.5) { /* the layers along the periodic borders cover the whole mesh (trunc would be empty) */
+                        if(mpiRank(comm) == 0)
+                            cerr << " ### ERROR: the global mesh of " << ThGlobal.nt << " elements is too coarse for the periodic BC with an overlap of " << overlap << ": the layers along the periodic borders (1 + (1 + overlap) at least) cover the whole mesh, refine it or decrease the overlap" << endl;
+                        exit(1);
+                    }
                     ThGlobalPeriodic = trunc(ThGlobal, partPeriodic < 0.999, new2old = n2oPeriodic);
                     if(ThGlobal.nt / real(ThGlobalPeriodic.nt) > mpiSize(comm) / real(mpiSize(comm) - 1))
                         break;

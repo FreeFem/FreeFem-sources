@@ -1,0 +1,17 @@
+remapP0(Tho, uo[], Th, u[]) : conservative transfer of a P0 function from
+  the old mesh Tho to Th (after adaptmesh, mmg3d, parmmg3d; meshL, mesh and
+  mesh3): a limited affine reconstruction in each old element, integrated
+  exactly on the intersections with the new elements (mesh3: a new
+  tetrahedron clipped by the 4 half-spaces of an old one). The mass is
+  conserved, no new extremum. [P0,...,P0]: the m components together (same
+  limiter). u[] is resized.
+  meshS (after mmgs): an old triangle projected on the plane of a new one
+  and clipped by it, u the mean of the reconstructions on the pieces, then
+  the mass of each component corrected by the same value on all the new
+  triangles (the 2 discrete surfaces have different areas): the mass is
+  conserved and H + zb stays constant (a lake at rest stays at rest).
+  Several fields between the same meshes: remapP0Build(Tho, Th, R) computes
+  the intersections once, then remapP0Apply(R, uo[], u[]) for each field
+  (the same result, much faster); see help("remapP0Build").
+  Example: mesh Tho = Th; fespace Pho(Tho, P0); Pho uo = u;
+           Th = adaptmesh(Th, u, err=0.01); u = 0; remapP0(Tho, uo[], Th, u[]);

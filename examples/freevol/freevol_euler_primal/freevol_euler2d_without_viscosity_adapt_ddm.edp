@@ -1,0 +1,117 @@
+// Euler equations of gas dynamics in 2D by finite volumes, without viscosity, in parallel (PETSc), with distributed
+//   mesh adaptation: the parallel version of freevol_euler2d_without_viscosity_adapt.edp (the same equations, scheme
+//   and cases: 2DForwardStep (the default), 2DRiemann, 2DDoubleMach, 2DRarefactionVacuum; the numerical flux: HLLC,
+//   nfl of the case)
+// distribution: MatCreate (macro_ddm.idp) with an overlap of order cells; A (P0, the partition of unity), AK
+//   ([P0,P0,P0,P0], the exchanges)
+// each time step: the Euler step on each local mesh, dt = the min on the processes, exchange of the residuals (the
+//   interfaces between the processes, label -111111: Neumann, not touched by the Dirichlet data of 2DDoubleMach)
+// adaptation (every nadapt steps), without any global mesh:
+//   - ThNew = adaptmeshddm(Th, rho, ..., owned=Dunity[]): the new part of the process
+//   - DmeshReconstruct (the overlap), remapP0ddm (conservative transfer: the unknowns and the boundary data),
+//     DmeshCopy, MatCreate
+// the plots: rho on the cells of all the processes in one window, in 3D
+// options: -adapt (1; 0: fixed mesh), -nadapt (20), -err (0.01), -hmin (L/500), -hmax (L/30) (L: the size of the
+//          domain), -Tf, -lim (limiter, 1), -nw: no plot
+// run: ff-mpirun -np 4 freevol_euler2d_without_viscosity_adapt_ddm.edp -wg
+// PARAM -Tf 0.01
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm: parallel adaptmesh
+macro dimension()2// EOM
+include "macro_ddm.idp"// additional DDM functions
+include "getARGV.idp"
+// cases: 2DRiemann, 2DDoubleMach, 2DRarefactionVacuum, 2DForwardStep
+macro case() 2DForwardStep//
+include "euler_cases_2D.idp"// the data of the case (gamma, the mesh Th, rho0, rhou0, rhov0, E0, Tf, labBC, nfl, ...)
+Tf = getARGV("-Tf", Tf);
+real Ldom;
+{ real[int] bb(4); boundingbox(Th, bb); Ldom = max(bb[1]-bb[0], bb[3]-bb[2]); }// the size of the domain (global mesh)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "euler 2D adapted" : "euler 2D fixed";
+int order = 2, lim = getARGV("-lim", 1), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.01), hmin = getARGV("-hmin", Ldom/500), hmax = getARGV("-hmax", Ldom/30);
+macro ThOverlap()order// EOM overlap of 2 cells (order 2)
+macro ThNewOverlap()order// EOM the same for the adapted mesh
+Mat A;
+MatCreate(Th, A, P0);                      // Th: the local mesh (with overlap); A: the P0 partition of unity
+func PK = [P0,P0,P0,P0];
+Mat AK;                                    // the exchanges of the 4 components on the overlap
+{
+  macro def(u)[u, u#B, u#C, u#D]// EOM for MatCreate on [P0,P0,P0,P0]
+  macro init(u)[u, u, u, u]// EOM
+  MatCreate(Th, AK, PK);
+}
+fespace PhK(Th, [P0,P0,P0,P0]);
+fespace Ph(Th, P0);
+Ph Dunity;                                 // the P0 partition of unity: each cell counted once
+Dunity[] = A.D;
+PhK [H,Hu,Hv,E] = [rho0, rhou0, rhov0, E0];
+PhK [HBC,HuBC,HvBC,EBC] = [0,0,0,0], [Hr,Hur,Hvr,Er] = [0,0,0,0], [Hp,Hup,Hvp,Ep];
+IFMACRO(case,2DForwardStep)
+  [HBC,HuBC,HvBC,EBC] = [rhoBC,rhouBC,rhovBC,EBC0];// the inflow state
+ENDIFMACRO
+real[int] params = [gamma];
+// labBC of the case; the interfaces (-111111): Neumann
+fvscheme FV([H,Hu,Hv,E], order=order, eq="euler", labelBC=labBC, numflux=nfl, limiter=lim, parameters=params);// rebuilt after each adaptation
+real t = 0, dt, dtsub, dtl, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(H, dim=3, fill=1, value=1, wait=0, cmm=name + ": rho at t = 0 | ddmborder=0", comm=mpiCommWorld);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    mesh ThNew = adaptmeshddm(Th, H, err=erru, hmin=hmin, hmax=hmax, nbvx=100000, owned=Dunity[], comm=mpiCommWorld);
+    DmeshReconstruct(ThNew);
+    real[int] UNew(1), UBCNew(1);
+    int Rmap = 0;
+    remapP0ddmBuild(Th, Dunity[], ThNew, Rmap);// the parallel conservative transfer: the geometry once
+    remapP0ddmApply(Rmap, H[], UNew);      // then applied to each field (the 4 components together)
+    remapP0ddmApply(Rmap, HBC[], UBCNew);
+    remapP0ddmFree(Rmap);
+    DmeshCopy(ThNew, Th);
+    Mat Adapt;
+    MatCreate(Th, Adapt, P0);
+    A = Adapt;
+    Mat AdaptK;
+    {
+      macro def(u)[u, u#B, u#C, u#D]// EOM for MatCreate on [P0,P0,P0,P0]
+      macro init(u)[u, u, u, u]// EOM
+      MatCreate(Th, AdaptK, PK);
+    }
+    AK = AdaptK;
+    Dunity = 0;
+    Dunity[] = A.D;
+    [H,Hu,Hv,E] = [0,0,0,0]; H[] = UNew;
+    [HBC,HuBC,HvBC,EBC] = [0,0,0,0]; HBC[] = UBCNew;
+    [Hr,Hur,Hvr,Er] = [0,0,0,0]; [Hp,Hup,Hvp,Ep] = [0,0,0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    IFMACRO(case,2DDoubleMach)
+      // time dependent boundary values: the Dirichlet data in the cells of the boundary edges (not the interfaces)
+      for (int ib=0; ib<Th.nbe; ++ib) {
+        if (Th.be(ib).label == -111111) continue;// an interface between the processes
+        int kib=Th.be(ib).Element;           // the triangle of the boundary edge
+        int ee, iib=Th.be(ib).whoinElement;  // the edge in this triangle
+        if (Th[kib].adj((ee=iib)) != kib) continue;// an internal border: not on the boundary
+        x=.5*(Th.be(ib)[0].x+Th.be(ib)[1].x);
+        y=.5*(Th.be(ib)[0].y+Th.be(ib)[1].y);
+        HBC[][4*kib]=rhoDir;
+        HBC[][4*kib+1]=rhoDir*uxDir;
+        HBC[][4*kib+2]=rhoDir*uyDir;
+        HBC[][4*kib+3]=.5*rhoDir*(uxDir^2+uyDir^2)+rhoDir*eiDir;
+      }
+    ENDIFMACRO
+    dtl = fluxupdate(FV, [H,Hu,Hv,E], [Hr,Hur,Hvr,Er], [HBC,HuBC,HvBC,EBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, Hr[], scaled=true);       // the residual of the overlap cells: the one of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plot(H, dim=3, fill=1, value=1, wait=0, cmm=name + ": rho at t = " + t + ", dt = " + dt + " | ddmborder=0", comm=mpiCommWorld);
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

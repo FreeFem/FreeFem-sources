@@ -176,7 +176,10 @@ int *builddata_d(const int nitemdim[4],const KN< dataTypeOfFE const  *> &teb)
 	dfon[1] += teb[i]->ndfonEdge;
 	dfon[2] += teb[i]->ndfonFace;
 	dfon[3] += teb[i]->ndfonVolume;
-	nbsubdivision = max(nbsubdivision,teb[i]->nbsubdivision);
+	{ // the plot subdivision: the greatest |n|, negative (the split around the barycenter, e.g. P1b) if one of them is
+	    int ni=teb[i]->nbsubdivision, m=max(abs(nbsubdivision),abs(ni));
+	    nbsubdivision = (nbsubdivision<0 || ni<0) ? -m : m;
+	}
 	discon = discon || teb[i]->discontinue; // bof bof 1 FE discontinue => discontinue
       }
     int nwhat=15; // 15 = 4+6+1+1 (nb of  support item  (what) : vertex, edges, fqces, tet)

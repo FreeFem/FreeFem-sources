@@ -1,0 +1,52 @@
+// the cases of freevol_igddm3d.edp (walls) and of freevol_igddm3d_periodic_adapt.edp,
+//   freevol_igddm3d_ddm_periodic_adaptddm.edp (periodic, 3DPeriodic...) (isentropic gas dynamics in 3D on the median
+//   dual mesh, mesh3: P1 unknowns, one control volume by vertex, p = kappa rho^gamma), chosen in the script by macro
+//   case() <name>// before include "igddm_cases_3D.idp" (getARGV.idp included before: options of the cases); the
+//   cases 3DBall and 3DShockTube are the ones of igd_cases_3D.idp of freevol_igd_primal (P0 unknowns)
+// each case defines: gamma, kappa (the pressure law), the mesh Th, rho0, rhou0, rhov0, rhow0 (the initial data), Tf
+// (final time), dtplot (plot interval) and labBC ([label,type,...], type 1 Neumann, 2 wall)
+//   - 3DBall: a ball of dense gas (rho = 2 in the ball of radius 0.5, 1 outside, at rest) in the box [-1,1]^3 with
+//     walls (10 segments per side), up to t = 0.3 (mass, positivity, symmetry x,y,z -> y,z,x)
+//   - 3DShockTube: the shock tube 1DShockTube of freevol_igddm1d.edp in the bar [0,1]x[0,0.02]^2 with walls (200
+//     segments), up to t = 0.15 (x0, rhoL, uL, rhoR, uR: for the exact solution)
+//   - 3DPeriodicConstant: a constant state (rho = 1, u = (1, 0.5, 0.25)) in the unit cube periodic: it stays
+//     constant, also after each adaptation (option -n: segments per side, 16)
+//   - 3DPeriodicWave: a periodic wave rho = 1+0.2 sin(2 pi (x+y+z)), u = (1, 0.5, 0.25), up to t = 0.5: the mass
+//     and the momentum are conserved exactly, also by the adaptations (option -n)
+IFMACRO(case,3DBall)
+   real gamma=1.4, kappa=1.;
+   real Tf=.3, dtplot=Tf/10;
+   int Npx=10;
+   mesh3 Th = cube(Npx,Npx,Npx,[2*x-1,2*y-1,2*z-1]);
+   func rho0 = 1.+((x^2+y^2+z^2)<.25);
+   func rhou0 = 0.; func rhov0 = 0.; func rhow0 = 0.;
+   int[int] labBC=[1,2,2,2,3,2,4,2,5,2,6,2];// walls on the 6 faces of the cube
+ENDIFMACRO
+IFMACRO(case,3DShockTube)
+   real gamma=1.4, kappa=1.;
+   real Tf=.15, dtplot=Tf/10;
+   int Npx=200;
+   real xp=0., xp1=1., x0=0.5, rhoL=1., uL=0., rhoR=0.125, uR=0.;
+   mesh3 Th = cube(Npx,1,1,[x,0.02*y,0.02*z]);
+   func rho0 = (x<x0)*rhoL+(x>=x0)*rhoR;
+   func rhou0 = 0.; func rhov0 = 0.; func rhow0 = 0.;
+   int[int] labBC=[1,2,2,2,3,2,4,2,5,2,6,2];// walls on the 6 faces of the bar
+ENDIFMACRO
+IFMACRO(case,3DPeriodicConstant)
+   real gamma=1.4, kappa=1.;
+   real Tf=.5, dtplot=Tf/10;
+   int Npx=getARGV("-n",16);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   func rho0 = 1.;
+   func rhou0 = rho0; func rhov0 = 0.5*rho0; func rhow0 = 0.25*rho0;
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];// no effect on the periodic sides
+ENDIFMACRO
+IFMACRO(case,3DPeriodicWave)
+   real gamma=1.4, kappa=1.;
+   real Tf=.5, dtplot=Tf/10;
+   int Npx=getARGV("-n",16);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   func rho0 = 1. + 0.2*sin(2.*pi*(x+y+z));
+   func rhou0 = rho0; func rhov0 = 0.5*rho0; func rhow0 = 0.25*rho0;
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];// no effect on the periodic sides
+ENDIFMACRO

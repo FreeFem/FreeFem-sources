@@ -1,0 +1,31 @@
+mshmet(Th, u [, v, ...], ...) : the metric of the solution(s) u, v, ... for
+  mesh adaptation (load "mshmet"), one value (isotropic) or 6 values
+  (anisotropic, mesh3 and meshS) per vertex of Th, to give to mmg3d,
+  parmmg3d, mmgs (metric=). u: a P1 function or an expression (a P0
+  function is evaluated at the vertices), [ux,uy,uz]: a vector solution.
+  Th mesh3: the mshmet library (hessian by least squares, normalized).
+  Th mesh: the mshmet library, options loptions=, doptions=, metric= only.
+  Th meshS (a surface mesh): the hessian computed in the tangent plane of
+    each vertex: the unit normal (the mean of the normals of its triangles,
+    weighted by their areas), a basis (e1, e2) of the tangent plane, the
+    first ring projected on this plane; the gradient by least squares, then
+    the hessian by least squares with this gradient (the method of the 2d
+    mshmet); on a plane z = 0, the same metric as mshmet on the mesh.
+    Options:
+      hmin= (0.01), hmax= (1.0): the eigenvalues truncated between
+        1/hmax^2 and 1/hmin^2;
+      err= (0.01): the error; normalization= (1): the eigenvalues
+        2/9 |H| / (err ||u||_inf) (the constant of the 2d mshmet; 0:
+        2/9 |H| / err, without ||u||_inf);
+      aniso= (0): 0: the isotropic size 1/sqrt(lambda_max) (several
+        solutions: the smallest size); 1: the tensor of the tangent hessian
+        plus 1/hmax^2 in the normal direction, 6 values per vertex (m11,
+        m21, m22, m31, m32, m33), one scalar solution only;
+      loptions=, doptions=: the arrays of the options (sizes 7 and 4) as
+        for mesh3, verbosity=.
+    Not available on a meshS: metric=, levelset=, nbregul= (an error).
+  Example: load "mmg" load "mshmet"
+           meshS Th = square3(16, 16, [x, y, h]); fespace Ph(Th, P0); Ph u;
+           real[int] met = mshmet(Th, u, hmin=0.02, hmax=0.1, err=0.03);
+           Th = mmgs(Th, metric=met, hmin=0.02, hmax=0.1);
+           Th = movemesh(Th, [x, y, h]);// the new vertices on the surface

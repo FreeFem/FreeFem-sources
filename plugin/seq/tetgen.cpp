@@ -2432,7 +2432,27 @@ AnyType ConvexHull3D_tetg_file_Op::operator( )(Stack stack) const {
   return Th3;
 }
 
+// the Delaunay triangulation of np points for the kernel (barycentermesh(Th3), src/fflib/FreeVol.cpp): the 4 vertices
+// (from 0) of each tetrahedron in tets, the number of points of the triangulation returned
+void ffSetDelaunay3d(int (*f)(int, const double *, std::vector< int > &));
+static int Delaunay3dPoints(int np, const double *xyz, std::vector< int > &tets) {
+  tetgenio in, out;
+  in.firstnumber = 0;
+  in.numberofpoints = np;
+  in.pointlist = new REAL[3 * np];
+  for (int i = 0; i < 3 * np; ++i) in.pointlist[i] = xyz[i];
+  // T0: no tolerance in the tests of TetGen (default 1e-8, relative to the bounding box: the result would depend on
+  // the order of the points for the nearly flat tetrahedra), the exact predicates only
+  char sw[] = "QT0";
+  tetrahedralize(sw, &in, &out);
+  tets.clear( );
+  if (out.numberofcorners != 4) return -1;
+  tets.assign(out.tetrahedronlist, out.tetrahedronlist + 4 * out.numberoftetrahedra);
+  return out.numberofpoints;
+}
+
 static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitmesh3"  a freefem++
+  ffSetDelaunay3d(Delaunay3dPoints);    // the Delaunay triangulation for the kernel (barycentermesh)
   if (verbosity && (mpirank == 0)) {
     cout << " load: tetgen  " << endl;
   }

@@ -1,0 +1,21 @@
+interpP2ddm(Vho, uo[], Do[], Vhn, u[]) : parallel interpolation of a finite
+  element function (load "adaptmesh_ddm", MPI) between distributed local 2D
+  fespaces, the parallel version of u = uo (no global mesh), for the P1 and
+  P2 Lagrange elements and their products (for instance [P2,P2,P1,P2]):
+  Vho the old fespace (on the old local mesh with its overlap), uo a
+  function of Vho, consistent on the overlap; Do = 1 on the vertices of the
+  old mesh owned by this process (the partition of unity A.D of a P1), 0
+  elsewhere; Vhn the new fespace with the same components (on the new local
+  mesh with its overlap, after DmeshReconstruct): all its degrees of freedom
+  get their value, no exchange needed; u a function of Vhn.
+  Each process sends its old triangles with an owned vertex with the values
+  of each component at the vertices and at the midpoints of the edges; each
+  degree of freedom of Vhn is located in them and the P1 or P2 function
+  evaluated: exact (as the sequential interpolation). A point outside the
+  old mesh takes the nearest triangle (barycentric coordinates clamped to
+  [0,1]).
+  Example: mesh ThNew = adaptmeshddm(Th, u, owned=part[], comm=mpiCommWorld);
+           DmeshReconstruct(ThNew);       // macro ThNewOverlap()3// EOM
+           fespace WhN(ThNew, [P2,P2,P1]); WhN [n1, n2, n3];
+           interpP2ddm(Wh, u1[], A.D, WhN, n1[]);   // [u1,u2,p] in Wh
+  See also interpP1ddm (P1 functions given on meshes).

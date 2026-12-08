@@ -1,0 +1,67 @@
+// isentropic gas dynamics in 2D (mesh) by finite volumes:
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, p = kappa rho^gamma (parameters=[gamma,kappa])
+//   data (macro case, here 2DCircleHump; the data of the cases: igd_cases_2D.idp, included after macro case());
+//   labBC (in each case): [label,type,...], type 0 Dirichlet, 1 Neumann (default), 2 wall
+//   - 2DCircleHump: gamma = 2, kappa = 9.81/2 (the shallow water system, rho = H), the disk of radius R (-R), a hump
+//     of water at rest rho = 1+0.2 exp(-((x-x0)^2+y^2)/4) off the center (-x0), wall on the circle (-bc 2; -bc 1:
+//     Neumann), up to t = 5
+//   - 2DSquareHump: gamma = 2, kappa = 9.81/2, the square [-100,100]^2 (100 segments per side), a hump at rest
+//     rho = 1+exp(-((x-30)^2+y^2)/100), wall on x = 100, Neumann on the other sides, up to t = 20
+//   - 2DVortex: gamma = 1.4, kappa = 1, the isentropic vortex centered at (-3, 0), transported at the velocity (1, 0)
+//     in [-5,5]^2 (30 segments per side), Dirichlet (the exact solution, updated in time) on x = -5 and x = 5,
+//     Neumann on y = -5 and y = 5, up to t = 3
+//   scheme: fvscheme(..., eq="igd") (the model loaded by fvscheme from eq="igd", plugin FreeVol_igd), P0 unknowns,
+//   MUSCL (order 2), numflux=2, limiter=1, and Heun in time
+//   1D: freevol_igd1d.edp (meshL), 3D: freevol_igd3d.edp (mesh3)
+//   the plots: rho as a volume above a flat ground (plotFreeVol2d)
+// options: none for the default case; case 2DCircleHump: -R (10), -h (mesh size on the circle, 0.5), -x0 (0),
+//          -bc (2); -nw: no plot
+include "getARGV.idp"
+// cases: 2DCircleHump, 2DSquareHump, 2DVortex
+macro case() 2DCircleHump//
+include "igd_cases_2D.idp"// the data of the case (gamma, kappa, the mesh, rho0, rhou0, rhov0, Tf, labBC, ...)
+
+fespace PhK(Th,[P0,P0,P0]);
+fespace Ph(Th,P0);
+PhK [H,Hu,Hv]=[rho0,rhou0,rhov0],[HBC,HuBC,HvBC]=[0,0,0],[Hr,Hur,Hvr]=[0,0,0];
+PhK [Hp,Hup,Hvp];// for the Heun scheme
+
+// plotFreeVol2d(Th, rho, 0, {options of plot}): rho as a volume above a flat ground, see plotFreeVol.idp
+// (the window bbsw cuts the domain at y = 0: through the center of the dam break and of the vortex)
+include "plotFreeVol.idp"
+plotFreeVolbb(bbsw)
+plotFreeVol2d(Th,H,0,{cmm="rho at t=0 | p0=element",wait=0,value=0})
+
+real[int] params=[gamma,kappa];//sets the exponent gamma and the coefficient kappa of the polytropic gas law
+fvscheme FV([H,Hu,Hv],order=2,eq="igd",labelBC=labBC,limiter=1,numflux=2,parameters=params);
+
+real t = 0, dt, dtsub, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    IFMACRO(case,2DVortex)
+    // time dependent boundary values: the exact solution in the cells of the boundary edges
+    for (int ib=0; ib<Th.nbe; ++ib) {
+      int kib=Th.be(ib).Element;           // the triangle of the boundary edge
+      int ee, iib=Th.be(ib).whoinElement;  // the edge in this triangle
+      if (Th[kib].adj((ee=iib)) != kib) continue;// an internal border: not on the boundary
+      x=.5*(Th.be(ib)[0].x+Th.be(ib)[1].x);
+      y=.5*(Th.be(ib)[0].y+Th.be(ib)[1].y);
+      HBC[][3*kib]=rhoexact(t);
+      HBC[][3*kib+1]=rhoexact(t)*uxexact(t);
+      HBC[][3*kib+2]=rhoexact(t)*uyexact(t);
+    }
+    ENDIFMACRO
+    dtsub = fluxupdate(FV, [H,Hu,Hv], [Hr,Hur,Hvr], [HBC,HuBC,HvBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plotFreeVol2d(Th,H,0,{cmm="rho at t="+t+", dt="+dt+" | p0=element",wait=0,value=0})
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

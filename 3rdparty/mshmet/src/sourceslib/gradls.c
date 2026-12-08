@@ -1,13 +1,23 @@
 #include "mshmet.h"
 
 
+/* the position of the solution is at a vertex: the sum of the sizes of the solutions before it */
+static int solOffset(pSol sol,int is,int dim) {
+  int  j,off;
+
+  off = 0;
+  for (j=0; j<is; j++)
+    off += sol->typtab[j] == GmfVec ? dim : (sol->typtab[j] == GmfSymMat ? dim*(dim+1)/2 : 1);
+  return(off);
+}
+
 /* return unique sol is at vertex ip, convert vector-tensor into scalar */
 double getSol_3d(pSol sol,int ip,int is) {
   double  ux,uy,uz,u,m[6],lambda[3],vp[3][3];
   int     i,iadr;
 
   u = 0.0;
-  iadr = (ip-1)*sol->size + is+1;
+  iadr = (ip-1)*sol->size + solOffset(sol,is,3)+1;
   switch(sol->typtab[is]) {
   case GmfSca:
     u = sol->sol[iadr];
@@ -33,7 +43,7 @@ double getSol_2d(pSol sol,int ip,int is) {
   int     i,iadr;
 
   u = 0.0;
-  iadr = (ip-1)*sol->size + is+1;
+  iadr = (ip-1)*sol->size + solOffset(sol,is,2)+1;
   switch(sol->typtab[is]) {
   case GmfSca:
     u = sol->sol[iadr];

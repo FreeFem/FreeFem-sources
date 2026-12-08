@@ -1,0 +1,186 @@
+// Navier-Stokes equations of gas dynamics in 1D (meshL), with mesh adaptation: the Euler system by finite volumes
+//   (P0 on Th), the viscous term and the heat conduction by P1 finite elements on Th1 = barycentermesh(Th) (the 1D
+//   version of freevol_euler2d_with_viscosity_adapt.edp)
+//   rho_t + (rho u)_x = 0, (rho u)_t + (rho u^2 + p)_x = 0, E_t + ((E + p) u)_x = 0, p = (gamma-1)(E - rho u^2/2)
+//   plus the viscous stress (2 cmu + clambda) u_x in the momentum and the energy equations and the heat conduction
+//   kcondT
+// case (macro case, the data in euler_cases_1D.idp): 1DViscousShock, the viscous shock wave of Becker (an exact
+//   solution, Prandtl 3/4) moved at the velocity 0.2, on [-1,1.5], Tf = 3; Dirichlet at both ends with the exact
+//   solution: the outer state of the finite volumes, the velocity and the internal energy of the viscous terms
+// each time step:
+//   1) the Euler step: fvscheme(..., eq="euler"), MUSCL and Heun
+//   2) the viscous terms, implicit: the velocity, then the internal energy. P0 on Th <-> P1 on Th1 by interpolation
+//      (the vertex i of Th1 is the middle of the cell i of Th; the 2 last vertices of Th1 are the 2 ends of Th:
+//      the conditions are at the true ends); lumped mass rho |K| / dt (no mass at the 2 ends; |K|: the length of the
+//      cell of Th); Dirichlet with tgv=-1 (the exact velocity and internal energy on labdir); UMFPACK.
+//      The matrices which do not depend on the solution (KU, KE, DX, MD) are built once per mesh
+// adaptation (every nadapt steps): adaptmesh on rho, conservative transfer by remapP0, then Th1 =
+//   barycentermesh(Th)
+// the plots: rho with the exact density; at the end rho, u and p with the exact ones
+// at the end: the bounds of rho, the errors on rho, rho u and E (the sums of the 3 relative errors in L1, L2 and
+//   Linfinity, as the indicators delta_1, delta_2, delta_infinity of Guermond et al.)
+// see also: freevol_euler1d_with_viscosity_adapt.edp (the viscous shock tube, no exact solution)
+// options: -adapt (1; 0: fixed mesh), -n (segments, 400), -nadapt (20), -err (0.002), -hmin (L/4000), -hmax (L/50)
+//          (L = xb - xa), -Tf, -order (2 or 1), -nf (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; 0), -lim (limiter,
+//          1), -nw: no plot
+// PARAM -Tf 0.05
+include "getARGV.idp"
+real s0=clock();
+load "msh3"
+// cases: 1DViscousShock
+macro case() 1DViscousShock//
+include "euler_cases_1D.idp"// the data of the case
+Tf=getARGV("-Tf",Tf);
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "euler 1D viscous adapted" : "euler 1D viscous fixed";
+int Npx=getARGV("-n",400), order=getARGV("-order",2), nfl=getARGV("-nf",0), lim=getARGV("-lim",1);
+int nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.002), hmin = getARGV("-hmin", (xb-xa)/4000), hmax = getARGV("-hmax", (xb-xa)/50);
+real t = 0, dt, dtsub, CFL = 0.5;
+
+meshL Th = segment(Npx, [xa+(xb-xa)*x, 0, 0]);// labels: 1 at x=xa, 2 at x=xb
+fespace PhK(Th,[P0,P0,P0]);
+fespace Ph(Th,P0);
+PhK [H,Hu,E]=[0,0,0],[HBC,HuBC,EBC]=[0,0,0],[Hr,Hur,Er]=[0,0,0];
+PhK [Hp,Hup,Ep];// for the Heun scheme
+[H,Hu,E]=[rhoexact(0.),rhoexact(0.)*uexact(0.),rhoexact(0.)*(.5*uexact(0.)^2+eexact(0.))];// the exact solution at t = 0
+int[int] labBC=[1,0,2,0];// Dirichlet: the exact solution in [HBC,HuBC,EBC]
+int[int] kend(2);// the cells of the 2 ends
+real[int] xend=[xa, xb];
+{ Ph xc=x; kend=[xc[].imin, xc[].imax]; }
+real mass0=int1d(Th)(H), energy0=int1d(Th)(E);
+
+// Th1: the mesh of the middles of the cells of Th (the vertex i of Th1 = the middle of the cell i of Th) and of the
+// 2 ends of Th (the 2 last vertices of Th1)
+meshL Th1=barycentermesh(Th);
+fespace Vh(Th1,P1);
+fespace PhV(Th1,P0);// the derivative of P1 on Th1
+// the matrices of the viscous terms which do not depend on the solution: built once per mesh
+matrix KU, KE, DX, MD;
+real[int] wK(1);// the weight of the lumped mass
+bool newops = true;
+
+real[int] params=[gamma];
+fvscheme FV([H,Hu,E],order=order,eq="euler",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+
+real tplot = min(dtplot, Tf);// the next plot time
+// with the exact solution
+{ Ph rho=H, rex=rhoexact(t); plot(rho,rex,cmm=name+": rho at t = 0 ("+Th.nt+" segments) | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    newops = true;                          // a new mesh: the matrices of the viscous terms again
+    meshL Tho = Th;                         // the old mesh and the old values
+    fespace PhoK(Tho, [P0,P0,P0]);
+    PhoK [Ho,Huo,Eo], [HBCo,HuBCo,EBCo];
+    Ho[] = H[]; HBCo[] = HBC[];
+    Th = adaptmesh(Th, H, err=erru, hmin=hmin, hmax=hmax, verbosity=0);
+    int Rmap = 0;
+    remapP0Build(Tho, Th, Rmap);            // conservative transfer
+    [H,Hu,E] = [0,0,0]; remapP0Apply(Rmap, Ho[], H[]);
+    [HBC,HuBC,EBC] = [0,0,0]; remapP0Apply(Rmap, HBCo[], HBC[]);
+    remapP0Free(Rmap);
+    [Hr,Hur,Er] = [0,0,0]; [Hp,Hup,Ep] = [0,0,0];
+    Th1 = barycentermesh(Th);
+    { Ph xc=x; kend=[xc[].imin, xc[].imax]; }
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    {// time dependent Dirichlet data: the exact solution at the 2 ends (at the time t), in the cells of the ends
+      for (int j = 0; j < 2; j++) {
+        x=xend[j];
+        setexact(t);// rexa, uexa, eexa at the end x
+        HBC[][3*kend[j]]=rexa; HBC[][3*kend[j]+1]=rexa*uexa; HBC[][3*kend[j]+2]=rexa*(.5*uexa^2+eexa);
+      }
+    }
+    dtsub = fluxupdate(FV, [H,Hu,E], [Hr,Hur,Er], [HBC,HuBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  {// the viscous terms (Navier-Stokes): the velocity, then the internal energy
+    Vh uxn,ux,einew,ei;
+    uxn=Hu/max(H,1.e-13);
+    ei = (E-.5*H*uxn^2)/max(H,1.e-13);
+    // rho at the vertices of Th1 (the value of each cell)
+    Vh H1=H;
+    if (newops) {
+      varf stiffU(ux,vx)=int1d(Th1)((2.*cmu+clambda)*dx(ux)*dx(vx));
+      varf stiffE(einew,Et)=int1d(Th1)(kcondT*(gamma-1.)*dx(einew)*dx(Et));
+      varf massD(p,Et)=int1d(Th1)(p*Et);    // the dissipation (P0) in the right-hand side
+      varf dirU(ux,vx)=on(labdir,ux=1.);
+      varf dirE(einew,Et)=on(labdir,einew=1.);
+      KU=stiffU(Vh,Vh); KE=stiffE(Vh,Vh); MD=massD(PhV,Vh);
+      DX=interpolate(PhV,Vh,op=1);
+      // zero rows on the Dirichlet dofs (the rows of on(...) with tgv=-1 are kept)
+      real[int] fu=dirU(0,Vh,tgv=1.), fe=dirE(0,Vh,tgv=1.);
+      fu=-fu; fu+=1.; fe=-fe; fe+=1.;
+      matrix PU=[fu], PE=[fe];
+      KU=PU*KU; KE=PE*KE; MD=PE*MD;
+      // the weight of the lumped mass: |K| (the cell of Th) / the lumped weight of the vertex of Th1
+      varf lump1(u,v)=int1d(Th1,qfe=qf1pElump)(v);
+      real[int] d1=lump1(0,Vh);
+      wK.resize(Vh.ndof); wK=0.;                 // the 2 ends of Th: in no cell, no mass
+      for (int i=0;i<Th.nt;i++) wK[i]=Th[i].measure/d1[i];
+      newops=false;
+    }
+    H1[]=H1[].*wK;                           // rho |K| / (the lumped weight)
+    varf viscosity(ux,vx)=
+        int1d(Th1,qfe=qf1pElump)(H1*ux*vx/dt)
+        +int1d(Th1,qfe=qf1pElump)(-H1*uxn*vx/dt)
+        +on(labdir,ux=-uexact(t))// sign flip because "on" in "varf"
+        ;
+    matrix Adiffusion=viscosity(Vh,Vh,tgv=-1);
+    Adiffusion=Adiffusion+KU;                // the viscous term: built once
+    real[int] rhs=viscosity(0,Vh,tgv=-1);
+    set(Adiffusion,solver=UMFPACK);
+    rhs=-rhs;
+    ux[]=Adiffusion^-1*rhs;
+    varf viscE(einew,Et)=
+        int1d(Th1,qfe=qf1pElump)(H1*einew*Et/dt)
+        +int1d(Th1,qfe=qf1pElump)(-H1*ei*Et/dt)
+        +on(labdir,einew=-eexact(t))// sign flip because "on" in "varf"
+    ;
+    matrix Aconduct=viscE(Vh,Vh,tgv=-1);
+    Aconduct=Aconduct+KE;                    // the conduction: built once
+    real[int] rhsT=viscE(0,Vh,tgv=-1);
+    rhsT=-rhsT;
+    // the dissipation (2 cmu + clambda) (du/dx)^2: constant on each segment of Th1
+    PhV uxx, diss;
+    uxx[]=DX*ux[];
+    diss=(2.*cmu+clambda)*uxx^2;
+    real[int] rdiss=MD*diss[];
+    rhsT+=rdiss;
+    set(Aconduct,solver=UMFPACK);
+    einew[]=Aconduct^-1*rhsT;
+    einew = max(einew,1.e-12);
+    [H,Hu,E]=[H,H*ux,.5*H*ux^2+H*einew];
+  }//end of viscosity
+  if (t > tplot - 1e-10) {
+    { Ph rho=H, rex=rhoexact(t); plot(rho,rex,cmm=name+": rho at t = "+t+", dt = "+dt+" ("+Th.nt+" segments) | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plots of rho, u and p
+{ Ph rho=H, rex=rhoexact(t); plot(rho,rex,cmm=name+": rho at t = "+t+" ("+Th.nt+" segments) | xlabel=x | ylabel=rho | legend=numerical (P0),exact",wait=1); }
+{ Ph u=Hu/H, uex=uexact(t); plot(u,uex,cmm=name+": u at t = "+t+" | xlabel=x | ylabel=u | legend=numerical (P0),exact",wait=1); }
+{ Ph p=(gamma-1.)*(E-.5*Hu^2/H), pex=(gamma-1.)*rhoexact(t)*eexact(t); plot(p,pex,cmm=name+": p at t = "+t+" | xlabel=x | ylabel=p | legend=numerical (P0),exact",wait=1); }
+Ph rhof=H;
+cout << name << " (case " << Stringification(case) << ", order " << order << "): t = " << t << " , " << it << " steps , "
+     << Th.nt << " segments , cputime = " << clock()-s0 << endl;
+{// the errors with respect to the exact solution (P0: at the centroids of the cells): the sums of the relative errors
+ // on rho, rho u and E in the norms L1, L2 and Linfinity
+  Ph rhoh=H, mh=Hu, Eh=E;
+  Ph rhoe=rhoexact(t), me=rhoexact(t)*uexact(t), Ee=rhoexact(t)*(.5*uexact(t)^2+eexact(t));
+  real d1=int1d(Th)(abs(rhoh-rhoe))/int1d(Th)(abs(rhoe))+int1d(Th)(abs(mh-me))/int1d(Th)(abs(me))
+         +int1d(Th)(abs(Eh-Ee))/int1d(Th)(abs(Ee));
+  real d2=sqrt(int1d(Th)((rhoh-rhoe)^2)/int1d(Th)(rhoe^2))+sqrt(int1d(Th)((mh-me)^2)/int1d(Th)(me^2))
+         +sqrt(int1d(Th)((Eh-Ee)^2)/int1d(Th)(Ee^2));
+  real[int] dr=rhoh[]-rhoe[], dm=mh[]-me[], dE=Eh[]-Ee[];
+  real dinf=dr.linfty/rhoe[].linfty+dm.linfty/me[].linfty+dE.linfty/Ee[].linfty;
+  cout << "  min rho " << rhof[].min << " , max rho " << rhof[].max << endl;
+  cout << "  errors (rho, rho u, E; sums of the relative errors): L1 " << d1 << " , L2 " << d2 << " , Linfinity " << dinf << endl;
+  cout << "  L1 error on rho = " << int1d(Th)(abs(rhoh-rhoe)) << " , on rho u = " << int1d(Th)(abs(mh-me))
+       << " , on E = " << int1d(Th)(abs(Eh-Ee)) << endl;
+}

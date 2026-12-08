@@ -1,0 +1,42 @@
+mmgs(Th, ...) : remeshing of a surface mesh (meshS) by the mmgs library
+  (load "mmg"): Th = mmgs(Th, metric=m, hmin=, hmax=, requiredEdge=, ...).
+  metric=: a size (Th.nv values) or a tensor (6 values per vertex: m11,
+  m21, m22, m31, m32, m33) at the vertices.
+mmgs(Th, u [, v, ...], err=, hmin=, hmax=, ...) : as adaptmesh, the mesh
+  adapted to the solution(s) u, v, ...: expressions or functions of any
+  finite element space (P0, P1, P2, ...), evaluated at the vertices (a P0
+  function: the value of a triangle of the vertex); [ux, uy, uz]: as
+  adaptmesh, the hessian of each component, with one scale for the vector
+  (the max of its norm; a scalar: max|u|); the metric is the one of
+  mshmet(Th, u, v, ..., hmin=, hmax=, err=, aniso=, normalization=):
+  the hessian in the tangent plane of each vertex (see help("mshmet")).
+    err= (0.01): the error; normalization= (1): relative to max|u|;
+    hmin= (no bound), hmax= (the diameter of Th): the sizes (also given
+      to mmgs);
+    aniso= (0): 1: an anisotropic metric (one solution only);
+    the other options of mmgs (requiredEdge=, hgrad=, hausd=, verbose=,
+    ...) as above; metric= and iso=1 (level set) can not be given with
+    solutions.
+  The new vertices are placed by mmgs on its smooth reconstruction of the
+  old surface; hausd= (the Hausdorff distance to it) bounds the drift of
+  the shape (a closed surface: no movemesh needed).
+periodic=[A1, B1, A2, B2, ...] : pairs of labels of periodic boundaries
+  (B the translation of A); they are remeshed too, the 2 sides of a pair
+  discretized in the same way (B: the exact translation of A): mmgs on the
+  whole mesh with the periodic sides required, then for each pair the band
+  of nblayer= (4) layers of triangles around A and B unfolded (the part
+  near B translated onto A), remeshed by mmgs with A as an inner line (not
+  required), folded back (the vertices of A doubled). Each result of mmgs
+  is checked (flipped triangles, vertices too close): if not valid, mmgs
+  again with nomove, else the piece kept. An isotropic metric only
+  (solutions with aniso=0, or metric= a size per vertex); angle= (0 here:
+  the angle detection of mmgs off, crumpled zones would be kept as ridges).
+  periodic= and requiredEdge= can be the same array (not reordered).
+  Example: load "mmg"
+           meshS Th = square3(16, 16, [x, y, h]);
+           fespace V2(Th, P2); V2 u = f;
+           Th = mmgs(Th, u, err=0.03, hmin=0.02, hmax=0.1, hausd=0.001);
+           int[int] labPeriodic = [1, 3, 2, 4];
+           Th = mmgs(Th, u, err=0.03, hmin=0.02, hmax=0.1,
+                     periodic=labPeriodic);
+  See also help("parmmgs") (a distributed meshS).

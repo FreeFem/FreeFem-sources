@@ -1,0 +1,45 @@
+// isentropic gas dynamics on a surface (meshS) by finite volumes:
+//   rho_t + div_S(rho u) = 0, (rho u)_t + div_S(rho u (x) u + p I) = 0, p = kappa rho^gamma, the momentum tangent
+//   gamma = 1.4, kappa = 1 (parameters=[gamma,kappa]), on the unit sphere (Sphere20 of MeshSurface.idp, refined
+//   icosahedron, no pole), up to t = Tf (pi/sqrt(gamma))
+//   data (macro case, here 3DSWave; the data of the cases: igd_cases_3DS.idp, included after macro case()):
+//   - 3DSRest: a gas at rest (rho = 1, p = 1): it stays at rest (each triangle is flat)
+//   - 3DSWave: a small density bump at the north pole, at rest: a circular wave that crosses the equator around
+//     t = pi/2/c (c = sqrt(gamma p/rho) the speed of sound) and refocuses at the south pole at t = pi/c
+//   scheme: fvscheme(..., eq="igd") on the meshS, P0 unknowns [rho, rho u, rho v, rho w] (one value per triangle),
+//   the tangential momentum (in the plane of each triangle), the neighbour state rotated about the edge into this
+//   plane; MUSCL (order 2) and Heun in time (the same example on the dual mesh: freevol_igddmS.edp)
+// options: -n (10: Sphere20(1, n), 20 n^2 triangles), -order (2 or 1), -Tf (pi/sqrt(gamma)),
+//          -nf (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; 2), -nw: no plot
+load "msh3"
+include "MeshSurface.idp"
+include "getARGV.idp"
+// cases: 3DSRest, 3DSWave
+macro case() 3DSWave//
+int order = getARGV("-order", 2), nfl = getARGV("-nf", 2);
+include "igd_cases_3DS.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, Tf, dtplot)
+Tf = getARGV("-Tf", Tf);
+fespace Ph(Th, P0);
+Ph rho = rho0, ru = 0, rv = 0, rw = 0;
+Ph rhop, rup, rvp, rwp, rhor = 0, rur = 0, rvr = 0, rwr = 0;
+Ph rhoB = 0, ruB = 0, rvB = 0, rwB = 0;
+real[int] params = [gamma, kappa];
+fvscheme FV([rho,ru,rv,rw], eq="igd", parameters=params, order=order, numflux=nfl);
+real t = 0, dt, dtsub, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(rho, fill=1, value=1, cmm="sphere (igd): rho at t = 0", wait=1);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  rhop[] = rho[]; rup[] = ru[]; rvp[] = rv[]; rwp[] = rw[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [rho,ru,rv,rw], [rhor,rur,rvr,rwr], [rhoB,ruB,rvB,rwB]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[]; ru[] -= dt*rur[]; rv[] -= dt*rvr[]; rw[] -= dt*rwr[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; ru[] += rup[]; ru[] *= .5; rv[] += rvp[]; rv[] *= .5; rw[] += rwp[]; rw[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plot(rho, fill=1, value=1, cmm="sphere (igd): rho at t = " + t, wait=0);
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

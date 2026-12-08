@@ -1,0 +1,125 @@
+// Euler equations of gas dynamics in 2D on the dual mesh of F. Bouchut, without viscosity, in parallel (PETSc), with
+//   distributed mesh adaptation: the parallel version of freevol_eulerdm2d_without_viscosity_adapt.edp (the same
+//   equations, scheme and cases: 2DForwardStep (the default), 2DRiemann, 2DDoubleMach, 2DRarefactionVacuum; the
+//   numerical flux: HLLC, nfl of the case)
+// distribution: MatCreate (macro_ddm.idp) with an overlap of 2*order-1 layers; A (P1, the partition of unity), AK
+//   ([P1,P1,P1,P1], the exchanges); Thstar = builddualmesh(Th) on each local mesh
+// each time step: the Euler step on each local mesh, dt = the min on the processes, exchange of the flux balances
+//   (the interfaces between the processes, label -111111: Neumann, not touched by the Dirichlet data of
+//   2DDoubleMach)
+// adaptation (every nadapt steps), without any global mesh:
+//   - ThNew = adaptmeshddm(Th, rho (as P0), ..., owned=A.D): the new part of the process
+//   - DmeshReconstruct (the overlap), remapP1ddm (conservative transfer: the unknowns and the boundary data),
+//     DmeshCopy, MatCreate, Thstar = builddualmesh(Th)
+// the plots: rho on the control volumes of all the processes in one window
+// options: -adapt (1; 0: fixed mesh), -nadapt (20), -err (0.01), -hmin (L/500), -hmax (L/30) (L: the size of the
+//          domain), -Tf, -lim (limiter, 1), -nw: no plot
+// run: ff-mpirun -np 4 freevol_eulerdm2d_without_viscosity_adapt_ddm.edp -wg
+// PARAM -Tf 0.01
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm, remapP1ddmBuild/Apply/Free
+macro dimension()2// EOM
+include "macro_ddm.idp"// additional DDM functions
+include "getARGV.idp"
+// cases: 2DRiemann, 2DDoubleMach, 2DRarefactionVacuum, 2DForwardStep
+macro case() 2DForwardStep//
+include "eulerdm_cases_2D.idp"// the data of the case (gamma, the mesh Th, rho0, rhou0, rhov0, E0, Tf, labBC, nfl, ...)
+Tf = getARGV("-Tf", Tf);
+real Ldom;
+{ real[int] bb(4); boundingbox(Th, bb); Ldom = max(bb[1]-bb[0], bb[3]-bb[2]); }// the size of the domain (global mesh)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "euler 2D dual adapted" : "euler 2D dual fixed";
+int order = 2, lim = getARGV("-lim", 1), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.01), hmin = getARGV("-hmin", Ldom/500), hmax = getARGV("-hmax", Ldom/30);
+real CFL = .5;
+macro ThOverlap()(2*order-1)// EOM overlap of 2*order-1 layers on the dual (3 at the order 2)
+macro ThNewOverlap()(2*order-1)// EOM the same for the adapted mesh
+func PK = [P1,P1,P1,P1];
+Mat A, AK;
+MatCreate(Th, A, P1);                      // Th: the local mesh (with overlap); the P1 partition of unity
+{                                          // the exchanges of the unknowns
+  macro def(u)[u, u#B, u#C, u#D]// EOM for MatCreate on [P1,P1,P1,P1]
+  macro init(u)[u, u, u, u]// EOM
+  MatCreate(Th, AK, PK);
+}
+meshdual Thstar = builddualmesh(Th);       // the dual mesh of the local mesh
+fespace VhK(Th, PK);
+fespace Vh(Th, P1);
+fespace Phstar(Thstar, P0);                // the plots on the control volumes
+fespace Ph(Th, P0);                        // the density given to the adaptation
+Vh D;                                      // the P1 partition of unity: 1 on the vertices owned by this process
+D = 0; D[] = A.D;
+VhK [H,Hu,Hv,E] = [rho0, rhou0, rhov0, E0], [HBC,HuBC,HvBC,EBC] = [0,0,0,0], [Hr,Hur,Hvr,Er] = [0,0,0,0];
+VhK [Hp,Hup,Hvp,Ep];
+IFMACRO(case,2DForwardStep)
+  [HBC,HuBC,HvBC,EBC] = [rhoBC,rhouBC,rhovBC,EBC0];// the inflow state
+ENDIFMACRO
+real[int] params = [gamma];
+// labBC of the case; the interfaces (-111111): Neumann
+fvscheme FV([H,Hu,Hv,E], order=order, eq="eulerdm", labelBC=labBC, numflux=nfl, limiter=lim, parameters=params);// rebuilt after each adaptation
+{ Vh rho = H; Phstar w = rho; plot(w, value=1, wait=0, cmm=name + ": rho at t = 0 | ddmborder=0", comm=mpiCommWorld); }
+real t = 0, dt, dtsub, dtl;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    Ph rho0 = H;                            // rho as P0 (the values at the barycenters): adaptmeshddm refines as
+                                            // with the cells of the primal mesh (a P1 field: a coarser mesh)
+    mesh ThNew = adaptmeshddm(Th, rho0, err=erru, hmin=hmin, hmax=hmax, nbvx=100000, owned=A.D, comm=mpiCommWorld);
+    DmeshReconstruct(ThNew);
+    real[int] UNew(1), UBCNew(1);
+    int Rmap = 0;
+    remapP1ddmBuild(Th, D[], ThNew, Rmap);   // the geometry and the exchange lists once
+    remapP1ddmApply(Rmap, H[], UNew);        // the 4 components together (the same limiter)
+    remapP1ddmApply(Rmap, HBC[], UBCNew);    // the boundary values [HBC,HuBC,HvBC,EBC], in the same way
+    remapP1ddmFree(Rmap);
+    DmeshCopy(ThNew, Th);
+    Mat Adapt, AdaptK;
+    MatCreate(Th, Adapt, P1);
+    {
+      macro def(u)[u, u#B, u#C, u#D]// EOM for MatCreate on [P1,P1,P1,P1]
+      macro init(u)[u, u, u, u]// EOM
+      MatCreate(Th, AdaptK, PK);
+    }
+    A = Adapt; AK = AdaptK;
+    Thstar = builddualmesh(Th);             // the dual of the new local mesh: fvscheme finds it
+    D = 0; D[] = A.D;
+    [H,Hu,Hv,E] = [0,0,0,0]; H[] = UNew;
+    exchange(AK, H[], scaled=true);        // the overlap vertices: the values of their process
+    [HBC,HuBC,HvBC,EBC] = [0,0,0,0]; HBC[] = UBCNew;
+    exchange(AK, HBC[], scaled=true);
+    [Hr,Hur,Hvr,Er] = [0,0,0,0]; [Hp,Hup,Hvp,Ep] = [0,0,0,0];// on the new mesh
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    IFMACRO(case,2DDoubleMach)
+      // time dependent boundary values: the Dirichlet data at the vertices of the boundary edges (not the
+      // interfaces)
+      for (int ib=0; ib<Th.nbe; ++ib) {
+        if (Th.be(ib).label == -111111) continue;// an interface between the processes
+        int kib=Th.be(ib).Element;           // the triangle of the boundary edge
+        int ee, iib=Th.be(ib).whoinElement;  // the edge in this triangle
+        if (Th[kib].adj((ee=iib)) != kib) continue;// an internal border: not on the boundary
+        int jv=Th.be(ib)[0];
+        x=Th(jv).x;
+        y=Th(jv).y;
+        HBC[][4*jv]=rhoDir;
+        HBC[][4*jv+1]=rhoDir*uxDir;
+        HBC[][4*jv+2]=rhoDir*uyDir;
+        HBC[][4*jv+3]=.5*rhoDir*(uxDir^2+uyDir^2)+rhoDir*eiDir;
+      }
+    ENDIFMACRO
+    dtl = fluxupdate(FV, [H,Hu,Hv,E], [Hr,Hur,Hvr,Er], [HBC,HuBC,HvBC,EBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, Hr[], scaled=true);       // the flux balances of the overlap vertices: the ones of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    { Vh rho = H; Phstar w = rho; plot(w, value=1, wait=0, cmm=name + ": rho at t = " + t + ", dt = " + dt + " | ddmborder=0", comm=mpiCommWorld); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

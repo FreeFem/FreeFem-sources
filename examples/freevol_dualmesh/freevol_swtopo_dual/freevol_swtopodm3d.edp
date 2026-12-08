@@ -1,0 +1,62 @@
+// shallow water with topography in 3D (mesh3) by finite volumes on the dual mesh (median):
+//   H_t + div(H u) = 0, (H u)_t + div(H u (x) u + g H^2/2 I) = -g H grad(zb) (zb given: an unknown of fvscheme not
+//   modified): the barotropic gas dynamics with p = g H^2/2 and the potential force -g H grad(zb)
+//   (H >= 0), the system of freevol_swtopodm2d.edp in 3D, the same cases as freevol_swtopo3d.edp (P0 unknowns): a
+//   minimal example, to check that the 3D version works, not a physical computation (shallow water is a 2D model)
+//   g = 9.81, walls on the 6 faces of the cube, up to t = Tf, given by the case
+//   the dual mesh: meshdual3 Thstar = builddualmesh(Th) (one control volume by vertex), fvscheme finds it from the
+//   mesh Th of the unknowns
+//   data (macro case, here 3DBallDambreak; the data of the cases: swtopodm_cases_3D.idp, included after macro
+//   case()):
+//   - 3DLakeAtRest: a lake at rest, H+zb = 1 on a bump, with a dry region, in the unit cube (8 segments per side),
+//     up to t = 1: must stay at rest (well-balanced scheme)
+//   - 3DBallDambreak: a ball of fluid collapsing (H = 2 in the ball of radius 0.5, 1 elsewhere) in the box
+//     [-1,1]^3 with walls (30 segments per side), up to t = 0.15 (mass, positivity, symmetry x,y,z -> y,z,x)
+//   - 3DDambreakdrybed: the dam break on a dry bed of freevol_swtopodm1d.edp (1DDambreakdrybed) in a bar
+//     [0,200]x[0,4]^2 (200 x 1 x 1 segments; H = 1/2 at the vertices of the dam: the mass of P0), up to t = 15.1
+//     (compare with the 1D result and the Ritter solution)
+//   hydrostatic reconstruction for the topography; numflux = 2: HLLC (0: HLL, 1: Rusanov)
+//   scheme: fvscheme(..., eq="swtopodm") (the same command as in 1D and 2D: the dimension is given by the mesh of
+//   [H,Hu,Hv,Hw,zb]), P1 unknowns (one value per vertex = the mean on its control volume), MUSCL (order 2) and Heun
+//   in time
+//   plots on the dual mesh (as freevol_advectiondm3d.edp): plot(w), w = PH in Phstar (P0 on Thstar), the control
+//   volumes colored on the boundary; F1: cutting plane (the cut control volumes), m: edges of the control volumes
+// options: none (the case: macro case() in the script), -nw: no plot
+
+real s0=clock();
+load "msh3"
+include "getARGV.idp"
+// cases: 3DLakeAtRest, 3DBallDambreak, 3DDambreakdrybed
+macro case() 3DBallDambreak//
+include "swtopodm_cases_3D.idp"// the data of the case (the mesh, z0, h0, hu0, gr, Tf, labBC, ...)
+
+meshdual3 Thstar = builddualmesh(Th);// the dual mesh: the control volumes of the scheme (fvscheme finds it from the mesh Th of the unknowns)
+fespace VhK(Th,[P1,P1,P1,P1,P1]);
+fespace Vh(Th,P1);
+fespace Phstar(Thstar, P0);                // the plots on the control volumes
+VhK [H,Hu,Hv,Hw,zb]=[max(h0,0.),(h0>0.)*hu0,0,0,z0],[HBC,HuBC,HvBC,HwBC,zbBC]=[0,0,0,0,0],[Hr,Hur,Hvr,Hwr,zbr]=[0,0,0,0,0];
+VhK [Hp,Hup,Hvp,Hwp,zbp];// for the Heun scheme
+Vh PH=H+zb;
+{ Phstar w = PH; plot(w, cmm="H+zb at t=0 (F1: cut, m: edges)",value=true,wait=0); }
+
+real[int] params=[gr];//sets the value of gravity
+fvscheme FV([H,Hu,Hv,Hw,zb],order=2,eq="swtopodm",labelBC=labBC,limiter=1,numflux=2,parameters=params);
+
+real t = 0, dt, dtsub, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [H,Hu,Hv,Hw,zb], [Hr,Hur,Hvr,Hwr,zbr], [HBC,HuBC,HvBC,HwBC,zbBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    PH=H+zb;
+    { Phstar w = PH; plot(w, cmm="H+zb at t="+t+" (F1: cut, m: edges)",value=true,wait=0); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
