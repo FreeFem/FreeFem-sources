@@ -10208,7 +10208,8 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
             }
         }
         if( Aii) A->SetBC(onBC,tgv);
-        if (! ktbc  && nbon && verbosity )
+        static int countW = 0;
+        if (! ktbc  && nbon && verbosity && countW++ < 2)
         {
             cout << " Warning: -- Your set of boundary condition is incompatible with the mesh label." << endl;
         }
@@ -10364,7 +10365,8 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
             }
         }
         if( Aii) A->SetBC(onBC,tgv);
-        if (! ktbc  && nbon && verbosity>1 )
+        static int countW = 0;
+        if (! ktbc  && nbon && verbosity>1 && countW++ < 2)
         {
             cout << " Warning: -- Your set of boundary condition is incompatible with the mesh label." << endl;
             if(verbosity>4)
@@ -10531,7 +10533,8 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
             }
         }
         if( Aii) A->SetBC(onBC,tgv);
-        if (! ktbc  && nbon && verbosity>1 )
+        static int countW = 0;
+        if (! ktbc  && nbon && verbosity>1 && countW++ < 2)
         {
             cout << " Warning: -- Your set of boundary condition is incompatible with the mesh label." << endl;
             if(verbosity>9)
@@ -10671,7 +10674,8 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
             }
         }
         if( Aii) A->SetBC(onBC,tgv);
-        if (! ktbc  && nbon && verbosity )
+        static int countW = 0;
+        if (! ktbc  && nbon && verbosity && countW++ < 2) 
         {
             cout << " Warning: -- Your set of boundary condition is incompatible with the mesh label." << endl;
             for (map<int,int>::const_iterator i=lll.begin();i!=lll.end();i++)
