@@ -3,15 +3,11 @@ load "msh3"
 load "gmsh"
 load "qf11to25"
 
-/** @file
- * @brief RT13d physical polynomial, first-derivative and integral-moment oracles.
- * Run from examples/plugin or pass this script's relative or absolute path.
- * The existing cube.msh is beside the script. The source Element_Mixte3d plugin must
- * precede installed plugins on loadpath.
- */
+// RT13d physical polynomial, first-derivative and integral-moment checks.
+// cube.msh is beside this script; source plugins must precede installed plugins.
 verbosity = 0;
 string rt13dPermutationMeshPath = "cube.msh";
-string rt13dTestScriptName = "RT13d-verify-moments-interpolation-derivatives-orientations.edp";
+string rt13dTestScriptName = "RT13d-tests.edp";
 
 for (int argument = 0; argument < ARGV.n; ++argument)
 {
@@ -26,13 +22,9 @@ for (int argument = 0; argument < ARGV.n; ++argument)
     }
 }
 
-/** @brief Check RT13d values, physical gradients, moments and shared-face traces.
- * @param facePermutationMeshPath Gmsh tetrahedral mesh covering all six local
- * vertex orders on interior-face sides.
- * @return Zero after all checks pass; assert() stops on the first failure.
- * The 15 physical spanning fields generate [P1]^3 + X homogeneous_P1.
- * The supported operators exercised are value, dx, dy and dz.
- */
+// Check values, physical gradients, moments and shared-face traces on the
+// supplied mesh covering all six interior-side vertex orders. The 15 physical
+// spanning fields generate [P1]^3 + X homogeneous P1; operators are value,dx,dy,dz.
 func int TestRT13dMomentsInterpolationDerivativesOrientations(string facePermutationMeshPath)
 {
     cout << "RT13d moments, interpolation, derivatives, orientations" << endl;
@@ -44,9 +36,8 @@ func int TestRT13dMomentsInterpolationDerivativesOrientations(string facePermuta
     int[int] momentCells(6);
     int momentCellCount = 0;
 
-    /** Each rank is a local face vertex's position in increasing global-ID
-     * order. Counting only adjacent tetrahedra measures shared-face coverage.
-     */
+    // Each rank is a local face vertex's position in increasing global-ID
+    // order. Counting only adjacent tetrahedra measures shared-face coverage.
     for (int cell = 0; cell < permutationMesh.nt; ++cell)
     {
         for (int face = 0; face < 4; ++face)
@@ -126,25 +117,20 @@ func int TestRT13dMomentsInterpolationDerivativesOrientations(string facePermuta
         int allFaces = (4*physicalMesh.nt + physicalMesh.nbe)/2;
         assert(Vh.ndof == 3*allFaces + 3*physicalMesh.nt);
 
-        /** Fields 0..11 are e_c times 1,x,y,z (index 4*c+m); fields
-         * 12..14 are X*x, X*y, X*z. Distinct linear component monomials
-         * give 12 independent fields; the three homogeneous quadratics are
-         * independent modulo [P1]^3. Translation and nonsymmetric shear exercise
-         * physical-coordinate reproduction across mixed coordinate directions.
-         */
+        // Fields 0..11 are e[c] times 1,x,y,z (index 4*c+m); fields
+        // 12..14 are X*x, X*y, X*z. Distinct linear component monomials
+        // give 12 independent fields; the three homogeneous quadratics are
+        // independent modulo [P1]^3. Translation and nonsymmetric shear exercise
+        // physical-coordinate reproduction across mixed coordinate directions.
         real[int] linearCoefficients(4);
         int spanningFieldIndex = 0;
         func linearPolynomial = linearCoefficients[0] + linearCoefficients[1]*x
                              + linearCoefficients[2]*y + linearCoefficients[3]*z;
         real[int] squaredOperatorErrors(4), squaredExactNorms(4);
 
-        /** @brief Compare one physical component and its three physical derivatives.
-         * @param U Interpolated component c.
-         * @param X Physical coordinate X_c.
-         * @param C Component index c, 0..2.
-         * Exact derivatives use D_a(X_c*q)=delta_ac*q+X_c*D_a(q).
-         * qfVp7 exactly integrates squared polynomial errors of degree at most 4.
-         */
+        // Compare component U (index C) and its three physical derivatives,
+        // with physical coordinate X=X[C]. D[a](X[c]*q)=delta[a,c]*q+X[c]*D[a](q).
+        // qfVp7 exactly integrates squared polynomial errors of degree at most 4.
         macro CheckRT13dComponent(U, X, C)
         {
             real componentSelected = spanningFieldIndex < 12 && spanningFieldIndex/4 == C;
@@ -204,11 +190,10 @@ func int TestRT13dMomentsInterpolationDerivativesOrientations(string facePermuta
             }
         }
 
-        /** Dense coefficients populate shared face and interior moments independently.
-         * Reinterpolation preserves the coefficient vector. The mask removes boundary
-         * traces; a positive tangential jump ensures a genuinely discontinuous field.
-         * Each interior face is integrated twice, equally in both squared jump norms.
-         */
+        // Dense coefficients populate shared face and interior moments independently.
+        // Reinterpolation preserves the coefficient vector. The mask removes boundary
+        // traces; a positive tangential jump ensures a genuinely discontinuous field.
+        // Each interior face is integrated twice, equally in both squared jump norms.
         for (int sample = 0; sample < 3; ++sample)
         {
             for (int dof = 0; dof < Vh.ndof; ++dof)
@@ -239,18 +224,17 @@ func int TestRT13dMomentsInterpolationDerivativesOrientations(string facePermuta
              << Vh.ndof << " DOFs; 15 spanning fields, 4 operators and 3 dense vectors passed" << endl;
     }
 
-    /** Independent physical integral functionals:
-     * face (f,j): sign(f) int_F (u.n_out) (12*lambda_sorted[j]-3) dS;
-     * interior c: -int_K u.grad(lambda[c+1]) dV, c=0,1,2.
-     * The normalized face P1 mass matrix has diagonal 1/6, off-diagonal 1/12;
-     * its inverse has diagonal 9, off-diagonal -3, giving 12*lambda_j-3.
-     * The implementation's scaled normal is -3*volume*grad(lambda_f)*sign,
-     * namely area*n_out*sign; normalized face quadrature cancels that area.
-     * Normalized volume quadrature times -volume gives the interior integral.
-     * Sorted face vertices specify interpolation DOF order, including faces 0,2;
-     * the basis construction's reversed intermediate order leaves this identity
-     * oracle unchanged. P1 derivatives supply independent physical gradients.
-     */
+    // Independent physical integral functionals:
+    // face (f,j): sign(f) integral over F of (u.nOut) (12*lambdaSorted[j]-3) dS;
+    // interior c: negative integral over K of u.grad(lambda[c+1]) dV, c=0,1,2.
+    // The normalized face P1 mass matrix has diagonal 1/6, off-diagonal 1/12;
+    // its inverse has diagonal 9, off-diagonal -3, giving 12*lambda[j]-3.
+    // The implementation's scaled normal is -3*volume*grad(lambda[f])*sign,
+    // namely area*nOut*sign; normalized face quadrature cancels that area.
+    // Normalized volume quadrature times -volume gives the interior integral.
+    // Sorted face vertices specify interpolation DOF order, including faces 0,2;
+    // the basis construction's reversed intermediate order leaves this identity
+    // oracle unchanged. P1 derivatives supply independent physical gradients.
     real worstDuality = 0., worstQuadraticMoment = 0., worstSmoothMoment = 0.;
     real quadraticErrorSquared = 0., smoothErrorSquared = 0.;
     int dualityChecks = 0, quadraticMomentChecks = 0, smoothMomentChecks = 0;
@@ -325,28 +309,26 @@ func int TestRT13dMomentsInterpolationDerivativesOrientations(string facePermuta
             }
         }
 
-        /** The quadratic vector (y^2+.3*x*z,z^2+.2*x*y,x^2+.4*y*z)
-         * is outside RT1: its first component contains y^2 whereas the first
-         * component of X*homogeneous_P1 contains only x^2,x*y,x*z.
-         * Tet_2 integrates its constant-weight volume moments exactly; T_5
-         * integrates its degree-three weighted face fluxes exactly. All residual
-         * moments therefore vanish to roundoff despite positive interpolation error.
-         * Smooth inputs add sin(1e-4*(x+2y-z)), exp(1e-4*(2x-y+z)),
-         * cos(1e-4*(x-y+2z)). On these physical cells, each argument differs
-         * from its centroid value by at most 0.0001585 and has absolute value
-         * at most 0.000498. The degree-two Taylor remainder per component is
-         * bounded by exp(0.000498)*0.0001585^3/6 < 6.64e-13. Both exact
-         * integration and positive normalized Tet_2 quadrature preserve the
-         * quadratic Taylor part, bounding their difference by twice this remainder
-         * times volume and the physical gradient's componentwise absolute sum.
-         * The T_5 face rule also preserves that quadratic Taylor part times its
-         * linear face weight; its remainder is bounded with the face area and
-         * |12*lambda-3| <= 9. These bounds justify the 1e-10 moment tolerance.
-         * This limits
-         * Tet_2 truncation tightly while retaining a nonpolynomial input and a
-         * separately measured, nonzero L2 interpolation error. Independent qfVp7
-         * and qforder=9 rules supply the reference integrals for every functional.
-         */
+        // The quadratic vector (y^2+.3*x*z,z^2+.2*x*y,x^2+.4*y*z)
+        // is outside RT1: its first component contains y^2 whereas the first
+        // component of X*homogeneous P1 contains only x^2,x*y,x*z.
+        // The degree-two tetrahedral rule integrates its constant-weight volume moments exactly; the degree-five triangle rule
+        // integrates its degree-three weighted face fluxes exactly. All residual
+        // moments therefore vanish to roundoff despite positive interpolation error.
+        // Smooth inputs add sin(1e-4*(x+2y-z)), exp(1e-4*(2x-y+z)),
+        // cos(1e-4*(x-y+2z)). On these physical cells, each argument differs
+        // from its centroid value by at most 0.0001585 and has absolute value
+        // at most 0.000498. The degree-two Taylor remainder per component is
+        // bounded by exp(0.000498)*0.0001585^3/6 < 6.64e-13. Both exact
+        // integration and positive normalized degree-two tetrahedral quadrature preserve the
+        // quadratic Taylor part, bounding their difference by twice this remainder
+        // times volume and the physical gradient's componentwise absolute sum.
+        // The degree-five triangle rule also preserves that quadratic Taylor part times its
+        // linear face weight; its remainder is bounded with the face area and
+        // |12*lambda-3| <= 9. These bounds justify the 1e-10 moment tolerance.
+        // This limits degree-two tetrahedral quadrature truncation tightly while retaining a nonpolynomial
+        // input and a separately measured, nonzero L2 interpolation error.
+        // Independent qfVp7 and qforder=9 rules supply the reference integrals.
         int inputKind = 0;
         func inputX = y*y + 0.3*x*z + (inputKind == 1)*sin(1.e-4*(x+2.*y-z));
         func inputY = z*z + 0.2*x*y + (inputKind == 1)*exp(1.e-4*(2.*x-y+z));
@@ -379,10 +361,8 @@ func int TestRT13dMomentsInterpolationDerivativesOrientations(string facePermuta
                 }
             }
 
-            /** Entries 0..11 are face-major, three sorted-vertex weights per
-             * face; entries 12..14 are the three physical gradient moments.
-             * Exciting LocalRT(0,sample) makes the independent expectation delta.
-             */
+            // Entries 0..11 are face-major, three sorted-vertex weights per face;
+            // 12..14 are physical gradient moments. LocalRT(0,sample) gives delta.
             for (int moment = 0; moment < 15; ++moment)
             {
                 real observed = 0.;
@@ -474,3 +454,171 @@ func int TestRT13dMomentsInterpolationDerivativesOrientations(string facePermuta
 }
 
 TestRT13dMomentsInterpolationDerivativesOrientations(rt13dPermutationMeshPath);
+
+// Manufactured RT13d/P1dc mixed Poisson solution on a sheared tetrahedral mesh.
+// For p=1+2x-3y+4z, u=grad(p)=(2,-3,4), div(u)=0.
+// Prescribe the potential on the entire boundary through its natural term:
+// (u,v)+(p,div(v))=<p,v.n>, (div(u),q)=0.
+// These equations determine the pressure without a nullspace or a penalty.
+// The exact constant flux lies in RT13d and the affine pressure lies in P1dc.
+// Degree-seven volume quadrature integrates RT13d mass products (degree four)
+// exactly; degree-five face quadrature integrates p*(v.n) (degree two).
+// Absolute L2 tolerances of 1e-8 allow direct-solve roundoff while requiring
+// reproduction of the independently specified pressure, flux and divergence.
+{
+    verbosity = 0;
+    cout.precision(12);
+    mesh3 physicalMesh = cube(2, 2, 2);
+    physicalMesh = movemesh3(physicalMesh,
+        transfo=[0.2 + 1.1*x + 0.2*y + 0.1*z,
+                 -0.3 + 0.1*x + 0.9*y + 0.2*z,
+                 0.4 + 0.2*x + 0.1*y + 1.2*z]);
+
+    fespace FluxSpace(physicalMesh, RT13d);
+    fespace PressureSpace(physicalMesh, P1dc);
+    FluxSpace [fluxX, fluxY, fluxZ], [testFluxX, testFluxY, testFluxZ];
+    PressureSpace pressure, testPressure;
+    func exactPressure = 1. + 2.*x - 3.*y + 4.*z;
+    func exactFluxX = 2.;
+    func exactFluxY = -3.;
+    func exactFluxZ = 4.;
+
+    solve MixedPoisson([fluxX, fluxY, fluxZ, pressure],
+                       [testFluxX, testFluxY, testFluxZ, testPressure],
+                       // Use a direct solver to meet the asserted roundoff tolerances.
+                       solver=HaveUMFPACK ? UMFPACK : LU) =
+        int3d(physicalMesh, qfV=qfVp7)(
+            fluxX*testFluxX + fluxY*testFluxY + fluxZ*testFluxZ
+          + pressure*(dx(testFluxX) + dy(testFluxY) + dz(testFluxZ))
+          + (dx(fluxX) + dy(fluxY) + dz(fluxZ))*testPressure)
+      - int2d(physicalMesh, qforder=6)(
+            exactPressure*(testFluxX*N.x + testFluxY*N.y + testFluxZ*N.z));
+
+    real fluxL2Error = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+        (fluxX-exactFluxX)^2 + (fluxY-exactFluxY)^2 + (fluxZ-exactFluxZ)^2));
+    real pressureL2Error = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+        (pressure-exactPressure)^2));
+    real divergenceL2Error = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+        (dx(fluxX) + dy(fluxY) + dz(fluxZ))^2));
+
+    // Check zero-source balance and the divergence theorem independently.
+    // The exact total boundary flux and volume divergence both vanish, although
+    // individual boundary faces carry nonzero flux. Scale absolute integral
+    // residuals by max(1,volume) to keep the zero-source balance well defined.
+    // Compare the normal trace with (2,-3,4).n over every boundary triangle,
+    // so cancelling errors on different boundary portions are measured.
+    real boundaryFlux = int2d(physicalMesh, qforder=6)(
+        fluxX*N.x + fluxY*N.y + fluxZ*N.z);
+    real volumeDivergence = int3d(physicalMesh, qfV=qfVp7)(
+        dx(fluxX) + dy(fluxY) + dz(fluxZ));
+    real conservationScale = max(1., int3d(physicalMesh, qfV=qfVp7)(1.));
+    real sourceBalanceError = abs(boundaryFlux)/conservationScale;
+    real divergenceTheoremError = abs(boundaryFlux-volumeDivergence)/conservationScale;
+    real boundaryNormalL2Error = sqrt(int2d(physicalMesh, qforder=6)(
+        ((fluxX-exactFluxX)*N.x + (fluxY-exactFluxY)*N.y
+          + (fluxZ-exactFluxZ)*N.z)^2));
+
+    cout << "RT13d manufactured: tetrahedra=" << physicalMesh.nt
+         << ", mixed DOFs=" << FluxSpace.ndof + PressureSpace.ndof << endl;
+    cout << "L2 errors: flux=" << fluxL2Error << ", pressure=" << pressureL2Error
+         << ", divergence=" << divergenceL2Error
+         << ", boundary normal=" << boundaryNormalL2Error << endl;
+    cout << "conservation: boundary=" << boundaryFlux << ", divergence="
+         << volumeDivergence << ", source=0, scale=" << conservationScale
+         << ", source balance=" << sourceBalanceError
+         << ", divergence theorem=" << divergenceTheoremError << endl;
+    assert(fluxL2Error < 1.e-8);
+    assert(pressureL2Error < 1.e-8);
+    assert(divergenceL2Error < 1.e-8);
+    assert(boundaryNormalL2Error < 1.e-8);
+    assert(sourceBalanceError < 1.e-10);
+    assert(divergenceTheoremError < 1.e-10);
+    cout << "RT13d manufactured mixed Poisson: PASS" << endl;
+}
+
+// RT13d/P1dc L2 convergence on the unit cube:
+// p=sin(pi*x)sin(pi*y)sin(pi*z), u=grad(p), f=div(u)=-3*pi^2*p.
+// The potential is zero on the entire boundary. The mixed form is
+// (u,v)+(p,div(v))=0, (div(u),q)=(f,q).
+// Degree-seven volume quadrature integrates the polynomial mass matrix exactly
+// and samples the analytic source and analytic errors without FE projection.
+// RT13d flux, its divergence and P1dc pressure have expected order two.
+// With h proportional to 1/n, log(eOld/eNew)/log(nNew/nOld) measures each
+// L2 rate. Each refinement decreases every error; final rates exceed 1.7,
+// allowing the coarse-grid departure from asymptotic order two.
+{
+    verbosity = 0;
+    cout.precision(12);
+    int[int] subdivisions = [2, 3, 4];
+    real[int] fluxErrors(subdivisions.n), pressureErrors(subdivisions.n);
+    real[int] divergenceErrors(subdivisions.n);
+    func exactPressure = sin(pi*x)*sin(pi*y)*sin(pi*z);
+    func exactFluxX = pi*cos(pi*x)*sin(pi*y)*sin(pi*z);
+    func exactFluxY = pi*sin(pi*x)*cos(pi*y)*sin(pi*z);
+    func exactFluxZ = pi*sin(pi*x)*sin(pi*y)*cos(pi*z);
+    func exactDivergence = -3.*pi*pi*exactPressure;
+
+    for (int level = 0; level < subdivisions.n; ++level)
+    {
+        int n = subdivisions[level];
+        mesh3 physicalMesh = cube(n, n, n);
+        fespace FluxSpace(physicalMesh, RT13d);
+        fespace PressureSpace(physicalMesh, P1dc);
+        FluxSpace [fluxX, fluxY, fluxZ], [testFluxX, testFluxY, testFluxZ];
+        PressureSpace pressure, testPressure;
+
+        solve MixedPoisson([fluxX, fluxY, fluxZ, pressure],
+                           [testFluxX, testFluxY, testFluxZ, testPressure],
+                           // Use a direct solver to meet the asserted roundoff tolerances.
+                           solver=HaveUMFPACK ? UMFPACK : LU) =
+            int3d(physicalMesh, qfV=qfVp7)(
+                fluxX*testFluxX + fluxY*testFluxY + fluxZ*testFluxZ
+              + pressure*(dx(testFluxX) + dy(testFluxY) + dz(testFluxZ))
+              + (dx(fluxX) + dy(fluxY) + dz(fluxZ))*testPressure)
+          - int3d(physicalMesh, qfV=qfVp7)(exactDivergence*testPressure);
+
+        fluxErrors[level] = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+            (fluxX-exactFluxX)^2 + (fluxY-exactFluxY)^2 + (fluxZ-exactFluxZ)^2));
+        pressureErrors[level] = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+            (pressure-exactPressure)^2));
+        divergenceErrors[level] = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+            (dx(fluxX) + dy(fluxY) + dz(fluxZ) - exactDivergence)^2));
+
+        cout << "RT13d convergence: n=" << n << ", tetrahedra=" << physicalMesh.nt
+             << ", mixed DOFs=" << FluxSpace.ndof + PressureSpace.ndof
+             << ", flux=" << fluxErrors[level] << ", pressure=" << pressureErrors[level]
+             << ", divergence=" << divergenceErrors[level] << endl;
+
+        if (level > 0)
+        {
+            real logRefinement = log(1.*n/subdivisions[level-1]);
+            real fluxRate = log(fluxErrors[level-1]/fluxErrors[level])/logRefinement;
+            real pressureRate = log(pressureErrors[level-1]/pressureErrors[level])/logRefinement;
+            real divergenceRate = log(divergenceErrors[level-1]/divergenceErrors[level])/logRefinement;
+
+            cout << "rates " << subdivisions[level-1] << " -> " << n
+                 << ": flux=" << fluxRate << ", pressure=" << pressureRate
+                 << ", divergence=" << divergenceRate << endl;
+            assert(fluxErrors[level] < fluxErrors[level-1]);
+            assert(pressureErrors[level] < pressureErrors[level-1]);
+            assert(divergenceErrors[level] < divergenceErrors[level-1]);
+
+            if (level == subdivisions.n-1)
+            {
+                assert(fluxRate > 1.7);
+                assert(pressureRate > 1.7);
+                assert(divergenceRate > 1.7);
+            }
+        }
+    }
+
+    // At n=4, ceilings require relative L2 errors below 11% for flux, 15% for
+    // pressure and 10% for divergence, detecting large amplitudes despite decay.
+    // Exact norms are pi*sqrt(3/8), sqrt(1/8), 3*pi^2*sqrt(1/8), respectively.
+    int finestLevel = subdivisions.n-1;
+    assert(fluxErrors[finestLevel] < 0.2);
+    assert(pressureErrors[finestLevel] < 0.05);
+    assert(divergenceErrors[finestLevel] < 1.);
+
+    cout << "RT13d smooth mixed Poisson convergence: PASS" << endl;
+}

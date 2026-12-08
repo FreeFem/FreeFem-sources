@@ -1,5 +1,5 @@
 // RT2 on tetrahedra: 6 face moments and 12 interior moments per element.
-// Run with the rebuilt Element_Mixte3d plugin on the FreeFem load path.
+// Run with the rebuilt mixed 3D finite-element plugin on the FreeFem load path.
 load "Element_Mixte3d"
 load "msh3"
 

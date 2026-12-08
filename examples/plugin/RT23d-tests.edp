@@ -3,15 +3,11 @@ load "msh3"
 load "gmsh"
 load "qf11to25"
 
-/** @file
- * @brief RT23d verification with physical polynomial and exact moment oracles.
- * Run from examples/plugin or pass this script's relative or absolute path.
- * The existing cube.msh is beside the script. The source Element_Mixte3d plugin must
- * precede installed plugins on loadpath.
- */
+// RT23d verification with physical polynomial and exact moment checks.
+// cube.msh is beside this script; source plugins must precede installed plugins.
 verbosity = 0;
 string permutationMeshPath = "cube.msh";
-string testScriptName = "RT23d-verify-moments-interpolation-derivatives-orientations.edp";
+string testScriptName = "RT23d-tests.edp";
 
 for (int argument = 0; argument < ARGV.n; ++argument)
 {
@@ -26,23 +22,17 @@ for (int argument = 0; argument < ARGV.n; ++argument)
     }
 }
 
-/** @brief Verify RT23d on sheared structured and unstructured cube meshes.
- * @param facePermutationMeshPath Gmsh tetrahedral mesh whose interior-side
- * local vertex orders cover S3.
- * @return Zero after every assertion passes; assert() stops on the first failure.
- * The standalone call below also runs when this file is included. A caller
- * can invoke this named function again with an explicit mesh path.
- */
+// Verify RT23d on sheared structured and unstructured cube meshes. The supplied
+// mesh has interior-side local vertex orders covering all six permutations.
 func int TestRT23dMomentsInterpolationDerivativesOrientations(string facePermutationMeshPath)
 {
     cout << "RT23d moments, interpolation, derivatives, orientations" << endl;
     mesh3 permutationMesh = gmshload3(facePermutationMeshPath);
 
-    /** Each rank triple records the positions of the three local face vertices
-     * in increasing global vertex-ID order. Coverage is measured on interior faces
-     * themselves, so boundary-face permutations cannot satisfy this assertion.
-     * FreeFem's local face vertex order is 321,023,310,012.
-     */
+    // Each rank triple records the positions of the three local face vertices
+    // in increasing global vertex-ID order. Coverage is measured on interior faces
+    // themselves, so boundary-face permutations cannot satisfy this assertion.
+    // FreeFem's local face vertex order is 321,023,310,012.
     int[int, int] localFaceVertices = [[3,2,1], [0,2,3], [3,1,0], [0,1,2]];
     int[int] facePermutationCounts(27);
     facePermutationCounts = 0;
@@ -109,10 +99,8 @@ func int TestRT23dMomentsInterpolationDerivativesOrientations(string facePermuta
     assert(momentCellCount > 0 && momentCellCount <= 6);
     cout << "RT23d integral-moment cells = " << momentCellCount << endl;
 
-    /** A full nonsymmetric affine map mixes every physical coordinate with every
-     * reference coordinate. Translation exercises lower-degree terms produced by
-     * moving homogeneous cubics; positive determinant preserves cell orientation.
-     */
+    // A nonsymmetric affine map mixes every coordinate; translation exercises
+    // lower-degree terms from homogeneous cubics. Positive determinant keeps orientation.
     permutationMesh = movemesh3(permutationMesh, transfo=[0.4 + 0.23*x + 0.31*y + 0.13*z,
                                           -0.3 + 0.11*x + 0.91*y + 0.17*z,
                                           0.2 + 0.07*x + 0.19*y + 1.07*z]);
@@ -141,16 +129,13 @@ func int TestRT23dMomentsInterpolationDerivativesOrientations(string facePermuta
         int allFaces = (4*physicalMesh.nt + boundaryFaces)/2;
         assert(Vh.ndof == 6*allFaces + 12*physicalMesh.nt);
 
-        /** Physical spanning fields 0..29 are e_c times
-         * 1,x,y,z,x*x,x*y,x*z,y*y,y*z,z*z; fields 30..35 are
-         * (x,y,z) times x*x,x*y,x*z,y*y,y*z,z*z. These are 36 independent
-         * fields: distinct component monomials span [P2]^3, while the six
-         * homogeneous cubic fields are independent modulo [P2]^3.
-         * Derivatives below use the explicit quadratic gradient/Hessian and the
-         * product rule D_ab(X_c*q)=delta_ca D_b q+delta_cb D_a q+X_c D_ab q.
-         * Thus the analytical oracle consists of explicit physical-coordinate
-         * polynomial formulas evaluated through the product rule above.
-         */
+        // Physical spanning fields 0..29 are e[c] times
+        // 1,x,y,z,x*x,x*y,x*z,y*y,y*z,z*z; fields 30..35 are
+        // (x,y,z) times x*x,x*y,x*z,y*y,y*z,z*z. These are 36 independent
+        // fields: distinct component monomials span [P2]^3, while the six
+        // homogeneous cubic fields are independent modulo [P2]^3.
+        // Derivatives use the explicit quadratic gradient/Hessian and
+        // D[a,b](X[c]*q)=delta[c,a] D[b] q+delta[c,b] D[a] q+X[c] D[a,b] q.
         real[int] monomialCoefficients(10);
         int spanningFieldIndex = 0;
         func quadraticPolynomial = monomialCoefficients[0] + monomialCoefficients[1]*x
@@ -166,16 +151,10 @@ func int TestRT23dMomentsInterpolationDerivativesOrientations(string facePermuta
                          + monomialCoefficients[8]*y + 2.*monomialCoefficients[9]*z;
         real[int] squaredOperatorErrors(10), squaredExactNorms(10);
 
-        /** @brief Accumulate squared component errors for value and nine derivatives.
-         * @param U Interpolated physical vector component.
-         * @param X Physical coordinate x, y or z for that component.
-         * @param C Vector component index 0, 1 or 2.
-         * Entries are ordered value,x,y,z,xx,yy,zz,xy,xz,yz. The degree-seven
-         * qfVp7 rule integrates the squared polynomial errors and exact norms
-         * (degree at most six) exactly, up to floating-point roundoff. The analytical
-         * component and derivative formulas supply the expectations independently
-         * of the plugin's basis construction.
-         */
+        // Accumulate squared errors for component U, index C, coordinate X=X[C].
+        // Entries are value,x,y,z,xx,yy,zz,xy,xz,yz. Degree-seven qfVp7 integrates
+        // squared polynomial errors and exact norms (degree <=6) exactly up to
+        // roundoff. Analytical expectations are independent of the plugin basis.
         macro CheckComponent(U, X, C)
         {
             real componentSelected = (spanningFieldIndex < 30) && (spanningFieldIndex/10 == C);
@@ -267,16 +246,13 @@ func int TestRT23dMomentsInterpolationDerivativesOrientations(string facePermuta
             }
         }
 
-        /** Three dense deterministic coefficient vectors populate shared faces and
-         * cell interiors independently. Reinterpolation must preserve every global
-         * coefficient. Normal jump is integrated from the two element traces;
-         * positive tangential jump confirms that the samples exercise discontinuous
-         * vector fields rather than only globally continuous polynomials.
-         * nTonEdge is one on boundary faces and two on interior faces; multiplying
-         * by nTonEdge-1 restricts both integrals to the two-sided interior traces.
-         * Each interior face is visited twice. This common factor cancels in the
-         * normal-to-vector jump ratio, and the squared vector jump stays positive.
-         */
+        // Three dense deterministic coefficient vectors populate shared faces and
+        // cell interiors independently. Reinterpolation preserves every global
+        // coefficient. Normal jump uses the two element traces; positive tangential
+        // jump confirms discontinuous vector fields. nTonEdge is one on boundary
+        // faces and two inside, so nTonEdge-1 restricts both integrals to interior
+        // traces. Each interior face is visited twice; this factor cancels in the
+        // normal-to-vector jump ratio, and the squared vector jump stays positive.
         for (int sample = 0; sample < 3; ++sample)
         {
             for (int dof = 0; dof < Vh.ndof; ++dof)
@@ -308,15 +284,14 @@ func int TestRT23dMomentsInterpolationDerivativesOrientations(string facePermuta
              << Vh.ndof << " DOFs; 36 spanning fields and 3 dense vectors passed" << endl;
     }
 
-    /** Independent integral checks on cells selected to cover all six permutations.
-     * A single-cell mesh allows int2d to integrate all four local face traces.
-     * Face weights are Bernstein P2 in increasing vertex-ID order, and the face
-     * normal is the outward unit normal multiplied by the parity of that order.
-     * The local coefficient is the physical flux integral over the face area.
-     * Interior moment (c,b) is 6 int_K (grad(lambda[c+1]).u) lambda[b] dV:
-     * det(J) J^-1 is the pullback and reference quadrature weights sum to one.
-     * The factor six therefore follows from |Khat|=1/6, independently of J.
-     */
+    // Independent integral checks on cells selected to cover all six permutations.
+    // A single-cell mesh allows int2d to integrate all four local face traces.
+    // Face weights are Bernstein P2 in increasing vertex-ID order, and the face
+    // normal is the outward unit normal multiplied by the parity of that order.
+    // The local coefficient is the physical flux integral over the face area.
+    // Interior moment (c,b) is 6 times the integral over K of (grad(lambda[c+1]).u) lambda[b] dV:
+    // det(J) J^-1 is the pullback and reference quadrature weights sum to one.
+    // The factor six therefore follows from |Khat|=1/6, independently of J.
     real worstDuality = 0.;
     real worstMoment = 0.;
     real nonPolynomialError = 0.;
@@ -344,10 +319,8 @@ func int TestRT23dMomentsInterpolationDerivativesOrientations(string facePermuta
         int[int] globalCoefficientVisits(LocalRT.ndof);
         globalCoefficientVisits = 0;
 
-        /** @brief Verify that local basis excitation uses every global coefficient.
-         * LocalRT(0,j) is the global coefficient index for local moment j. Distinct
-         * indices in range 0..35 establish a bijection on the single tetrahedron.
-         */
+        // LocalRT(0,j) maps local moment j to a global coefficient. Distinct
+        // indices in 0..35 establish a bijection on the single tetrahedron.
         for (int localMomentIndex = 0; localMomentIndex < 36; ++localMomentIndex)
         {
             int globalCoefficientIndex = LocalRT(0,localMomentIndex);
@@ -365,10 +338,8 @@ func int TestRT23dMomentsInterpolationDerivativesOrientations(string facePermuta
             physicalVertexZ[localVertex] = singleCellMesh[0][localVertex].z;
         }
 
-        /** Linear nodal barycentric functions give physical gradients through P1
-         * differentiation, independently of the RT23d Jacobian/chain-rule code.
-         * Averaging each constant P1 derivative gives its physical gradient.
-         */
+        // P1 differentiation gives independent physical barycentric gradients.
+        // Averaging each constant P1 derivative gives its physical gradient.
         real[int] barycentricGradientX(4), barycentricGradientY(4), barycentricGradientZ(4);
         real cellVolume = int3d(singleCellMesh, qfV=qfVp7)(1.);
 
@@ -381,10 +352,8 @@ func int TestRT23dMomentsInterpolationDerivativesOrientations(string facePermuta
             barycentricGradientZ[barycentricVertex] = int3d(singleCellMesh, qfV=qfVp7)(dz(barycentricWeight))/cellVolume;
         }
 
-        /** Lambda formulas use only physical P1 gradients and physical vertex
-         * positions. Their values select a face and its Bernstein weight through
-         * the affine identity lambda_i(X)=delta_i0+grad(lambda_i).(X-X_0).
-         */
+        // Physical P1 gradients and vertex positions give
+        // lambda[i](X)=delta[i,0]+grad(lambda[i]).(X-X[0]), selecting faces and weights.
         int interiorWeightVertex = 0, firstFaceWeightVertex = 0, secondFaceWeightVertex = 0;
         int oppositeFaceVertex = 0;
         func interiorLambda = (interiorWeightVertex == 0)
@@ -407,26 +376,20 @@ func int TestRT23dMomentsInterpolationDerivativesOrientations(string facePermuta
         func smoothFieldY = exp(0.11*x - 0.07*y + 0.09*z) + 0.21*x*z;
         func smoothFieldZ = cos(0.17*x + 0.13*y + 0.11*z) + 0.17*x*y;
 
-        /** Samples 0..35 are every local moment-dual basis function, with expected
-         * integral moments delta_ij. Sample 36 is interpolation of a smooth
-         * nonpolynomial field: all 36 residual moments must be small. Its quadrature
-         * approximation to the L2 error must remain positive, ensuring that the
-         * field exercises interpolation beyond polynomial reproduction.
-         * qforder=9 uses a higher-order face rule than the plugin's degree-five
-         * triangle rule. The degree-seven qfVp7 volume rule supplies an independent,
-         * higher-degree reference for the plugin's degree-five Tet_5 interpolation
-         * rule. Nonpolynomial residuals reflect the plugin's quadrature truncation
-         * error relative to these reference rules, together with reference-rule
-         * truncation and roundoff; exact zero is not expected. Polynomial duality
-         * has independently known Kronecker expectations: face and volume moment
-         * integrands have degree at most four and are integrated exactly by these
-         * rules, up to roundoff. LocalRT(0,sample) maps a tetrahedron-local DOF to its
-         * global coefficient index; the expected delta refers to the local sample,
-         * irrespective of that map. trunc may renumber vertices, so face weights
-         * use singleCellMesh's own global IDs. The six-permutation assertion above
-         * and reproduction/jump checks use the original connected mesh and
-         * therefore exercise its original shared faces.
-         */
+        // Samples 0..35 are local moment-dual basis functions, with expected
+        // moments delta[i,j]. Sample 36 interpolates a smooth nonpolynomial field;
+        // all 36 residual moments must be small, with positive sampled L2 error.
+        // qforder=9 uses a higher-order face rule than the plugin's degree-five
+        // triangle rule. Degree-seven qfVp7 supplies an independent higher-degree
+        // volume reference for the plugin's degree-five tetrahedral interpolation rule.
+        // Nonpolynomial residuals reflect the plugin's quadrature truncation
+        // relative to these rules, plus reference truncation and roundoff.
+        // Polynomial duality has independent Kronecker expectations: face and
+        // volume integrands have degree <=4 and are integrated exactly to roundoff.
+        // LocalRT(0,sample) maps local DOF to global coefficient; delta refers to
+        // the local sample. trunc may renumber vertices, so face weights use
+        // singleCellMesh's own IDs. Six-permutation coverage and reproduction/jump
+        // checks use the original connected mesh and its original shared faces.
         for (int sample = 0; sample <= 36; ++sample)
         {
             if (sample < 36)
@@ -542,3 +505,162 @@ func int TestRT23dMomentsInterpolationDerivativesOrientations(string facePermuta
 }
 
 TestRT23dMomentsInterpolationDerivativesOrientations(permutationMeshPath);
+
+// Manufactured RT23d/P2dc mixed Poisson solution on a sheared tetrahedral mesh.
+// For p=x^2+2y^2+3z^2+xy+xz+yz+1, u=grad(p), div(u)=12.
+// Prescribe the potential on the entire boundary through its natural term:
+// (u,v)+(p,div(v))=<p,v.n>, (div(u),q)=(12,q).
+// These equations determine the pressure without a nullspace or a penalty.
+// Exact flux lies in [P1]^3 and exact pressure in P2dc. Degree-seven volume
+// quadrature integrates RT23d mass products (degree six) exactly; degree-five
+// face quadrature integrates p*(v.n) (degree four). Absolute L2 tolerances 1e-8
+// allow direct-solve roundoff while requiring polynomial reproduction.
+{
+    verbosity = 0;
+    cout.precision(12);
+    mesh3 physicalMesh = cube(2, 2, 2);
+    physicalMesh = movemesh3(physicalMesh,
+        transfo=[0.2 + 1.1*x + 0.2*y + 0.1*z,
+                 -0.3 + 0.1*x + 0.9*y + 0.2*z,
+                 0.4 + 0.2*x + 0.1*y + 1.2*z]);
+
+    fespace FluxSpace(physicalMesh, RT23d);
+    fespace PressureSpace(physicalMesh, P2dc);
+    FluxSpace [fluxX, fluxY, fluxZ], [testFluxX, testFluxY, testFluxZ];
+    PressureSpace pressure, testPressure;
+    func exactPressure = x*x + 2.*y*y + 3.*z*z + x*y + x*z + y*z + 1.;
+    func exactFluxX = 2.*x + y + z;
+    func exactFluxY = x + 4.*y + z;
+    func exactFluxZ = x + y + 6.*z;
+
+    solve MixedPoisson([fluxX, fluxY, fluxZ, pressure],
+                       [testFluxX, testFluxY, testFluxZ, testPressure],
+                       // Use a direct solver to meet the asserted roundoff tolerances.
+                       solver=HaveUMFPACK ? UMFPACK : LU) =
+        int3d(physicalMesh, qfV=qfVp7)(
+            fluxX*testFluxX + fluxY*testFluxY + fluxZ*testFluxZ
+          + pressure*(dx(testFluxX) + dy(testFluxY) + dz(testFluxZ))
+          + (dx(fluxX) + dy(fluxY) + dz(fluxZ))*testPressure)
+      - int3d(physicalMesh, qfV=qfVp7)(12.*testPressure)
+      - int2d(physicalMesh, qforder=6)(
+            exactPressure*(testFluxX*N.x + testFluxY*N.y + testFluxZ*N.z));
+
+    real fluxL2Error = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+        (fluxX-exactFluxX)^2 + (fluxY-exactFluxY)^2 + (fluxZ-exactFluxZ)^2));
+    real pressureL2Error = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+        (pressure-exactPressure)^2));
+    real divergenceL2Error = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+        (dx(fluxX) + dy(fluxY) + dz(fluxZ) - 12.)^2));
+
+    // Normal trace, volume divergence and source all integrate to 12*volume.
+    // Boundary/source checks solved balance; boundary/divergence checks traces.
+    // Relative tolerance 1e-10 is scaled by the nonzero exact source integral.
+    real boundaryFlux = int2d(physicalMesh, qforder=6)(
+        fluxX*N.x + fluxY*N.y + fluxZ*N.z);
+    real volumeDivergence = int3d(physicalMesh, qfV=qfVp7)(
+        dx(fluxX) + dy(fluxY) + dz(fluxZ));
+    real sourceIntegral = int3d(physicalMesh, qfV=qfVp7)(12.);
+    real sourceBalanceError = abs(boundaryFlux-sourceIntegral)/abs(sourceIntegral);
+    real divergenceTheoremError = abs(boundaryFlux-volumeDivergence)/abs(sourceIntegral);
+
+    cout << "RT23d manufactured: tetrahedra=" << physicalMesh.nt
+         << ", mixed DOFs=" << FluxSpace.ndof + PressureSpace.ndof << endl;
+    cout << "L2 errors: flux=" << fluxL2Error << ", pressure=" << pressureL2Error
+         << ", divergence=" << divergenceL2Error << endl;
+    cout << "conservation: boundary=" << boundaryFlux << ", divergence="
+         << volumeDivergence << ", source=" << sourceIntegral
+         << ", source balance=" << sourceBalanceError
+         << ", divergence theorem=" << divergenceTheoremError << endl;
+    assert(fluxL2Error < 1.e-8);
+    assert(pressureL2Error < 1.e-8);
+    assert(divergenceL2Error < 1.e-8);
+    assert(sourceBalanceError < 1.e-10);
+    assert(divergenceTheoremError < 1.e-10);
+    cout << "RT23d manufactured mixed Poisson: PASS" << endl;
+}
+
+// RT23d/P2dc L2 convergence on the unit cube:
+// p=sin(pi*x)sin(pi*y)sin(pi*z), u=grad(p), f=div(u)=-3*pi^2*p.
+// The potential is zero on the entire boundary. The mixed form is
+// (u,v)+(p,div(v))=0, (div(u),q)=(f,q).
+// Degree-seven volume quadrature integrates the polynomial mass matrix exactly
+// and samples the analytic source and analytic errors without FE projection.
+// With h proportional to 1/n, log(eOld/eNew)/log(nNew/nOld) measures each
+// L2 rate, expected to approach 3. Final rates exceed 2.5; each refinement
+// decreases every error. The coarsest grid also measures the preasymptotic regime.
+{
+    verbosity = 0;
+    cout.precision(12);
+    int[int] subdivisions = [2, 3, 4];
+    real[int] fluxErrors(subdivisions.n), pressureErrors(subdivisions.n);
+    real[int] divergenceErrors(subdivisions.n);
+    func exactPressure = sin(pi*x)*sin(pi*y)*sin(pi*z);
+    func exactFluxX = pi*cos(pi*x)*sin(pi*y)*sin(pi*z);
+    func exactFluxY = pi*sin(pi*x)*cos(pi*y)*sin(pi*z);
+    func exactFluxZ = pi*sin(pi*x)*sin(pi*y)*cos(pi*z);
+    func exactDivergence = -3.*pi*pi*exactPressure;
+
+    for (int level = 0; level < subdivisions.n; ++level)
+    {
+        int n = subdivisions[level];
+        mesh3 physicalMesh = cube(n, n, n);
+        fespace FluxSpace(physicalMesh, RT23d);
+        fespace PressureSpace(physicalMesh, P2dc);
+        FluxSpace [fluxX, fluxY, fluxZ], [testFluxX, testFluxY, testFluxZ];
+        PressureSpace pressure, testPressure;
+
+        solve MixedPoisson([fluxX, fluxY, fluxZ, pressure],
+                           [testFluxX, testFluxY, testFluxZ, testPressure],
+                           // Use a direct solver to meet the asserted roundoff tolerances.
+                           solver=HaveUMFPACK ? UMFPACK : LU) =
+            int3d(physicalMesh, qfV=qfVp7)(
+                fluxX*testFluxX + fluxY*testFluxY + fluxZ*testFluxZ
+              + pressure*(dx(testFluxX) + dy(testFluxY) + dz(testFluxZ))
+              + (dx(fluxX) + dy(fluxY) + dz(fluxZ))*testPressure)
+          - int3d(physicalMesh, qfV=qfVp7)(exactDivergence*testPressure);
+
+        fluxErrors[level] = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+            (fluxX-exactFluxX)^2 + (fluxY-exactFluxY)^2 + (fluxZ-exactFluxZ)^2));
+        pressureErrors[level] = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+            (pressure-exactPressure)^2));
+        divergenceErrors[level] = sqrt(int3d(physicalMesh, qfV=qfVp7)(
+            (dx(fluxX) + dy(fluxY) + dz(fluxZ) - exactDivergence)^2));
+
+        cout << "RT23d convergence: n=" << n << ", tetrahedra=" << physicalMesh.nt
+             << ", mixed DOFs=" << FluxSpace.ndof + PressureSpace.ndof
+             << ", flux=" << fluxErrors[level] << ", pressure=" << pressureErrors[level]
+             << ", divergence=" << divergenceErrors[level] << endl;
+
+        if (level > 0)
+        {
+            real logRefinement = log(1.*n/subdivisions[level-1]);
+            real fluxRate = log(fluxErrors[level-1]/fluxErrors[level])/logRefinement;
+            real pressureRate = log(pressureErrors[level-1]/pressureErrors[level])/logRefinement;
+            real divergenceRate = log(divergenceErrors[level-1]/divergenceErrors[level])/logRefinement;
+
+            cout << "rates " << subdivisions[level-1] << " -> " << n
+                 << ": flux=" << fluxRate << ", pressure=" << pressureRate
+                 << ", divergence=" << divergenceRate << endl;
+            assert(fluxErrors[level] < fluxErrors[level-1]);
+            assert(pressureErrors[level] < pressureErrors[level-1]);
+            assert(divergenceErrors[level] < divergenceErrors[level-1]);
+
+            if (level == subdivisions.n-1)
+            {
+                assert(fluxRate > 2.5);
+                assert(pressureRate > 2.5);
+                assert(divergenceRate > 2.5);
+            }
+        }
+    }
+
+    // At n=4, ceilings require relative L2 errors below approximately 1% for
+    // flux, 1.5% for pressure and 1% for divergence, bounding amplitude as well as rate.
+    // Exact norms are pi*sqrt(3/8), sqrt(1/8), 3*pi^2*sqrt(1/8), respectively.
+    int finestLevel = subdivisions.n-1;
+    assert(fluxErrors[finestLevel] < 0.02);
+    assert(pressureErrors[finestLevel] < 0.005);
+    assert(divergenceErrors[finestLevel] < 0.1);
+
+    cout << "RT23d smooth mixed Poisson convergence: PASS" << endl;
+}
