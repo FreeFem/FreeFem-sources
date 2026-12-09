@@ -1,0 +1,219 @@
+// NBPROC 4
+// PARAMS -ns
+
+// ---------------------------------------------------------------------
+//  Poisson 3D parallele : ancienne approche (macro_ddm + PETSc ecrit a la
+//  main) contre approche native (Dmesh3), meme probleme, meme solveur.
+//
+//    -Delta u = f dans ]0,1[^3, u = 0 au bord,
+//    u = sin(pi x) sin(pi y) sin(pi z), f = 3 pi^2 u.
+//
+//  Trois ecritures du meme calcul (blocs MACRO, NATMAT, NATSOLVE plus bas) :
+//    macro    : cube global ; Mat A ; MatCreate(Th, A, P1) (decoupe, recouvrement,
+//               numerotation, Th devient le maillage local) ; varf sur Th ;
+//               set(A, sparams) ; A = vPb ; A^-1 * b
+//    natmat   : cube global ; Dmesh3 DTh = distribute(Th) ; Mat A(Vh) ;
+//               set(A, sparams) ; A = vPb ; A^-1 * b
+//    natsolve : cube global ; distribute ; problem Pb(u, v, sparams) = ... ;
+//               Pb (assemblage + preconditionneur + resolution en un appel)
+//  Les deux decoupes passent par metis avec un recouvrement de 1, mais par
+//  des appels differents : les sous-domaines ne sont pas identiques.
+//
+//  Phases chronometrees (maximum sur les rangs) :
+//    mesh     : cube(n, n, n), sequentiel, sur chaque rang (identique partout) ;
+//    dist     : MatCreate + fespace (macro), distribute + fespace (natifs) ;
+//    assemble : A = vPb + second membre (macro, natmat) ;
+//    setup    : set(A, setup = true), soit KSPSetUp (macro, natmat) ;
+//    solve    : premiere resolution (macro, natmat) ; pour natsolve,
+//               assemble + setup + solve en un seul appel (assemble et
+//               setup valent alors -1) ;
+//    solve2   : seconde resolution, depart nul, preconditionneur reutilise
+//               (natsolve : init = true, la matrice n'est pas reassemblee
+//               mais le second membre l'est).
+//  tTotal = mesh + dist + assemble + setup + solve (hors solve2 et erreur).
+//
+//  Une execution = une ecriture, un solveur, une taille, un nombre de
+//  processus (le pic memoire n'a de sens que dans un processus neuf) :
+//    ff-mpirun -np 4 time_poisson3d_natif_macro.edp -v 0 -ns -impl macro -solver gamg -n 40
+//
+//  Parametres :
+//    -impl    macro | natmat | natsolve                  (defaut natsolve)
+//    -solver  lu   : MUMPS par PETSc
+//             gamg : CG + GAMG                           (defaut gamg)
+//    -n       raffinement du cube                        (defaut 30)
+//    -k       degre des elements, 1 ou 2                 (defaut 1)
+//    -rtol    tolerance relative de CG                   (defaut 1e-8)
+//
+//  Sortie (rang 0, separateur ';') :
+//    RES;impl;solver;n;k;np;ndof;tTotal;tMesh;tDist;tAssemble;tSetup;tSolve;
+//        tSolve2;its;reason;err;picMax;picSum
+//    ndof    : DDL du probleme global ;
+//    its     : iterations (1 pour lu) ; reason : KSPGetConvergedReason
+//              (> 0 : convergence) ; pour natsolve, deduit de its
+//              (1 si its < ksp_max_it, -1 sinon : distributedSolve
+//              previent aussi sur la sortie d'erreur) ;
+//    err     : erreur L2 relative a la solution exacte, identique entre
+//              ecritures a la tolerance pres. Pour macro, le maillage local
+//              recouvre ses voisins : l'integrale est ponderee par la
+//              partition de l'unite A.D, nulle au bord du recouvrement,
+//              dont la somme sur les rangs vaut 1 ;
+//    picMax/Sum : hausse du pic resident (VmHWM) entre le debut du calcul
+//              et la fin de la premiere resolution, max / somme sur les
+//              rangs (Mo). Linux seulement (/proc/self).
+// ---------------------------------------------------------------------
+
+load "PETSc"
+macro dimension()3// EOM
+include "macro_ddm.idp"
+include "getARGV.idp"
+
+verbosity = 0;
+
+string impl   = getARGV("-impl", "natsolve");
+string solver = getARGV("-solver", "gamg");
+int n         = getARGV("-n", 30);
+int k         = getARGV("-k", 1);
+real rtol     = getARGV("-rtol", 1e-8);
+assert(impl == "macro" || impl == "natmat" || impl == "natsolve");
+assert(solver == "lu" || solver == "gamg");
+assert(k == 1 || k == 2);
+
+func uex = sin(pi*x)*sin(pi*y)*sin(pi*z);
+func f   = 3*pi^2*sin(pi*x)*sin(pi*y)*sin(pi*z);
+macro grad(u) [dx(u), dy(u), dz(u)] // EOM
+
+int maxit = 1000;
+string sp = (solver == "lu")
+          ? "-ksp_type preonly -pc_type lu -pc_factor_mat_solver_type mumps"
+          : "-ksp_type cg -pc_type gamg -ksp_rtol " + rtol + " -ksp_max_it " + maxit;
+
+/* Memoire residente (ko) lue dans /proc/self/status ; key = "VmRSS:" ou "VmHWM:". */
+func real procKB(string key) {
+  ifstream fs("/proc/self/status");
+  string w; real val = -1;
+  for (int i = 0; i < 400; ++i) {
+    fs >> w;
+    if (w == key) { fs >> val; break; }
+  }
+  return val;
+}
+/* Remet VmHWM au niveau courant de VmRSS. */
+func int resetPeak() { ofstream g("/proc/self/clear_refs"); g << "5"; return 0; }
+
+real tMesh = 0, tDist = 0, tAsm = -1, tSetup = -1, tSol = 0, tSol2 = 0, tTotal = 0, err = 0;
+real rss0 = 0, hwm = 0;
+int ndof = 0, its = 0, reason = 0;
+real t0, tStart;
+macro TIC() mpiBarrier(mpiCommWorld); t0 = mpiWtime(); // EOM
+macro TOC(v) v = mpiWtime() - t0; // EOM
+/* Fin du calcul mesure : temps total et pic memoire. */
+macro STOP() tTotal = mpiWtime() - tStart; hwm = procKB("VmHWM:"); // EOM
+
+/* ------------------------------------------------------------------ */
+/*  Ancienne approche : macro_ddm + PETSc ecrit a la main              */
+/* ------------------------------------------------------------------ */
+macro MACRO(PK)
+{
+  TIC mesh3 Th = cube(n, n, n); TOC(tMesh)
+  TIC
+  Mat A;
+  MatCreate(Th, A, PK);
+  fespace Vh(Th, PK);
+  TOC(tDist)
+  Vh u;
+  varf vPb(u, v) = int3d(Th)(grad(u)'*grad(v)) + int3d(Th)(f*v) + on(1, 2, 3, 4, 5, 6, u = 0);
+  set(A, sparams = sp);
+  TIC
+  A = vPb(Vh, Vh);
+  real[int] b = vPb(0, Vh);
+  TOC(tAsm)
+  TIC set(A, setup = true); TOC(tSetup)
+  TIC u[] = A^-1 * b; TOC(tSol)
+  STOP
+  its = KSPGetIterationNumber(A);
+  reason = KSPGetConvergedReason(A);
+  Vh chi;
+  chi[] = A.D;
+  real[int] le = [int3d(Th)(chi*square(u - uex)), int3d(Th)(chi*square(uex))], ge(2);
+  mpiAllReduce(le, ge, mpiCommWorld, mpiSUM);
+  err = sqrt(ge[0]/ge[1]);
+  real[int] w(b.n);
+  w = 0;
+  TIC w = A^-1 * b; TOC(tSol2)
+}// EOM
+
+/* ------------------------------------------------------------------ */
+/*  Approche native, Mat PETSc explicite                               */
+/* ------------------------------------------------------------------ */
+macro NATMAT(PK)
+{
+  TIC mesh3 Th = cube(n, n, n); TOC(tMesh)
+  TIC
+  Dmesh3 DTh = distribute(Th, overlap = 1, partmethod = "metis");
+  fespace Vh(DTh, PK);
+  TOC(tDist)
+  Vh u;
+  varf vPb(u, v) = int3d(DTh)(grad(u)'*grad(v)) + int3d(DTh)(f*v) + on(1, 2, 3, 4, 5, 6, u = 0);
+  Mat A(Vh);
+  set(A, sparams = sp);
+  TIC
+  A = vPb(Vh, Vh);
+  real[int] b = vPb(0, Vh);
+  TOC(tAsm)
+  TIC set(A, setup = true); TOC(tSetup)
+  TIC u[] = A^-1 * b; TOC(tSol)
+  STOP
+  its = KSPGetIterationNumber(A);
+  reason = KSPGetConvergedReason(A);
+  err = sqrt(int3d(DTh)(square(u - uex))/int3d(DTh)(square(uex)));
+  real[int] w(b.n);
+  w = 0;
+  TIC w = A^-1 * b; TOC(tSol2)
+}// EOM
+
+/* ------------------------------------------------------------------ */
+/*  Approche native, problem sur l'espace distribue                    */
+/* ------------------------------------------------------------------ */
+macro NATSOLVE(PK)
+{
+  TIC mesh3 Th = cube(n, n, n); TOC(tMesh)
+  TIC
+  Dmesh3 DTh = distribute(Th, overlap = 1, partmethod = "metis");
+  fespace Vh(DTh, PK);
+  TOC(tDist)
+  Vh u, v;
+  bool reuse = false;
+  problem Pb(u, v, sparams = sp, init = reuse, getnbiteration = its)
+    = int3d(DTh)(grad(u)'*grad(v)) - int3d(DTh)(f*v) + on(1, 2, 3, 4, 5, 6, u = 0);
+  TIC Pb; TOC(tSol)
+  STOP
+  reason = (its >= 0 && its < maxit) ? 1 : -1;
+  err = sqrt(int3d(DTh)(square(u - uex))/int3d(DTh)(square(uex)));
+  reuse = true;
+  u = 0;
+  TIC Pb; TOC(tSol2)
+}// EOM
+
+/* DDL globaux, hors mesure */
+{
+  mesh3 Tg = cube(n, n, n);
+  if (k == 1) { fespace Wg(Tg, P1); ndof = Wg.ndof; }
+  else        { fespace Wg(Tg, P2); ndof = Wg.ndof; }
+}
+
+mpiBarrier(mpiCommWorld);
+resetPeak();
+rss0 = procKB("VmRSS:");
+tStart = mpiWtime();
+if (impl == "macro")      { if (k == 1) MACRO(P1)    else MACRO(P2) }
+else if (impl == "natmat") { if (k == 1) NATMAT(P1)   else NATMAT(P2) }
+else                       { if (k == 1) NATSOLVE(P1) else NATSOLVE(P2) }
+
+real[int] loc = [tTotal, tMesh, tDist, tAsm, tSetup, tSol, tSol2, (hwm - rss0)/1024.], glo(8);
+mpiAllReduce(loc, glo, mpiCommWorld, mpiMAX);
+real pic = (hwm - rss0)/1024., picSum = 0;
+mpiAllReduce(pic, picSum, mpiCommWorld, mpiSUM);
+if (mpirank == 0)
+  cout << "RES;" << impl << ";" << solver << ";" << n << ";" << k << ";" << mpisize << ";" << ndof << ";"
+       << glo[0] << ";" << glo[1] << ";" << glo[2] << ";" << glo[3] << ";" << glo[4] << ";" << glo[5] << ";"
+       << glo[6] << ";" << its << ";" << reason << ";" << err << ";" << glo[7] << ";" << picSum << endl;

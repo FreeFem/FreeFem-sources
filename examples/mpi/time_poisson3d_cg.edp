@@ -1,0 +1,131 @@
+// NBPROC 4
+// PARAMS -ns
+
+// ---------------------------------------------------------------------
+//  Mesure des temps : Poisson 3D distribue, solveur direct contre CG.
+//
+//    -Delta u = f dans ]0,1[^3, u = 0 au bord,
+//    u = sin(pi x) sin(pi y) sin(pi z), f = 3 pi^2 u.
+//
+//  Complete time_poisson3d.edp. Le probleme est SPD : les solveurs
+//  iteratifs utilisent CG, avec un preconditionneur symetrique. La
+//  construction du preconditionneur (setup) et la resolution (solve) sont
+//  chronometrees separement, et on releve le nombre d'iterations.
+//
+//  Phases chronometrees :
+//    mesh     : cube(n, n, n), sequentiel, sur chaque rang ;
+//    dist     : distribute + espace EF ;
+//    assemble : assemblage de la matrice et du second membre ;
+//    setup    : set(A, sparams = ..., setup = true), soit KSPSetUp :
+//               factorisation (lu), hierarchie AMG (gamg), valeurs
+//               propres locales + probleme grossier (geneo) ;
+//    solve    : u[] = A^-1 * b, premiere resolution. PETSc peut y finir
+//               une partie du setup (sous-solveurs de GenEO construits a la
+//               premiere application) ;
+//    solve2   : seconde resolution du meme systeme, depart nul : cout d'une
+//               resolution quand le preconditionneur est reutilise.
+//
+//  Une execution = un solveur, une taille, un nombre de processus :
+//    ff-mpirun -np 4 time_poisson3d_cg.edp -v 0 -ns -solver gamg -n 40
+//
+//  Parametres :
+//    -solver  lu    : MUMPS par PETSc (reference directe)
+//             gamg  : CG + GAMG (AMG lisse de PETSc, reglages par defaut)
+//             geneo : CG + GenEO (PCHPDDM), version symetrique :
+//                     ASM basic, correction grossiere balanced, Cholesky
+//                     local                              (defaut gamg)
+//    -n       raffinement du cube                        (defaut 30)
+//    -k       degre des elements, 1 ou 2                 (defaut 1)
+//    -ov      recouvrement de distribute                 (defaut 1)
+//    -rtol    tolerance relative de CG                   (defaut 1e-8)
+//    -nev     vecteurs propres par sous-domaine (geneo)  (defaut 10)
+//
+//  Sortie (rang 0, separateur ';') :
+//    RES;solver;n;k;np;ndof;tTotal;tMesh;tDist;tAssemble;tSetup;tSolve;tSolve2;its;reason;err
+//    temps en secondes, maximum sur les rangs (tTotal ne compte pas
+//    tSolve2) ; ndof : DDL du probleme
+//    global ; its, reason : KSPGetIterationNumber, KSPGetConvergedReason
+//    (reason > 0 : convergence ; lu donne its = 1) ; err : erreur L2
+//    relative a la solution exacte (identique entre solveurs a la
+//    tolerance pres, sinon la resolution est fausse).
+// ---------------------------------------------------------------------
+
+load "PETSc"
+include "getARGV.idp"
+
+verbosity = 0;
+
+string solver = getARGV("-solver", "gamg");
+int n         = getARGV("-n", 30);
+int k         = getARGV("-k", 1);
+int ov        = getARGV("-ov", 1);
+real rtol     = getARGV("-rtol", 1e-8);
+int nev       = getARGV("-nev", 10);
+assert(solver == "lu" || solver == "gamg" || solver == "geneo");
+assert(k == 1 || k == 2);
+
+func uex = sin(pi*x)*sin(pi*y)*sin(pi*z);
+func f   = 3*pi^2*sin(pi*x)*sin(pi*y)*sin(pi*z);
+macro grad(u) [dx(u), dy(u), dz(u)] // EOM
+
+string cg = "-ksp_type cg -ksp_rtol " + rtol + " -ksp_max_it 1000";
+string sp;
+if (solver == "lu")
+  sp = "-ksp_type preonly -pc_type lu -pc_factor_mat_solver_type mumps";
+else if (solver == "gamg")
+  sp = cg + " -pc_type gamg";
+else
+  sp = cg + " -pc_type hpddm -pc_hpddm_define_subdomains -pc_hpddm_has_neumann"
+     + " -pc_hpddm_levels_1_pc_asm_type basic -pc_hpddm_coarse_correction balanced"
+     + " -pc_hpddm_levels_1_sub_pc_type cholesky -pc_hpddm_levels_1_eps_nev " + nev
+     + " -pc_hpddm_coarse_pc_type cholesky";
+
+real tMesh = 0, tDist = 0, tAsm = 0, tSetup = 0, tSol = 0, tSol2 = 0, err = 0;
+int ndof = 0, its = 0, reason = 0;
+real t0, tStart, tTotal = 0;
+macro TIC() mpiBarrier(mpiCommWorld); t0 = mpiWtime(); // EOM
+macro TOC(v) v = mpiWtime() - t0; // EOM
+
+macro RUN(PK)
+{
+  TIC mesh3 Th = cube(n, n, n); TOC(tMesh)
+  TIC
+  Dmesh3 DTh = distribute(Th, overlap = ov, partmethod = "metis");
+  fespace Vh(DTh, PK);
+  TOC(tDist)
+  Vh u, v;
+  varf vPb(u, v) = int3d(DTh)(grad(u)'*grad(v)) + int3d(DTh)(f*v) + on(1, 2, 3, 4, 5, 6, u = 0);
+  /* sparams AVANT l'assemblage : avec Mat A = vPb(Vh, Vh) suivi de set,
+     PCHPDDM ne recoit pas la matrice de Neumann et retombe sans le dire
+     sur un bloc-Jacobi a un niveau (constate avec -ksp_view). */
+  Mat A(Vh);
+  set(A, sparams = sp);
+  TIC
+  A = vPb(Vh, Vh);
+  real[int] b = vPb(0, Vh);
+  TOC(tAsm)
+  TIC set(A, setup = true); TOC(tSetup)
+  TIC u[] = A^-1 * b; TOC(tSol)
+  its = KSPGetIterationNumber(A);
+  reason = KSPGetConvergedReason(A);
+  err = sqrt(int3d(DTh)(square(u - uex))/int3d(DTh)(square(uex)));
+  /* DDL globaux : ceux du maillage global, sans les doublons du recouvrement */
+  fespace Wh(Th, PK);
+  ndof = Wh.ndof;
+  tTotal = mpiWtime() - tStart;
+  real[int] w(b.n);
+  w = 0;
+  TIC w = A^-1 * b; TOC(tSol2)
+  assert(KSPGetIterationNumber(A) == its);
+}// EOM
+
+mpiBarrier(mpiCommWorld);
+tStart = mpiWtime();
+if (k == 1) RUN(P1) else RUN(P2)
+
+real[int] loc = [tTotal, tMesh, tDist, tAsm, tSetup, tSol, tSol2], glo(7);
+mpiAllReduce(loc, glo, mpiCommWorld, mpiMAX);
+if (mpirank == 0)
+  cout << "RES;" << solver << ";" << n << ";" << k << ";" << mpisize << ";" << ndof << ";"
+       << glo[0] << ";" << glo[1] << ";" << glo[2] << ";" << glo[3] << ";" << glo[4] << ";" << glo[5] << ";" << glo[6] << ";"
+       << its << ";" << reason << ";" << err << endl;

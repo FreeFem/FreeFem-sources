@@ -506,6 +506,8 @@ namespace PETSc {
     Matrice_Creuse<double>*, int, PetscBool, bool,
     Matrice_Creuse<upscaled_type<PetscScalar>>*);
 
+  template<class Type> void replaceShell(Type* ptA, Type* ptB);
+
   // Shell of a distributed Mat from raw distributed data (intersections, D, comm)
   inline void buildShellFromData(Dmat& B, const KN<KN<long>>* inter, const KN<double>* Ddof, pcommworld comm,
                                  int ndof, bool sym, MPI_Comm* ucomm, PetscInt bs = 1) {
@@ -538,26 +540,61 @@ namespace PETSc {
     B._dmesh = &V.DTh();
   }
 
-
   template<class MMesh>
-  void checkMatMatchesDfes(Dmat& B, const DGFESpace<MMesh>& V, int ndof) {
-    int bad = 0;
+  int checkMatMatchesDfes(Dmat& B, const DGFESpace<MMesh>& V, int ndof) {
+    int st = 0;
     pcommworld comm = V.DTh().comm;
     if (B._petsc) {
       MPI_Comm mc = PetscObjectComm((PetscObject)B._petsc);   // copie interne PETSc : CONGRUENT
       int r;
       MPI_Comm_compare(mc, *static_cast<MPI_Comm*>(comm), &r);
-      if (r != MPI_IDENT && r != MPI_CONGRUENT) bad = 2;
+      if (r != MPI_IDENT && r != MPI_CONGRUENT) st = 3;
     }
-    if (!bad && B._A->getDof() != ndof) bad = 1;
-    if (B._dmesh && B._dmesh != &V.DTh()) bad = 3;
-    bad = agreeOnStatus(bad, comm);
-    if (bad == 3)
-      distributedError(comm, "A = varf(Udh, Udh): the Mat was built before the last distribute; use Mat B(Udh); A = B; and call set(A, ...) again");
-    if (bad == 2)
+    if (!st && B._dmesh && B._dmesh != &V.DTh()) st = 1;
+    if (!st && B._A->getDof() != ndof) st = 2;
+    
+    st = agreeOnStatus(st, comm);
+    if (st == 3)
       distributedError(comm, "A = varf(Udh, Udh): the Mat was built on another communicator than the distributed mesh of Udh; use Mat A(Udh)");
-    if (bad == 1)
+    if (st == 2)
       distributedError(comm, "A = varf(Udh, Udh): the Mat was built for another fespace (local size differs); use Mat A(Udh)");
+    return st;
+  }
+  
+  inline std::string settingsLostOnRebuild(const Dmat& B) {
+    std::string lost;
+    if (B._ksp) {
+      const char* p = nullptr;
+      KSPGetOptionsPrefix(B._ksp, &p);
+      if (p && *p) lost += std::string(" prefix \"") + p + "\"";
+      PC pc;
+      PetscBool split = PETSC_FALSE, mg = PETSC_FALSE;
+      KSPGetPC(B._ksp, &pc);
+      PetscObjectTypeCompare((PetscObject)pc, PCFIELDSPLIT, &split);
+      PetscObjectTypeCompare((PetscObject)pc, PCMG, &mg);
+      if (split) lost += " fields/names";
+      if (mg) lost += " multigrid levels";
+    }
+    if (B._petsc) {
+      MatNullSpace ns = nullptr, nns = nullptr;
+      MatGetNullSpace(B._petsc, &ns);
+      MatGetNearNullSpace(B._petsc, &nns);
+      if (ns || nns) lost += " nullspace";
+    }
+    return lost;
+  }
+
+  template<class MMesh>
+  void rebuildShellFromDfes(Dmat& B, const DGFESpace<MMesh>& V, int ndof, bool sym) {
+    PetscInt bs = 1;
+    if (B._petsc) MatGetBlockSize(B._petsc, &bs);
+    const std::string lost = settingsLostOnRebuild(B);   // avant replaceShell : lit l'ancien KSP
+    Dmat tmp;
+    buildShellFromDfes(tmp, V, ndof, sym, nullptr, bs);   // bs incompatible : erreur collective existante
+    replaceShell(&B, &tmp);                               // tmp ressort vide
+    if (!lost.empty() && commRank(V.DTh().comm) == 0)
+      cerr << "Warning: A = varf(Udh, Udh): Mat rebuilt for the new distributed mesh;"
+           << lost << " given to set(A, ...) lost: call set(A, ...) again" << endl;
   }
 
   template<class MMesh, class fes1>
@@ -566,7 +603,11 @@ namespace PETSc {
     GFESpace<MMesh>* fes = **pUh;
     ffassert(fes);
     const DGFESpace<MMesh>& V = dist(*fes);
-    if (B._A) { checkMatMatchesDfes<MMesh>(B, V, ndof); return; }
+    if (B._A) { 
+      if (checkMatMatchesDfes<MMesh>(B, V, ndof) == 1)
+        rebuildShellFromDfes<MMesh>(B,V,ndof, ds.sym);
+      return;
+      }
     buildShellFromDfes(B, V, ndof, ds.sym, static_cast<MPI_Comm*>(ds.commworld));
   }
 
@@ -1344,51 +1385,58 @@ namespace PETSc {
         PetscStrcmp(type, MATNEST, &isType);
       }
       if (!isType) {
-        Mat backup = ptA->_petsc;
-        if (ptA->_petsc) {
-          MatGetType(ptA->_petsc, &type);
-          PetscStrcmp(type, MATNEST, &isType);
-          if (isType) {
-            delete [] reinterpret_cast<HPDDM::Subdomain<PetscScalar>**>(ptA->_exchange);
-            ptA->_exchange = nullptr;
-          }
-        }
-        ptA->_petsc = nullptr;
-        ptA->dtor( );
-        ptA->_petsc = backup;
-        PetscMPIInt flag;
-        if (ptA->_petsc)
-          MPI_Comm_compare(PetscObjectComm((PetscObject)ptA->_petsc),
-                           PetscObjectComm((PetscObject)ptB->_petsc), &flag);
-        KSPDestroy(&ptB->_ksp); // before MatHeaderReplace: KSP holds ref on the Mat
-        if (!ptA->_petsc || (flag != MPI_CONGRUENT && flag != MPI_IDENT)) {
-          MatDestroy(&ptA->_petsc);
-          if (ptB->_petsc) {
-            PetscBool assembled;
-            MatAssembled(ptB->_petsc, &assembled);
-            MatDuplicate(ptB->_petsc, assembled ? MAT_COPY_VALUES : MAT_DO_NOT_COPY_VALUES, &ptA->_petsc);
-            MatShellSetOperation(ptB->_petsc, MATOP_DESTROY, NULL);
-            MatDestroy(&ptB->_petsc);
-          }
-        } else
-          MatHeaderReplace(ptA->_petsc, &ptB->_petsc);
-        ptA->_A = ptB->_A;
-        ptB->_A = nullptr;
-        ptA->_num = ptB->_num;
-        ptA->_cnum = ptB->_cnum;
-        ptA->_first = ptB->_first;
-        ptA->_cfirst = ptB->_cfirst;
-        ptA->_last = ptB->_last;
-        ptA->_clast = ptB->_clast;
-        ptB->_num = nullptr;
-        ptA->_exchange = ptB->_exchange;
-        ptB->_exchange = nullptr;
-        ptA->_D = ptB->_D;
-        ptB->_D = nullptr;
-        ptA->_dmesh = ptB->_dmesh;
-        ptB->_dmesh = nullptr;
+        replaceShell(ptA, ptB);
       }
     }
+  }
+
+  template< class Type >
+  void replaceShell(Type* ptA, Type* ptB) {
+    MatType type;
+    PetscBool isType = PETSC_FALSE;
+    Mat backup = ptA->_petsc;
+    if (ptA->_petsc) {
+      MatGetType(ptA->_petsc, &type);
+      PetscStrcmp(type, MATNEST, &isType);
+      if (isType) {
+        delete [] reinterpret_cast<HPDDM::Subdomain<PetscScalar>**>(ptA->_exchange);
+        ptA->_exchange = nullptr;
+      }
+    }
+    ptA->_petsc = nullptr;
+    ptA->dtor( );
+    ptA->_petsc = backup;
+    PetscMPIInt flag;
+    if (ptA->_petsc)
+      MPI_Comm_compare(PetscObjectComm((PetscObject)ptA->_petsc),
+                        PetscObjectComm((PetscObject)ptB->_petsc), &flag);
+    KSPDestroy(&ptB->_ksp); // before MatHeaderReplace: KSP holds ref on the Mat
+    if (!ptA->_petsc || (flag != MPI_CONGRUENT && flag != MPI_IDENT)) {
+      MatDestroy(&ptA->_petsc);
+      if (ptB->_petsc) {
+        PetscBool assembled;
+        MatAssembled(ptB->_petsc, &assembled);
+        MatDuplicate(ptB->_petsc, assembled ? MAT_COPY_VALUES : MAT_DO_NOT_COPY_VALUES, &ptA->_petsc);
+        MatShellSetOperation(ptB->_petsc, MATOP_DESTROY, NULL);
+        MatDestroy(&ptB->_petsc);
+      }
+    } else
+      MatHeaderReplace(ptA->_petsc, &ptB->_petsc);
+    ptA->_A = ptB->_A;
+    ptB->_A = nullptr;
+    ptA->_num = ptB->_num;
+    ptA->_cnum = ptB->_cnum;
+    ptA->_first = ptB->_first;
+    ptA->_cfirst = ptB->_cfirst;
+    ptA->_last = ptB->_last;
+    ptA->_clast = ptB->_clast;
+    ptB->_num = nullptr;
+    ptA->_exchange = ptB->_exchange;
+    ptB->_exchange = nullptr;
+    ptA->_D = ptB->_D;
+    ptB->_D = nullptr;
+    ptA->_dmesh = ptB->_dmesh;
+    ptB->_dmesh = nullptr;
   }
   template< class Type >
   AnyType changeOperator< Type >::changeOperator_Op::operator( )(Stack stack) const {

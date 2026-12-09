@@ -20,8 +20,8 @@
 //       fields= de mauvaise taille refuse
 //   Mat (en dernier : les sparams de set() restent dans la base globale)
 //   S9  set avant la varf (GenEO), A = B
-//   S10 Mat construite avant distribute : refusee meme a partition
-//       identique, parade A = B
+//   S10 Mat construite avant distribute : reconstruite automatiquement,
+//       meme a partition identique ; l'ancienne parade A = B marche encore
 //
 //  Lancer :
 //    ff-mpirun -np 4 test_distributedSolver.edp -ns -cl_ksp_max_it 3
@@ -218,15 +218,24 @@ w[] = R^-1 * rhs;
   CHECK("S9 A = B                    ", e < 1e-6, "erreur " << e)
 }
 
-// S10 : une Mat ne survit pas a son maillage distribue
+// S10 : une Mat construite pour un maillage distribue anterieur est reconstruite
 {
   Mat A(Uh);
   A = vLap(Uh, Uh);
   DTh = distribute(Th0, overlap = 1, partmethod = "metis", keepGlobal = true);
   u = 0; w = 0;   // u[] garde l'ancienne taille jusqu'a la prochaine affectation
-  int refused = 0;
-  try { A = vLap(Uh, Uh); } catch (...) { refused = 1; }
-  REFUSED("S10 Mat perimee             ", refused)
+  A = vLap(Uh, Uh);                  // reconstruction automatique
+  real[int] q0 = vLap(0, Uh);
+  u[] = A^-1 * q0;
+  {
+    Mat C0(Uh);
+    set(C0, sparams = "-lu_ksp_type preonly -lu_pc_type lu", prefix = "lu_");
+    C0 = vLap(Uh, Uh);
+    w[] = C0^-1 * q0;
+  }
+  e = relErr(u[], w[]);
+  CHECK("S10 reconstruction auto     ", e < 1e-6, "erreur " << e)
+  u = 0; w = 0;
   Mat B(Uh);
   A = B;
   A = vLap(Uh, Uh);
@@ -241,7 +250,16 @@ w[] = R^-1 * rhs;
   // meme partition, tailles locales egales : seule l'identite du maillage,
   // transmise a A par A = B, permet la detection
   DTh = distribute(Th0, overlap = 1, partmethod = "metis", keepGlobal = true);
-  refused = 0;
-  try { A = vLap(Uh, Uh); } catch (...) { refused = 1; }
-  REFUSED("S10 meme partition          ", refused)
+  u = 0; w = 0;
+  A = vLap(Uh, Uh);                  // meme partition : detectee par l'identite du maillage
+  q0 = vLap(0, Uh);
+  u[] = A^-1 * q0;
+  {
+    Mat C0(Uh);
+    set(C0, sparams = "-lu_ksp_type preonly -lu_pc_type lu", prefix = "lu_");
+    C0 = vLap(Uh, Uh);
+    w[] = C0^-1 * q0;
+  }
+  e = relErr(u[], w[]);
+  CHECK("S10 meme partition, reconstr.", e < 1e-6, "erreur " << e)
 }
