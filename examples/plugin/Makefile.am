@@ -77,7 +77,10 @@ TESTS_OTHER = APk-AdaptEpsDeltaPk.edp \
 	ppm2rnm.edp \
 	provadxw.edp \
 	ref.edp \
+	RT13d-tests.edp \
 	RT2-ff.edp \
+	RT23d.edp \
+	RT23d-tests.edp \
 	SaveHB_sample_z.edp \
 	SaveHB_sample.edp \
 	shell.edp \
