@@ -2041,20 +2041,11 @@ IFMACRO(!ThName#NestedIn#ThNew)
         if(ThNew.nt) boundingbox(ThNew, tmp);
         else tmp = 1.0e+30;
         bb(2 * dimension:4 * dimension - 1) = tmp;
-        bb(0) -= max(ThName.hmax, ThNew.hmax);
-        bb(1) += max(ThName.hmax, ThNew.hmax);
-        bb(2) -= max(ThName.hmax, ThNew.hmax);
-        bb(3) += max(ThName.hmax, ThNew.hmax);
-        bb(4) -= max(ThName.hmax, ThNew.hmax);
-        bb(5) += max(ThName.hmax, ThNew.hmax);
-        bb(6) -= max(ThName.hmax, ThNew.hmax);
-        bb(7) += max(ThName.hmax, ThNew.hmax);
-IFMACRO(dimension,3)
-        bb(8) -= max(ThName.hmax, ThNew.hmax);
-        bb(9) += max(ThName.hmax, ThNew.hmax);
-        bb(10) -= max(ThName.hmax, ThNew.hmax);
-        bb(11) += max(ThName.hmax, ThNew.hmax);
-ENDIFMACRO
+        real padding = max(ThName.hmax, ThNew.hmax);
+        for(int i = 0; i < 2 * dimension; ++i) {
+            bb[2 * i] -= padding;
+            bb[2 * i + 1] += padding;
+        }
     }
     int size = mpiSize(ThName#Comm);
     real[int] bbAll(4 * dimension * size);
@@ -2099,7 +2090,7 @@ ENDIFMACRO
             rankSend[rankSend.n - 1] = i;
         }
     }
-    real[int] D, backupRegion(ThName.nt);
+    real[int] D;
     VhLocalOldPrivate<PetscScalar> def(scaledU);
 IFMACRO(!transfer#Q)
     PartitionCreate(ThName, D, Pk)
@@ -2115,14 +2106,7 @@ IFMACRO(transfer#Q)
 ENDIFMACRO
     for[i, value : D] scaledU[][i] *= value;
     fespace PhPartPrivate(ThName, P0);
-    if(PhPartPrivate.ndof) {
-        PhPartPrivate backup = region;
-        backupRegion = backup[];
-        int[int] newRegion(ThName.nt);
-        int rank = mpiRank(ThName#Comm);
-        for[i, value : privateDmesh#ThName#khiDef[1]] newRegion[i] = abs(value - rank) < 1.0e-2;
-        ThName = change(ThName, fregion = newRegion[nuTriangle]);
-    }
+    int rank = mpiRank(ThName#Comm);
     meshN[int] recvTh(rankRecv.n);
     meshN[int] sendTh(rankSend.n);
     PetscScalar[int][int] exchangeU(rankSend.n + rankRecv.n);
@@ -2131,7 +2115,7 @@ ENDIFMACRO
     mpiRequest[int] rqRecvTh(rankRecv.n);
     mpiRequest[int] rqRecvU(rankRecv.n);
     for[i, value : rankRecv]
-        Irecv(processor(value, rqRecvTh[i]), recvTh[i]);
+        Irecv(processor(value, ThName#Comm, rqRecvTh[i]), recvTh[i]);
     for[i, value : rankSend] {
         if(PhPartPrivate.ndof) {
             PhPartPrivate part;
@@ -2151,17 +2135,18 @@ IFMACRO(dimension,3)
 ENDIFMACRO
             if(part[].linfty > 1.0e-2) {
                 int[int] n2o;
-                sendTh[i] = trunc(ThName, part > 1.0e-2, new2old = n2o);
+                sendTh[i] = trunc(ThName, part > 1.0e-2, new2old = n2o,
+                                  fregion = int(abs(privateDmesh#ThName#khiDef[1][n2o[nuTriangle]] - rank) < 1.0e-2));
                 fespace VhRestrictionPrivate(sendTh[i], Pk);
                 int[int] map = restrict(VhRestrictionPrivate, VhLocalOldPrivate, n2o);
                 exchangeU[rankRecv.n + i].resize(VhRestrictionPrivate.ndof);
                 exchangeU[rankRecv.n + i] = scaledU[](map);
-                Isend(processor(value, rqSendTh[i]), sendTh[i]);
-                Isend(processor(value, rqSendU[i]), exchangeU[rankRecv.n + i]);
+                Isend(processor(value, ThName#Comm, rqSendTh[i]), sendTh[i]);
+                Isend(processor(value, ThName#Comm, rqSendU[i]), exchangeU[rankRecv.n + i]);
             }
         }
         if(exchangeU[rankRecv.n + i].n == 0)
-            Isend(processor(value, rqSendTh[i]), sendTh[i]);
+            Isend(processor(value, ThName#Comm, rqSendTh[i]), sendTh[i]);
     }
     meshN gluedExchange;
     {
@@ -2172,11 +2157,17 @@ ENDIFMACRO
             if(recvTh[index].nt) {
                 fespace VhRestrictionPrivate(recvTh[index], Pk);
                 exchangeU[index].resize(VhRestrictionPrivate.ndof);
-                Irecv(processor(rankRecv[index], rqRecvU[index]), exchangeU[index]);
+                Irecv(processor(rankRecv[index], ThName#Comm, rqRecvU[index]), exchangeU[index]);
+            }
+        }
+        /* glue in process order so the triangulation is independent of message arrival */
+        for(int index = 0; index < rankRecv.n; ++index) {
+            if(recvTh[index].nt) {
                 fespace PhRestrictionPrivate(recvTh[index], P0);
                 PhRestrictionPrivate ind = region;
-                if(abs(ind[].max - 1.0) < 1.0e-2) {
-                    toGlue[j] = trunc(recvTh[index], ind > 1.0e-2);
+                if(ind[].max > 1.0e-2) {
+                    if(ind[].min > 1.0e-2) toGlue[j] = recvTh[index];
+                    else toGlue[j] = trunc(recvTh[index], ind > 1.0e-2);
                     ++j;
                 }
             }
@@ -2184,8 +2175,6 @@ ENDIFMACRO
         toGlue.resize(j);
         gluedExchange = gluemesh(toGlue);
     }
-    meshN interpolateExchange;
-    fespace PhExchangePrivate(gluedExchange, P0);
     fespace VhExchangePrivate(gluedExchange, Pk);
     VhExchangePrivate<PetscScalar> def(uExchange);
     if(VhExchangePrivate.ndof) uExchange[] = 0.0;
@@ -2194,9 +2183,9 @@ ENDIFMACRO
         if(index != mpiUndefined) {
             if(recvTh[index].nt) {
                 fespace VhRestrictionPrivate(recvTh[index], Pk);
-                VhRestrictionPrivate<PetscScalar> def(uLocal);
-                uLocal[] = exchangeU[index];
-                matrix R = interpolate(VhExchangePrivate, VhRestrictionPrivate, inside = 1);
+                /* each received patch is a subset of the glued source mesh:
+                   search at patch unknowns and transpose the resulting restriction */
+                matrix R = interpolate(VhRestrictionPrivate, VhExchangePrivate, inside = 1, t = 1);
                 int[int] I, J;
                 real[int] C;
                 [I, J, C] = R;
@@ -2220,7 +2209,6 @@ IFMACRO(transfer#Q)
         constructor(P, uANew, uA, locPetscScalar, numbering = empty);
     }
 ENDIFMACRO
-    if(ThName.nt) ThName = change(ThName, fregion = backupRegion[nuTriangle]);
     mpiWaitAll(rqSendTh);
     mpiWaitAll(rqSendU);
 ENDIFMACRO
