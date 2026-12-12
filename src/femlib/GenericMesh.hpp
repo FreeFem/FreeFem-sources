@@ -1836,8 +1836,14 @@ DataFENodeDF GenericMesh<T,B,V>::BuildDFNumbering(int ndfon[NbTypeItemElement],i
 		for(int j=0;j<m;)
 		  {
 		      int i0=j++,i1=j++;
-		      if(keys[i1]<keys[i0]) swap( keys[i0],keys[i1]);
-                      if(keys[i0]< keys[i1] ) // not equal ... Add nov. 2014
+		      // every link must increase strictly, including where periodic faces meet
+		      for (int i = i0; i <= i1; ++i)
+		        while (auto parent = equi.find(keys[i])) {
+		          ffassert(keys[i] < parent->v);
+		          keys[i] = parent->v;
+		        }
+		      if(keys[i1]<keys[i0]) swap(keys[i0],keys[i1]);
+		      if(keys[i0]<keys[i1])
 		        equi.add(keys[i0],keys[i1]);
 		  }
 
