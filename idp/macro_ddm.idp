@@ -136,21 +136,101 @@ IFMACRO(!privateCreateMat)
     intersection[0].resize(0);
     PhGlobalPrivate supp;
     VhGlobalPrivate suppSmooth;
+IFMACRO(privateDmesh#Periodic)
+    int[int] periodicLabels = (privateDmesh#Periodic')[0];
+    func matrix buildTraceLinks() {
+        int n = VhGlobalPrivate.ndofK;
+        matrix links(VhGlobalPrivate.ndof, VhGlobalPrivate.ndof);
+        for[q, lab : periodicLabels] {
+            matrix facets(globalName.nv, globalName.nbe), cells(globalName.nt, globalName.nv);
+            int[int] onTrace(globalName.nv), touched(globalName.nt), common(globalName.nt);
+            for(int f = 0; f < globalName.nbe; ++f)
+                if(globalName.be(f).label == lab)
+                    for(int j = 0; j < n-1; ++j) {
+                        int v = globalName.be(f)[j];
+                        onTrace[v] = 1;
+                        facets(v,f) = 1;
+                    }
+            for(int k = 0; k < globalName.nt; ++k)
+                for(int j = 0; j < n; ++j) {
+                    int v = globalName[k][j];
+                    if(onTrace[v]) { cells(k,v) = 1; ++touched[k]; }
+                }
+            /* count how many trace vertices of each cell lie on one physical facet */
+            matrix incidence = cells * facets;
+            for[k, f, count : incidence] common[k] = max(common[k], int(count));
+            /* an active vertex on that facet already selects both periodic copies,
+               other active vertices must retain the stars of the touched trace nodes */
+            for[k, count : touched] if(count)
+                for(int i = 0; i < n; ++i)
+                    if(common[k] < count || !onTrace[int(globalName[k][i])])
+                        for(int j = 0; j < n; ++j)
+                            if(i != j && onTrace[int(globalName[k][j])])
+                                links(VhGlobalPrivate(k,i), VhGlobalPrivate(k,j)) = 1;
+        }
+        return links;
+    }
+    matrix traceLinks = buildTraceLinks();
+    VhGlobalPrivate owner;
+    if(trueRestrict) {
+        owner[] = -1;
+        int nodes = VhGlobalPrivate.ndofK;
+        for(int k = 0; k < globalName.nt; ++k)
+            for(int j = 0; j < nodes; ++j) {
+                int dof = VhGlobalPrivate(k,j);
+                owner[][dof] = max(owner[][dof], part[][k]);
+            }
+    }
+    /* restricted weights enter at the first layer, before completing the periodic trace */
+    bool prune = false;
+    VhGlobalPrivate naturalWeight;
+    NewMacro privateLayers(p, seed, layers, weights) {
+        VhGlobalPrivate active;
+        if(trueRestrict && removeZeros) {
+            for[dof, value : active[]] value = owner[][dof] == p;
+            /* a thin partition can own a cell without owning any of its nodes */
+            PhGlobalPrivate missing = seed * (active < 1.e-6);
+            if(missing[].max > 0) {
+                VhGlobalPrivate keep;
+                AddLayers(VhGlobalPrivate, missing[], 1, keep[]);
+                active = max(active, keep);
+            }
+            if(overlap > 1) {
+                seed = active > 0;
+                AddLayers(VhGlobalPrivate, seed[], overlap - 1, active[]);
+            }
+        }
+        else
+            AddLayers(VhGlobalPrivate, seed[], overlap, active[]);
+        naturalWeight[] = active[];
+        bool changed = true;
+        while(changed) {
+            changed = false;
+            for[src, dst, link : traceLinks]
+                if(active[][src] > 0 && active[][dst] == 0) {
+                    active[][dst] = 1;
+                    changed = true;
+                }
+        }
+        weights = active > 0;
+        if(layers > overlap) {
+            seed = weights > 0;
+            AddLayers(VhGlobalPrivate, seed[], layers - overlap, active[]);
+            weights = 0.5 * (weights + active);
+        }
+    } EndMacro
+ENDIFMACRO
+IFMACRO(!privateDmesh#Periodic)
+    bool prune = removeZeros;
+    NewMacro privateLayers(p, seed, layers, weights) AddLayers(VhGlobalPrivate, seed[], layers, weights[]); EndMacro
+ENDIFMACRO
 IFMACRO(privateDmesh#N2O)
     int[int] n2oSplitPrivate(0);
 ENDIFMACRO
     {
         int constant = rank;
         for[i, value : supp[]] value = abs(part[][i] - constant) < 0.1;
-        AddLayers(VhGlobalPrivate, supp[], 2 * overlap, suppSmooth[]);
-        int[int] n2o;
-        meshN neighbors;
-        bool connected = false;
-        for[i, value : suppSmooth[]] if(abs(value - 0.5) < 0.5) connected = true;
-        if(!connected)
-            n2o.resize(0);
-        else
-            neighbors = trunc(globalName, suppSmooth > 0.001 && suppSmooth < 0.999, new2old = n2o);
+        privateLayers(rank, supp, 2 * overlap, suppSmooth)
         Unique(part[], intersection[0], remove = constant);
         if(suppSmooth[].max < 0.01) intersection[0].resize(0);
         if(s > 1 && level <= 1) {
@@ -160,26 +240,18 @@ ENDIFMACRO
 IFMACRO(privateDmesh#N2O)
             globalName = trunc(globalName, suppSmooth > 0.001, split = s, new2old = n2oSplitPrivate);
 ENDIFMACRO
+IFMACRO(privateDmesh#Periodic)
+            traceLinks = buildTraceLinks();
+ENDIFMACRO
             supp = abs(part - constant) < 0.1;
             suppSmooth = 0;
-            AddLayers(VhGlobalPrivate, supp[], 2 * overlap, suppSmooth[]);
+            privateLayers(rank, supp, 2 * overlap, suppSmooth)
         }
     }
     int[int] n2oGlobalPrivate, n2oNeighbor;
-IFMACRO(!privateDmesh#CartesianPartitioning)
+IFMACRO((!privateDmesh#CartesianPartitioning)&(!privateDmesh#Periodic))
     if(suppSmooth[].max > 0.01) globalName = trunc(globalName, suppSmooth > 0.001, label = 9999, new2old = n2oGlobalPrivate);
 ENDIFMACRO
-    real eps = globalName.measure;
-    real[int] epsTab(intersection[0].n);
-    mpiRequest[int] rq(2 * intersection[0].n);
-    if(mpiSize(comm) == size) {
-        for(int j = 0; j < intersection[0].n; ++j)
-            Irecv(processor(intersection[0][j], comm, rq[j]), epsTab[j]);
-        for(int j = 0; j < intersection[0].n; ++j)
-            Isend(processor(intersection[0][j], comm, rq[intersection[0].n + j]), eps);
-    }
-    else
-        epsTab = 1.0e+30;
     suppSmooth = suppSmooth;
 IFMACRO(!privateDmesh#N2O)
     if(suppSmooth[].max > 0.01) meshName[level - 1] = trunc(globalName, suppSmooth > 0.501, label = fakeInterface, new2old = n2oNeighbor);
@@ -219,9 +291,8 @@ ENDIFMACRO
 IFMACRO(!privateDmesh#CartesianPartitioning)
     {
         int[int] backup = privateDmesh#N2O;
-        int[int] new = n2oGlobalPrivate(privateDmesh#N2O);
-        privateDmesh#N2O.resize(new.n);
-        privateDmesh#N2O = new;
+        if(n2oGlobalPrivate.n)
+            privateDmesh#N2O = n2oGlobalPrivate(backup);
         n2oNeighbor.resize(backup.n);
         n2oNeighbor = backup;
         if(n2oSplitPrivate.n > 0) {
@@ -251,7 +322,7 @@ ENDIFMACRO
                 for(int i = level - 1; i > 0; --i)
                     meshName[i - 1] = meshName[i];
         }
-        if(!removeZeros && (fakeInterface != -111111 || overlap != 1)) {
+        if(!prune && (fakeInterface != -111111 || overlap != 1)) {
             if(suppSmooth[].min < 0.501) {
                 supp = supp;
                 borderName[level - 1] = trunc(globalName, (suppSmooth > (overlap - 0.999) / real(2 * overlap)) && (suppSmooth < 0.501), label = (abs(fakeInterface) + 1) * 100);
@@ -281,6 +352,9 @@ IFMACRO(privateBuildDmesh)
         privateDmesh#meshName#intersectionDef[0].resize(intersection[0].n);
 ENDIFMACRO
         VhLocalPrivate khi = max(2 * suppSmooth - 1.0, 0.0);
+IFMACRO(privateDmesh#Periodic)
+        if(!trueRestrict) khi = naturalWeight;
+ENDIFMACRO
         VhLocalPrivate sum;
         sum[] = khi[];
         VhGlobalPrivate phi;
@@ -296,19 +370,20 @@ ENDIFMACRO
         int numberIntersection = 0;
         if(suppSmooth[].max > 0.01) {
             int[int] restriction = restrict(VhLocalPrivate, VhGlobalPrivate, n2oNeighbor);
-            n2oNeighbor.resize(0);
-            mpiWaitAll(rq);
             for(int i = 0; i < intersection[0].n; ++i) {
                 PhGlobalPrivate suppPartition = abs(part - intersection[0][i]) < 0.1;
-                AddLayers(VhGlobalPrivate, suppPartition[], overlap, phi[]);
-                if(min(eps, epsTab[i]) > 0.0) {
-                    if(intN(globalName, qforder = 2)(phi) / min(eps, epsTab[i]) > 1.0e-10) {
-                        privateDmesh#meshName#intersectionDef[1 + numberIntersection].resize(restriction.n);
-                        privateDmesh#meshName#intersectionDef[1 + numberIntersection] = phi[](restriction);
-                        if(!trueRestrict)
-                            sum[] += privateDmesh#meshName#intersectionDef[1 + numberIntersection];
-                        intersection[0][numberIntersection++] = intersection[0][i];
+                privateLayers(intersection[0][i], suppPartition, overlap, phi)
+                real[int] shared = phi[](restriction);
+                if(shared.max > 0) {
+                    privateDmesh#meshName#intersectionDef[1 + numberIntersection].resize(restriction.n);
+                    privateDmesh#meshName#intersectionDef[1 + numberIntersection] = shared;
+                    if(!trueRestrict) {
+IFMACRO(privateDmesh#Periodic)
+                        shared = naturalWeight[](restriction);
+ENDIFMACRO
+                        sum[] += shared;
                     }
+                    intersection[0][numberIntersection++] = intersection[0][i];
                 }
             }
         }
@@ -345,7 +420,7 @@ ENDIFMACRO
         meshN[int] meshIntersection(numberIntersection);
 IFMACRO(!privateCreateMat)
         int[int][int] n2oIntersection(0);
-        if(trueRestrict && mpiSize(comm) == size && removeZeros)
+        if(trueRestrict && mpiSize(comm) == size && prune)
             n2oIntersection.resize(numberIntersection);
 ENDIFMACRO
         for(int j = 0; j < (s == 1 ? 1 : level); ++j) {
@@ -364,11 +439,11 @@ ENDIFMACRO
                                                                                                                                    , new2old = n2o, label = 9999);
 ENDIFMACRO
 IFMACRO(!privateCreateMat)
-                if(j == 0 && trueRestrict && mpiSize(comm) == size && removeZeros) {
+                if(j == 0 && trueRestrict && mpiSize(comm) == size && prune) {
                     n2oIntersection[i].resize(n2o.n);
                     n2oIntersection[i] = n2o;
                 }
-                if(!removeZeros)
+                if(!prune)
 ENDIFMACRO
                 {
 IFMACRO(vectorialfe)
@@ -384,7 +459,7 @@ ENDIFMACRO
             }
         }
 IFMACRO(!privateCreateMat)
-        if(s == 1 && level > 1 && !removeZeros)
+        if(s == 1 && level > 1 && !prune)
             for(int j = 1; j < level; ++j)
                 for(int i = 0; i < numberIntersection; ++i) {
                     intersection[1 + i + j * numberIntersection].resize(intersection[1 + i].n);
@@ -417,6 +492,11 @@ IFMACRO(!privateCreateMat)
         if(!trueRestrict)
             khi[] ./= sum[];
         else {
+IFMACRO(privateDmesh#Periodic)
+            int[int] rest = restrict(VhLocalPrivate, VhGlobalPrivate, n2oNeighbor);
+            for[i, v : khi[]] v = owner[][rest[i]] == rank;
+ENDIFMACRO
+IFMACRO(!privateDmesh#Periodic)
             khi = abs(part - rank) < 0.1;
             VhLocalPrivate sigma = part;
             for(int i = 0; i < numberIntersection; ++i) {
@@ -427,8 +507,9 @@ IFMACRO(!privateCreateMat)
                     }
                 }
             }
+ENDIFMACRO
         }
-        if(trueRestrict && mpiSize(comm) == size && removeZeros) {
+        if(trueRestrict && mpiSize(comm) == size && prune) {
             assert(level == 1);
             meshN ThIntersection;
             mpiRequest[int] rq(2 * numberIntersection);
@@ -593,7 +674,8 @@ IFMACRO(!privateCreateMat)
 IFMACRO(privateBuildDmesh)
         fespace PhLocalPrivate(meshName[level - 1], P0);
         PhLocalPrivate partLocal;
-        partLocal = part;
+        if(prune) partLocal = part;
+        else partLocal[] = part[](n2oNeighbor);
         privateDmesh#meshName#khiDef[1].resize(partLocal[].n);
         privateDmesh#meshName#khiDef[1] = partLocal[];
 ENDIFMACRO
@@ -748,6 +830,7 @@ NewMacro privateDmesh#ThTab#khi()privateDmesh#ThName#khiDef EndMacro
 NewMacro privateDmesh#ThTab#intersection()privateDmesh#ThName#intersectionDef EndMacro
 IFMACRO(ThName#N2O)
 NewMacro privateDmesh#N2O()ThName#N2O EndMacro
+ENDIFMACRO
 IFMACRO(ThName#Periodicity)
 if(mpirank == 0) cout << "Deprecated \"" << Stringification(ThName) << "Periodicity\" macro, switch to: \n  NewMacro " << Stringification(ThName) << "Periodic() EndMacro" << endl; /* TODO FIXME: remove at some point (deprecated since January 2026) */
 ENDIFMACRO
@@ -756,7 +839,6 @@ IFMACRO(ThName#Periodicity)
 exit(21); /* not currently implemented */
 ENDIFMACRO
 NewMacro privateDmesh#Periodic()ThName#Periodic EndMacro
-ENDIFMACRO
 ENDIFMACRO
 IFMACRO(ThName#UserPartitioning)
 IFMACRO(ThName#RefinementFactor)
@@ -772,6 +854,7 @@ int privateS = 1;
 buildOverlapWithPartitioning(ThName, privateBorder, ThName#UserPartitioning, -111111, privateS, ThName#Overlap, intersection, privateDmesh#ThName#khi[0], P1, ThName#Comm, false);
 ENDIFMACRO
 ENDIFMACRO
+IFMACRO(!ThName#UserPartitioning)
 IFMACRO((ThName#Periodic)|(ThName#Periodicity))
 IFMACRO(ThName#RefinementFactor)
 exit(12); /* not currently implemented */
@@ -796,7 +879,6 @@ buildPeriodic(ThName, 1, intersection, privateDmesh#ThName#khi[0], P1, ThName#Co
 ENDIFMACRO
 ENDIFMACRO
 ENDIFMACRO
-IFMACRO(!ThName#UserPartitioning)
 IFMACRO((!ThName#Periodic)&(!ThName#Periodicity))
 IFMACRO(ThName#CartesianPartitioning)
 IFMACRO(!dimension)
@@ -846,10 +928,10 @@ ENDIFMACRO
 if(ThName#Comm) {
 IFMACRO(!dimension)
     NewMacro dimension()2 EndMacro
-ENDIFMACRO
 IFMACRO(!meshN)
     NewMacro meshN()mesh EndMacro
     NewMacro intN()int2d EndMacro
+ENDIFMACRO
 ENDIFMACRO
     int[int] neighbors;
     {
@@ -862,7 +944,6 @@ ENDIFMACRO
             real tmp = ThName.hmax;
             mpiAllReduce(tmp, hmax, ThName#Comm, mpiMAX);
         }
-        int between = 0;
         int size = mpiSize(ThName#Comm);
         int rank = mpiRank(ThName#Comm);
         for(int i = 0; i < size; ++i) {
@@ -890,7 +971,8 @@ ENDIFMACRO
     DmeshReconstructWithNeighbors(ThName, neighbors)
 }
 EndMacro
-macro DmeshReconstructWithNeighbors(ThName, neighborsName)
+
+macro DmeshReconstructWithNeighbors(ThName, candidateNeighbors)
 IFMACRO(!privateDmesh#ThName)
 NewMacro privateDmesh#ThName()privateDmesh#ThName EndMacro
 NewMacro privateDmesh#ThName#khi()privateDmesh#ThName#khiDef EndMacro
@@ -902,46 +984,59 @@ ENDIFMACRO
 IFMACRO(!ThName#Comm)
     NewMacro ThName#Comm()mpiCommWorld EndMacro
 ENDIFMACRO
+IFMACRO((!dimension)|(!meshN)|(!intN))
+    if(mpirank == 0) cout << "DmeshReconstructWithNeighbors requires dimension to be set before including macro_ddm.idp" << endl;
+    exit(1);
+ENDIFMACRO
+IFMACRO((dimension)&(meshN)&(intN))
     real[int] part;
     {
         if(verbosity > 0)
             mpiBarrier(ThName#Comm);
         real timerReconstruction = mpiWtime();
+        int rank = mpiRank(ThName#Comm);
+        int[int] neighborsName = candidateNeighbors;
+IFMACRO(ThName#Periodic)
+        /* include the neighbors of boundary processes: they may touch a periodic
+           vertex without owning a periodic edge or face */
+        int[int] lab = (ThName#Periodic')[0], localLabels = labels(ThName);
+        int size = mpiSize(ThName#Comm);
+        int[int] local(size), nearBoundary(size);
+        local = 0;
+        for[i, l : localLabels] for[j, p : lab] if(l == p) local[rank] = 1;
+        if(local[rank]) for[i, p : candidateNeighbors] local[p] = 1;
+        mpiAllReduce(local, nearBoundary, ThName#Comm, mpiMAX);
+        if(nearBoundary[rank]) {
+            nearBoundary[rank] = 0;
+            for[i, p : candidateNeighbors] nearBoundary[p] = 1;
+            findall(nearBoundary, 1, neighborsName);
+        }
+ENDIFMACRO
+IFMACRO(!ThName#Overlap)
         varf vG(uPrivate, vPrivate) = on(labels(ThName), uPrivate = 1.0);
         fespace VhGammaPrivate(ThName, P1);
         VhGammaPrivate gamma;
         gamma[] = vG(0, VhGammaPrivate, tgv = -1);
-        meshN[int] ThTab(neighborsName.n + 2);
+        meshN skin = trunc(ThName, gamma > 0.01, label = -111112);
+ENDIFMACRO
+IFMACRO(ThName#Overlap)
+        meshN skin = ThName;
+ENDIFMACRO
+        bool hasInterior = skin.nt < ThName.nt;
+        meshN[int] ThTab(neighborsName.n + 1 + hasInterior);
         neighborsName.sort;
         int between = 0;
-        int rank = mpiRank(ThName#Comm);
-        for(int i = 0; i < neighborsName.n; ++i)
-            if(neighborsName[i] > rank) {
-                between = i;
-                break;
-            }
-        if(neighborsName.n)
-            if(neighborsName[neighborsName.n - 1] < rank)
-                between = neighborsName.n;
+        while(between < neighborsName.n && neighborsName[between] < rank) ++between;
         mpiRequest[int] rqRecv(neighborsName.n);
         for[i, value : neighborsName]
             Irecv(processor(value, ThName#Comm, rqRecv[i]), ThTab[i + (i >= between)]);
-IFMACRO(!ThName#Overlap)
-        ThTab[between] = trunc(ThName, gamma > 0.01, label = -111112);
-ENDIFMACRO
-IFMACRO(ThName#Overlap)
-        ThTab[between] = ThName;
-ENDIFMACRO
+        ThTab[between] = skin;
         mpiRequest[int] rqSend(neighborsName.n);
         for[i, value : neighborsName]
+            Isend(processor(value, ThName#Comm, rqSend[i]), skin);
 IFMACRO(!ThName#Overlap)
-            Isend(processor(value, ThName#Comm, rqSend[i]), ThTab[between]);
-ENDIFMACRO
-IFMACRO(ThName#Overlap)
-            Isend(processor(value, ThName#Comm, rqSend[i]), ThName);
-ENDIFMACRO
-IFMACRO(!ThName#Overlap)
-        ThTab[neighborsName.n + 1] = trunc(ThName, gamma < 0.01, label = -111112);
+        if(hasInterior)
+            ThTab[neighborsName.n + 1] = trunc(ThName, gamma < 0.01, label = -111112);
 ENDIFMACRO
         mpiWaitAll(rqRecv);
 IFMACRO(dimension,3)
@@ -981,12 +1076,16 @@ ENDIFMACRO
 IFMACRO(ThName#N2O)
     NewMacro privateDmesh#N2O()ThName#N2O EndMacro
 ENDIFMACRO
+IFMACRO(ThName#Periodic)
+    NewMacro privateDmesh#Periodic()ThName#Periodic EndMacro
+ENDIFMACRO
 IFMACRO(ThName#Overlap)
     meshN ThBorder;
     buildOverlapWithPartitioning(ThName, ThBorder, part, -111111, 1, ThName#Overlap, intersection, privateDmesh#ThName#khi[0], P1, ThName#Comm, false);
 ENDIFMACRO
 IFMACRO(!ThName#Overlap)
     buildWithPartitioning(ThName, part, 1, intersection, privateDmesh#ThName#khi[0], P1, ThName#Comm);
+ENDIFMACRO
 ENDIFMACRO
 }
 EndMacro
