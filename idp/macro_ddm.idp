@@ -1301,25 +1301,27 @@ IFMACRO(privateDmesh#CartesianPartitioning)
         {
             real[int] bb(2 * dimension);
             boundingbox(ThGlobal, bb);
-            PhGlobalPrivate xx = x / (bb[1] - bb[0]), yy = y / (bb[3] - bb[2])
+            PhGlobalPrivate xx = (x - bb[0]) / (bb[1] - bb[0]), yy = (y - bb[2]) / (bb[3] - bb[2]);
+            int size = mpiSize(comm);
 IFMACRO(dimension,2)
-                                                                              ;
-            int i = int(sqrt(mpiSize(comm)));
-            while(mpiSize(comm) % i != 0)
+            int i = int(sqrt(size));
+            while(size % i != 0)
                 --i;
-            int j = mpiSize(comm) / i;
+            int j = size / i;
             partGlobal = int(j * xx) + int(i * yy) * j;
 ENDIFMACRO
 IFMACRO(dimension,3)
-                                                                              , zz = z / (bb[5] - bb[4]);
-            int i = int(mpiSize(comm)^(0.333333333333333));
-            while(mpiSize(comm) % i != 0)
+            PhGlobalPrivate zz = (z - bb[4]) / (bb[5] - bb[4]);
+            int i = 1;
+            while(i + 1 <= size / (i + 1) / (i + 1))
+                ++i;
+            while(size % i != 0)
                 --i;
-            real p = mpiSize(comm) / i;
+            int p = size / i;
             int j = int(sqrt(p));
             while(p % j != 0)
                 --j;
-            int k = int(p / j);
+            int k = p / j;
             partGlobal = int(i * zz) * k * j + int(j * yy) * k + int(k * xx);
 ENDIFMACRO
         }
