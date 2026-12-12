@@ -2607,7 +2607,7 @@ yyreduce:
 
   case 62:
 #line 484 "lg.ypp"
-    { (yyval.args) = ((yyvsp[(1) - (3)].args) += (yyvsp[(3) - (3)].args));;}
+    { (yyval.args) = ((yyvsp[(1) - (3)].args) += (yyvsp[(3) - (3)].args)); (yyvsp[(3) - (3)].args).destroy(); ;}
     break;
 
   case 64:
@@ -2927,7 +2927,7 @@ yyreduce:
 
   case 123:
 #line 608 "lg.ypp"
-    {(yyvsp[(5) - (6)].cexp)=ForAll(currentblock,(yyvsp[(3) - (6)].clist_id),(yyvsp[(5) - (6)].cexp));;}
+    {(yyvsp[(5) - (6)].cexp)=ForAll(currentblock,(yyvsp[(3) - (6)].clist_id),(yyvsp[(5) - (6)].cexp)); delete (yyvsp[(3) - (6)].clist_id); ;}
     break;
 
   case 124:

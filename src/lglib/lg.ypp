@@ -481,7 +481,7 @@ parameters_list:
   | FESPACES                               { $$=Find($1);}
   | FESPACEL                               { $$=Find($1);}
 	| id '=' no_set_expr                     { $$=make_pair<const char *,const C_F0>((const char *) $1,(C_F0) $3);}
-	| parameters_list ',' parameters_list    { $$ = ($1 += $3);}
+	| parameters_list ',' parameters_list    { $$ = ($1 += $3); $3.destroy(); }
 	/* | parameters_list ',' id '=' no_set_expr { $$= ($1+= make_pair<const char *,const C_F0>((const char *) $3,(C_F0) $5));} */
     ;
 
@@ -605,7 +605,7 @@ instruction:   ';' {$$=0;}
          |  Expr ';' {$$=$1;} /*[[Expr:]]*/
          |  declaration  {$$=$1;} /*[[declaration:]]*/
          |  for_loop  '[' IDfor  ':' primary ']'
-                {$5=ForAll(currentblock,$3,$5);}
+                {$5=ForAll(currentblock,$3,$5); delete $3; }
              instruction {
                     inloopcount--;
                     $$=Block::close(currentblock,C_F0(ForAll($5,$8)));

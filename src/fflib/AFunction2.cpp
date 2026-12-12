@@ -990,6 +990,7 @@ void lgerror (const char* s)
          <<  (Expression)  ci << " " <<args.size()-1  << " ov: " << (lv ? lv->offset: -1) << " " << *cv.left() << endl;
      }
      Expression loop= new PolymorphicLoop(m,args);
+     args.destroy();
     if(verbosity>1000)
      cout << "a type: " << *atype<PolymorphicLoop*>() << " " << loop << endl;
 
