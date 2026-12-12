@@ -1800,14 +1800,11 @@ else {
     searchMethod = 0;
     real[int] bb(2 * dimension);
     boundingbox(ThName, bb);
-    bb(0) -= safety * ThName.hmax;
-    bb(1) += safety * ThName.hmax;
-    bb(2) -= safety * ThName.hmax;
-    bb(3) += safety * ThName.hmax;
-IFMACRO(dimension,3)
-    bb(4) -= safety * ThName.hmax;
-    bb(5) += safety * ThName.hmax;
-ENDIFMACRO
+    real padding = safety * ThName.hmax;
+    for(int i = 0; i < dimension; ++i) {
+        bb[2 * i] -= padding;
+        bb[2 * i + 1] += padding;
+    }
     int size = mpiSize(ThName#Comm);
     real[int] bbAll(2 * dimension * size);
     mpiAllgather(bb, bbAll, ThName#Comm);
@@ -1832,7 +1829,6 @@ ENDIFMACRO
             rankExchange[rankExchange.n - 1] = i;
         }
     }
-    real[int] D, backupRegion(ThName.nt);
 IFMACRO(dimension,2)
     func PkVel = [ThSinglePk, ThSinglePk];
 ENDIFMACRO
@@ -1852,7 +1848,9 @@ ENDIFMACRO
             khi = khiP1;
         else
             khi[] = khiP1[];
-        for[i, value : uVelLocal[]] value *= khi[][i / dimension];
+        /* velocity coefficients are interleaved by component */
+        for(int c = 0; c < dimension; ++c)
+            uVelLocal[](c:c + VhVelPrivate.ndof - 1:dimension) .*= khi[];
         buffer(0:VhVelPrivate.ndof - 1) = uVelLocal[];
         buffer(VhVelPrivate.ndof:VhVelPrivate.ndof + VhKhiPrivate.ndof - 1) = khi[];
         if(khi[].n != uKhi[].n) {
@@ -1863,11 +1861,6 @@ ENDIFMACRO
             buffer(VhVelPrivate.ndof:VhVelPrivate.ndof + VhKhiPrivate.ndof - 1) .*= uKhi[];
     }
     fespace PhPartPrivate(ThName, P0);
-    {
-        PhPartPrivate backup = region;
-        backupRegion = backup[];
-        ThName = change(ThName, fregion = privateDmesh#ThName#khiDef[1][nuTriangle]);
-    }
     meshN[int] recvTh(rankExchange.n);
     meshN[int] sendTh(rankExchange.n);
     real[int][int] exchangeU(rankExchange.n + rankExchange.n);
@@ -1876,7 +1869,7 @@ ENDIFMACRO
     mpiRequest[int] rqRecvTh(rankExchange.n);
     mpiRequest[int] rqRecvU(rankExchange.n);
     for[i, value : rankExchange]
-        Irecv(processor(value, rqRecvTh[i]), recvTh[i]);
+        Irecv(processor(value, ThName#Comm, rqRecvTh[i]), recvTh[i]);
     for[i, value : rankExchange] {
         PhPartPrivate part;
 IFMACRO(dimension,2)
@@ -1895,24 +1888,20 @@ IFMACRO(dimension,3)
 ENDIFMACRO
         if(part[].linfty > 1.0e-2) {
             int[int] n2o;
-            sendTh[i] = trunc(ThName, part > 1.0e-2, new2old = n2o);
+            sendTh[i] = trunc(ThName, part > 1.0e-2, new2old = n2o,
+                              fregion = privateDmesh#ThName#khiDef[1][n2o[nuTriangle]]);
             fespace VhRestrictionPrivate(sendTh[i], ThSinglePk);
-            int[int] map;
-            map = restrict(VhRestrictionPrivate, VhKhiPrivate, n2o);
-            exchangeU[rankExchange.n + i].resize(VhRestrictionPrivate.ndof * (dimension + 1));
-            for[j, w : map] {
-                exchangeU[rankExchange.n + i][dimension * j] = buffer[dimension * w];
-                exchangeU[rankExchange.n + i][dimension * j + 1] = buffer[dimension * w + 1];
-IFMACRO(dimension,3)
-                exchangeU[rankExchange.n + i][dimension * j + 2] = buffer[dimension * w + 2];
-ENDIFMACRO
-                exchangeU[rankExchange.n + i][VhRestrictionPrivate.ndof * dimension + j] = buffer[VhKhiPrivate.ndof * dimension + w];
-            }
-            Isend(processor(value, rqSendTh[i]), sendTh[i]);
-            Isend(processor(value, rqSendU[i]), exchangeU[rankExchange.n + i]);
+            int[int] map = restrict(VhRestrictionPrivate, VhKhiPrivate, n2o);
+            int n = dimension * map.n;
+            exchangeU[rankExchange.n + i].resize(n + map.n);
+            for(int c = 0; c < dimension; ++c)
+                exchangeU[rankExchange.n + i](c:c + n - 1:dimension) = buffer(c:c + VhVelPrivate.ndof - 1:dimension)(map);
+            exchangeU[rankExchange.n + i](n:n + map.n - 1) = buffer(VhVelPrivate.ndof:buffer.n - 1)(map);
+            Isend(processor(value, ThName#Comm, rqSendTh[i]), sendTh[i]);
+            Isend(processor(value, ThName#Comm, rqSendU[i]), exchangeU[rankExchange.n + i]);
         }
         else
-            Isend(processor(value, rqSendTh[i]), sendTh[i]);
+            Isend(processor(value, ThName#Comm, rqSendTh[i]), sendTh[i]);
     }
     meshN gluedExchange;
     {
@@ -1923,11 +1912,17 @@ ENDIFMACRO
             if(recvTh[index].nt) {
                 fespace VhRestrictionPrivate(recvTh[index], ThSinglePk);
                 exchangeU[index].resize(VhRestrictionPrivate.ndof * (dimension + 1));
-                Irecv(processor(rankExchange[index], rqRecvU[index]), exchangeU[index]);
+                Irecv(processor(rankExchange[index], ThName#Comm, rqRecvU[index]), exchangeU[index]);
+            }
+        }
+        /* glue in process order so the triangulation is independent of message arrival */
+        for[index, peer : rankExchange] {
+            if(recvTh[index].nt) {
                 fespace PhRestrictionPrivate(recvTh[index], P0);
-                PhRestrictionPrivate ind = abs(region - rankExchange[index]) < 1.0e-2 ? 1.0 : 0.0;
-                if(abs(ind[].max - 1.0) < 1.0e-2) {
-                    toGlue[j] = trunc(recvTh[index], ind > 1.0e-2);
+                PhRestrictionPrivate ind = abs(region - peer) < 1.0e-2;
+                if(ind[].max > 1.0e-2) {
+                    if(ind[].min > 1.0e-2) toGlue[j] = recvTh[index];
+                    else toGlue[j] = trunc(recvTh[index], ind > 1.0e-2);
                     ++j;
                 }
             }
@@ -1935,7 +1930,6 @@ ENDIFMACRO
         toGlue.resize(j);
         gluedExchange = gluemesh(toGlue);
     }
-    meshN interpolateExchange;
     fespace VhVelExchangePrivate(gluedExchange, PkVel);
     fespace VhKhiExchangePrivate(gluedExchange, ThSinglePk);
     VhVelExchangePrivate defVel(uVelExchange);
@@ -1950,14 +1944,19 @@ ENDIFMACRO
                     R.thresholding(1.0e-2);
                     assert(R.nnz == R.n);
                 }
-                for[i, j, value : R] {
-                    uVelExchange[][dimension * j] += exchangeU[index][dimension * i];
-                    uVelExchange[][dimension * j + 1] += exchangeU[index][dimension * i + 1];
-IFMACRO(dimension,3)
-                    uVelExchange[][dimension * j + 2] += exchangeU[index][dimension * i + 2];
-ENDIFMACRO
-                    uKhiExchange[][j] += exchangeU[index][dimension * VhRestrictionPrivate.ndof + i];
+                int[int] I, J;
+                real[int] C;
+                [I, J, C] = R;
+                I.resize(R.nnz);
+                J.resize(R.nnz);
+                int n = dimension * VhRestrictionPrivate.ndof;
+                real[int] gathered(R.nnz);
+                for(int c = 0; c < dimension; ++c) {
+                    gathered = exchangeU[index](c:c + n - 1:dimension)(I);
+                    uVelExchange[](c:c + VhVelExchangePrivate.ndof - 1:dimension)(J) += gathered;
                 }
+                gathered = exchangeU[index](n:exchangeU[index].n - 1)(I);
+                uKhiExchange[](J) += gathered;
             }
         }
     }
@@ -1976,16 +1975,11 @@ ENDIFMACRO
     VhVelExchangeSafetyPrivate defVel(uVelExchangeSafety);
     VhKhiExchangeSafetyPrivate uKhiExchangeSafety;
     uKhiExchangeSafety[] = uKhiExchange[](map);
-    for[j, w : map] {
-        uVelExchangeSafety[][dimension * j] = uVelExchange[][dimension * w];
-        uVelExchangeSafety[][dimension * j + 1] = uVelExchange[][dimension * w + 1];
-IFMACRO(dimension,3)
-        uVelExchangeSafety[][dimension * j + 2] = uVelExchange[][dimension * w + 2];
-ENDIFMACRO
-    }
+    for(int c = 0; c < dimension; ++c)
+        uVelExchangeSafety[](c:c + VhVelExchangeSafetyPrivate.ndof - 1:dimension)
+            = uVelExchange[](c:c + VhVelExchangePrivate.ndof - 1:dimension)(map);
     uKhiExchangeSafety = convect(defVel(uVelExchangeSafety), dt, uKhiExchangeSafety);
     uKhi = uKhiExchangeSafety;
-    ThName = change(ThName, fregion = backupRegion[nuTriangle]);
     mpiWaitAll(rqSendTh);
     mpiWaitAll(rqSendU);
 }
