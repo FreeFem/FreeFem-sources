@@ -2427,6 +2427,22 @@ ENDIFMACRO
 IFMACRO(!with)
         PetscScalar[int] visited(VhGlobalGatherPrivate.ndof);
         visited = 1.0;
+        NewMacro gatherValues(R, values) {
+            PetscScalar[int] buffer = R' * values;
+            buffer .*= visited;
+            uNew[] += buffer;
+            PetscScalar[int] ones(R.n);
+            ones = -1.0;
+            visited += R' * ones;
+IFMACRO(PetscScalar,real)
+            /* clamp the mask at zero, including unknowns shared by several patches */
+            visited += abs(visited);
+            visited *= 0.5;
+ENDIFMACRO
+IFMACRO(!PetscScalar,real)
+            for[j, value : visited] value = max(real(value), 0.0);
+ENDIFMACRO
+        } EndMacro
 ENDIFMACRO
         {
             fespace VhRestrictionPrivate(ThName, Pk);
@@ -2435,13 +2451,7 @@ IFMACRO(with,PETSc)
             uNew[] += R' * vPrivate;
 ENDIFMACRO
 IFMACRO(!with)
-            PetscScalar[int] buffer = R' * uPrivate[];
-            buffer .*= visited;
-            PetscScalar[int] ones(VhRestrictionPrivate.ndof);
-            ones = -1.0;
-            visited += R' * ones;
-            for[j, value : visited] value = max(abs(value), 0.0);
-            uNew[] += buffer;
+            gatherValues(R, uPrivate[])
 ENDIFMACRO
         }
         for(int i = 0; i < mpiSize(comm) - 1; ++i) {
@@ -2452,13 +2462,7 @@ IFMACRO(with,PETSc)
             uNew[] += R' * recvU[index];
 ENDIFMACRO
 IFMACRO(!with)
-            PetscScalar[int] buffer = R' * recvU[index];
-            buffer .*= visited;
-            PetscScalar[int] ones(VhRestrictionPrivate.ndof);
-            ones = -1.0;
-            visited += R' * ones;
-            for[j, value : visited] value = max(abs(value), 0.0);
-            uNew[] += buffer;
+            gatherValues(R, recvU[index])
 ENDIFMACRO
         }
 IFMACRO(with,PETSc)
