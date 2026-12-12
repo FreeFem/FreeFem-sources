@@ -2541,8 +2541,6 @@ ENDIFMACRO
     int[int] numberingV;
     GlobalNumbering(MatT, numberingT);
     GlobalNumbering(MatV, numberingV);
-    fespace VhLocalPrivateT(ThName, P0);
-    fespace VhGlobalPrivateT(ThGlobal, P0);
     fespace VhLocalPrivateV(ThName, P1);
     fespace VhGlobalPrivateV(ThGlobal, P1);
     PetscScalar[int] numberingScalarT(numberingT.n), globalT, reduceT(ThGlobal.nt);
@@ -2555,24 +2553,20 @@ ENDIFMACRO
         ChangeNumbering(MatT, numberingScalarT, globalT, inverse = true);
         ChangeNumbering(MatV, numberingScalarV, globalV, inverse = true);
 IFMACRO(ThName#N2O)
-        int[int] restrictionT = restrict(VhLocalPrivateT, VhGlobalPrivateT, ThName#N2O);
-        int[int] restrictionV = restrict(VhLocalPrivateV, VhGlobalPrivateV, ThName#N2O);
+        NewMacro parentCells()ThName#N2O EndMacro
 ENDIFMACRO
 IFMACRO(!ThName#N2O)
-        int[int] restrictionT, restrictionV;
-        {
-            fespace PhGlobalPrivate(ThGlobal, P0);
-            fespace PhLocalPrivate(ThName, P0);
-            matrix R = interpolate(PhLocalPrivate, PhGlobalPrivate);
-            int[int] I, J;
-            real[int] C;
-            [I, J, C] = R;
-            restrictionT = restrict(VhLocalPrivateT, VhGlobalPrivateT, J);
-            restrictionV = restrict(VhLocalPrivateV, VhGlobalPrivateV, J);
-        }
+        fespace PhGlobalPrivate(ThGlobal, P0);
+        fespace PhLocalPrivate(ThName, P0);
+        PhGlobalPrivate cell;
+        cell[] = 0:ThGlobal.nt - 1;
+        PhLocalPrivate localCell = cell;
+        int[int] parentCells(ThName.nt);
+        parentCells = lround(localCell[]);
 ENDIFMACRO
-        for[i, value : restrictionT] reduceT[value] = numberingScalarT[i];
-        for[i, value : restrictionV] reduceV[value] = numberingScalarV[i];
+        int[int] restrictionV = restrict(VhLocalPrivateV, VhGlobalPrivateV, parentCells);
+        reduceT(parentCells) = numberingScalarT;
+        reduceV(restrictionV) = numberingScalarV;
     }
     globalT.resize(ThGlobal.nt);
     globalV.resize(ThGlobal.nv);
