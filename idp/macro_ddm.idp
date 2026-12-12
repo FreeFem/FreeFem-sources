@@ -509,6 +509,9 @@ IFMACRO(!privateDmesh#Periodic)
             }
 ENDIFMACRO
         }
+IFMACRO(privateBuildDmesh)
+        real[int] cellOwner(0);
+ENDIFMACRO
         if(trueRestrict && mpiSize(comm) == size && prune) {
             assert(level == 1);
             meshN ThIntersection;
@@ -539,6 +542,11 @@ IFMACRO(privateDmesh#N2O)
                     privateDmesh#N2O = n2oFilter;
                 }
 ENDIFMACRO
+IFMACRO(privateBuildDmesh)
+                int[int] kept = n2oNeighbor(n2oRemove);
+                cellOwner.resize(kept.n);
+                cellOwner = rank;
+ENDIFMACRO
                 khi = khi;
                 fespace PhLocalPrivate(meshName[0], P0);
                 for(int k = 0; k < 2 * numberIntersection; ++k) {
@@ -552,6 +560,16 @@ ENDIFMACRO
                             PhLocalPrivate afterTrunc;
                             afterTrunc[] = tmpRemove(n2oRemove);
                             meshIntersection[i] = trunc(meshName[0], afterTrunc > 1.0e-6, label = 9999, new2old = n2oIntersection[i]);
+IFMACRO(privateBuildDmesh)
+                            /* a cell can lose its owner when none of its vertices belong to that process:
+                               prefer the original owner, then the lowest process retaining the cell */
+                            int peer = privateDmesh#meshName#intersectionDef[0][i];
+                            for[j, k : n2oIntersection[i]] {
+                                int original = part[][kept[k]];
+                                if(peer == original || (cellOwner[k] != original && peer < cellOwner[k]))
+                                    cellOwner[k] = peer;
+                            }
+ENDIFMACRO
                         }
                         else {
                             skip.resize(skip.n + 1);
@@ -672,12 +690,9 @@ ENDIFMACRO
 IFMACRO(!privateCreatePartition)
 IFMACRO(!privateCreateMat)
 IFMACRO(privateBuildDmesh)
-        fespace PhLocalPrivate(meshName[level - 1], P0);
-        PhLocalPrivate partLocal;
-        if(prune) partLocal = part;
-        else partLocal[] = part[](n2oNeighbor);
-        privateDmesh#meshName#khiDef[1].resize(partLocal[].n);
-        privateDmesh#meshName#khiDef[1] = partLocal[];
+        privateDmesh#meshName#khiDef[1].resize(meshName[level - 1].nt);
+        if(cellOwner.n) privateDmesh#meshName#khiDef[1] = cellOwner;
+        else privateDmesh#meshName#khiDef[1] = part[](n2oNeighbor);
 ENDIFMACRO
 ENDIFMACRO
 ENDIFMACRO
