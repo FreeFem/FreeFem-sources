@@ -231,8 +231,10 @@ ENDIFMACRO
         int constant = rank;
         for[i, value : supp[]] value = abs(part[][i] - constant) < 0.1;
         privateLayers(rank, supp, 2 * overlap, suppSmooth)
+IFMACRO(privateDmesh#Periodic)
         Unique(part[], intersection[0], remove = constant);
         if(suppSmooth[].max < 0.01) intersection[0].resize(0);
+ENDIFMACRO
         if(s > 1 && level <= 1) {
 IFMACRO(!privateDmesh#N2O)
             globalName = trunc(globalName, suppSmooth > 0.001, split = s);
@@ -342,21 +344,21 @@ ENDIFMACRO
             }
         }
         fespace VhLocalPrivate(meshName[level - 1], P1);
-IFMACRO(!privateDmesh#meshName)
-NewMacro privateDmesh#meshName#intersectionDef()partitionIntersectionTab EndMacro
-        real[int][int] partitionIntersectionTab(1 + intersection[0].n);
-        privateDmesh#meshName#intersectionDef[0].resize(intersection[0].n);
-ENDIFMACRO
-IFMACRO(privateBuildDmesh)
-        privateDmesh#meshName#intersectionDef.resize(1 + intersection[0].n);
-        privateDmesh#meshName#intersectionDef[0].resize(intersection[0].n);
-ENDIFMACRO
-        VhLocalPrivate khi = max(2 * suppSmooth - 1.0, 0.0);
+        int[int] localToGlobal = restrict(VhLocalPrivate, VhGlobalPrivate, n2oNeighbor);
+        VhLocalPrivate khi, sum;
+        if(!trueRestrict) {
 IFMACRO(privateDmesh#Periodic)
-        if(!trueRestrict) khi = naturalWeight;
+            khi[] = naturalWeight[](localToGlobal);
 ENDIFMACRO
-        VhLocalPrivate sum;
-        sum[] = khi[];
+IFMACRO(privateDmesh#CartesianPartitioning)
+            khi = max(2 * suppSmooth - 1.0, 0.0);
+ENDIFMACRO
+IFMACRO((!privateDmesh#Periodic)&(!privateDmesh#CartesianPartitioning))
+            khi[] = suppSmooth[](localToGlobal);
+            for[i, value : khi[]] value = max(2 * value - 1.0, 0.0);
+ENDIFMACRO
+            sum[] = khi[];
+        }
         VhGlobalPrivate phi;
         if(n2oGlobalPrivate.n == globalName.nt && s == 1) {
             real[int] restrictionPart(n2oGlobalPrivate.n);
@@ -367,19 +369,31 @@ ENDIFMACRO
         else
             part = part;
         n2oGlobalPrivate.resize(0);
+IFMACRO(!privateDmesh#Periodic)
+        /* only owners present on the restricted mesh can seed an overlap layer */
+        Unique(part[], intersection[0], remove = rank);
+ENDIFMACRO
+IFMACRO(!privateDmesh#meshName)
+NewMacro privateDmesh#meshName#intersectionDef()partitionIntersectionTab EndMacro
+        real[int][int] partitionIntersectionTab(1 + intersection[0].n);
+        privateDmesh#meshName#intersectionDef[0].resize(intersection[0].n);
+ENDIFMACRO
+IFMACRO(privateBuildDmesh)
+        privateDmesh#meshName#intersectionDef.resize(1 + intersection[0].n);
+        privateDmesh#meshName#intersectionDef[0].resize(intersection[0].n);
+ENDIFMACRO
         int numberIntersection = 0;
         if(suppSmooth[].max > 0.01) {
-            int[int] restriction = restrict(VhLocalPrivate, VhGlobalPrivate, n2oNeighbor);
             for(int i = 0; i < intersection[0].n; ++i) {
                 PhGlobalPrivate suppPartition = abs(part - intersection[0][i]) < 0.1;
                 privateLayers(intersection[0][i], suppPartition, overlap, phi)
-                real[int] shared = phi[](restriction);
+                real[int] shared = phi[](localToGlobal);
                 if(shared.max > 0) {
-                    privateDmesh#meshName#intersectionDef[1 + numberIntersection].resize(restriction.n);
+                    privateDmesh#meshName#intersectionDef[1 + numberIntersection].resize(localToGlobal.n);
                     privateDmesh#meshName#intersectionDef[1 + numberIntersection] = shared;
                     if(!trueRestrict) {
 IFMACRO(privateDmesh#Periodic)
-                        shared = naturalWeight[](restriction);
+                        shared = naturalWeight[](localToGlobal);
 ENDIFMACRO
                         sum[] += shared;
                     }
@@ -423,7 +437,16 @@ IFMACRO(!privateCreateMat)
         if(trueRestrict && mpiSize(comm) == size && prune)
             n2oIntersection.resize(numberIntersection);
 ENDIFMACRO
+IFMACRO(privateBuildDmesh)
+        if(prune)
+ENDIFMACRO
         for(int j = 0; j < (s == 1 ? 1 : level); ++j) {
+IFMACRO(vectorialfe)
+            fespace singleComponentWhPrivate(meshName[j], vectorialfe);
+ENDIFMACRO
+IFMACRO(!vectorialfe)
+            fespace singleComponentWhPrivate(meshName[j], P);
+ENDIFMACRO
             for(int i = 0; i < numberIntersection; ++i) {
                 int[int] n2o;
                 VhLocalPrivate partitionIntersection;
@@ -447,11 +470,9 @@ IFMACRO(!privateCreateMat)
 ENDIFMACRO
                 {
 IFMACRO(vectorialfe)
-                    fespace singleComponentWhPrivate(meshName[j], vectorialfe);
                     fespace WhIntersectionPrivate(meshIntersection[i], vectorialfe);
 ENDIFMACRO
 IFMACRO(!vectorialfe)
-                    fespace singleComponentWhPrivate(meshName[j], P);
                     fespace WhIntersectionPrivate(meshIntersection[i], P);
 ENDIFMACRO
                     intersection[1 + i + j * numberIntersection] = restrict(WhIntersectionPrivate, singleComponentWhPrivate, n2o);
@@ -493,8 +514,7 @@ IFMACRO(!privateCreateMat)
             khi[] ./= sum[];
         else {
 IFMACRO(privateDmesh#Periodic)
-            int[int] rest = restrict(VhLocalPrivate, VhGlobalPrivate, n2oNeighbor);
-            for[i, v : khi[]] v = owner[][rest[i]] == rank;
+            for[i, v : khi[]] v = owner[][localToGlobal[i]] == rank;
 ENDIFMACRO
 IFMACRO(!privateDmesh#Periodic)
             khi = abs(part - rank) < 0.1;
@@ -602,6 +622,12 @@ ENDIFMACRO
             }
             mpiWaitAll(rq);
             intersection.resize(1 + numberIntersection - skip.n);
+IFMACRO(vectorialfe)
+            fespace singleComponentWhPrivate(meshName[0], vectorialfe);
+ENDIFMACRO
+IFMACRO(!vectorialfe)
+            fespace singleComponentWhPrivate(meshName[0], P);
+ENDIFMACRO
             j = 0;
             for(int i = 0; i < numberIntersection; ++i) {
                 bool skipped = false;
@@ -613,11 +639,9 @@ ENDIFMACRO
                 }
                 if(!skipped) {
 IFMACRO(vectorialfe)
-                    fespace singleComponentWhPrivate(meshName[0], vectorialfe);
                     fespace WhIntersectionPrivate(meshIntersection[i], vectorialfe);
 ENDIFMACRO
 IFMACRO(!vectorialfe)
-                    fespace singleComponentWhPrivate(meshName[0], P);
                     fespace WhIntersectionPrivate(meshIntersection[i], P);
 ENDIFMACRO
                     intersection[1 + i - j] = restrict(WhIntersectionPrivate, singleComponentWhPrivate, n2oIntersection[i]);
