@@ -1,0 +1,54 @@
+// NBPROC 4
+
+load "PETSc"
+include "macro_ddm.idp"
+
+border a(t=0,1)    { x = 1-t; y = t;   label = 1; }
+border b(t=0,1)    { x = -t;  y = 1-t; label = 2; }
+border c(t=0,1)    { x = t-1; y = -t;  label = 3; }
+border d(t=0,1)    { x = t;   y = t-1; label = 4; }
+border e(t=0,2*pi) { x = 0.25*cos(t); y = -0.25*sin(t); label = 0; }
+int n = getARGV("-global", 16);
+mesh ThGlobal = buildmesh(a(n) + b(n) + c(n) + d(n) + e(n));
+macro ThPeriodic() [[2,x+y], [4,x+y], [1,x-y], [3,x-y]] //
+macro Pk() P2, periodic = ThPeriodic //
+fespace WhGlobal(ThGlobal, Pk);
+
+func f = (y+x+1)*(y+x-1)*(y-x+1)*(y-x-1);
+mesh Th;
+varf vPoisson(u,v) = int2d(Th)(dx(u)*dx(v) + dy(u)*dy(v)) - int2d(Th)((0.39-f)*v) + on(0, u=0);
+
+int m = 4;
+for(int step = 0; step < m; ++step) {
+    Th = trunc(ThGlobal, int((x+1)*mpisize/2) == mpirank, label = -111112);
+    DmeshReconstruct(Th);
+    // each of the four strips needs only part of the periodic boundary
+    if(mpisize == 4 && n >= 16)
+        assert(int1d(Th,1,2,3,4)(1.) < int1d(ThGlobal,1,2,3,4)(1.) - 1.e-8);
+    fespace Wh(Th, Pk);
+    Mat A;
+    MatCreate(Th, A, Pk);
+    plotDmesh(Th, cmm = "Partitioning");
+    A = vPoisson(Wh, Wh, tgv = -2);
+    int rows, localRows = A.n;
+    mpiAllReduce(localRows, rows, mpiCommWorld, mpiSUM);
+    assert(rows == WhGlobal.ndof);
+    set(A, sparams = "-ksp_type cg -pc_type gamg -ksp_rtol 1e-12");
+    real[int] rhs = vPoisson(0, Wh, tgv = -1);
+    Wh u;
+    u[] = A^-1 * rhs;
+
+    // sum the overlapping solution into the global periodic space before remeshing
+    u[] .*= A.D;
+    matrix R = interpolate(Wh, WhGlobal);
+    real[int] contribution = R' * u[];
+    WhGlobal uGlobal;
+    mpiReduce(contribution, uGlobal[], processor(0), mpiSUM);
+    if(mpirank == 0) {
+        plot(uGlobal, cmm = "Periodic solution, step " + step, fill = true);
+        if(step != m - 1)
+            ThGlobal = adaptmesh(ThGlobal, uGlobal, periodic = ThPeriodic, err = 0.005 / (1.0 + 2.0*step));
+    }
+    if(step != m - 1)
+        broadcast(processor(0), ThGlobal);
+}

@@ -2382,10 +2382,12 @@ AnyType InitializeComm(Stack,const AnyType &x){
     MPI_Comm_dup(MPI_COMM_WORLD, comm);
     return  comm;
 }
+static void freeComm(MPI_Comm *comm) {
+    if(comm && *comm != MPI_COMM_NULL && *comm != MPI_COMM_WORLD && *comm != MPI_COMM_SELF)
+        MPI_Comm_free(comm);
+}
 AnyType DeleteComm(Stack,const AnyType &x){
-    MPI_Comm *comm= *PGetAny<fMPI_Comm>(x);
-    if(comm && (*comm != MPI_COMM_NULL && *comm != MPI_COMM_WORLD))// add MPI_COMM_WORLD FH 11/2010 FH
-      MPI_Comm_free(comm);
+    freeComm(*PGetAny<fMPI_Comm>(x));
     return  Nothing;
 }
 AnyType InitializeRequest(Stack,const AnyType &x){
@@ -2684,7 +2686,11 @@ AnyType splitComm_Op::operator()(Stack stack) const {
     long* pp = GetAny<long*>((*p)(stack));
     unsigned short p = *pp;
     long topology = nargs[0] ? GetAny<long>((*nargs[0])(stack)) : 0;
-    bool excluded = splitCommunicator(*orig_comm, *new_comm, exclude, p, topology);
+    // input and output can refer to the same communicator
+    MPI_Comm replacement = MPI_COMM_NULL;
+    bool excluded = splitCommunicator(*orig_comm, replacement, exclude, p, topology);
+    freeComm(new_comm);
+    *new_comm = replacement;
     *pp = p;
     return static_cast<long>(excluded);
 }

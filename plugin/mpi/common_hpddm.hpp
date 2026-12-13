@@ -90,7 +90,14 @@
 #define HPDDM_NUMBERING 'C'
 #undef CBLAS_H
 
+#if defined(HPDDM_PETSC) && HPDDM_PETSC
+#define HPDDM FreeFEM_PETSc_HPDDM
 #include <HPDDM.hpp>
+#undef HPDDM
+namespace HPDDM = FreeFEM_PETSc_HPDDM;
+#else
+#include <HPDDM.hpp>
+#endif
 
 #if !defined(_HPDDM_)
 #define HPDDM_n n_

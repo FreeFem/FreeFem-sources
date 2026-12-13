@@ -136,23 +136,105 @@ IFMACRO(!privateCreateMat)
     intersection[0].resize(0);
     PhGlobalPrivate supp;
     VhGlobalPrivate suppSmooth;
+IFMACRO(privateDmesh#Periodic)
+    int[int] periodicLabels = (privateDmesh#Periodic')[0];
+    func matrix buildTraceLinks() {
+        int n = VhGlobalPrivate.ndofK;
+        matrix links(VhGlobalPrivate.ndof, VhGlobalPrivate.ndof);
+        for[q, lab : periodicLabels] {
+            matrix facets(globalName.nv, globalName.nbe), cells(globalName.nt, globalName.nv);
+            int[int] onTrace(globalName.nv), touched(globalName.nt), common(globalName.nt);
+            for(int f = 0; f < globalName.nbe; ++f)
+                if(globalName.be(f).label == lab)
+                    for(int j = 0; j < n-1; ++j) {
+                        int v = globalName.be(f)[j];
+                        onTrace[v] = 1;
+                        facets(v,f) = 1;
+                    }
+            for(int k = 0; k < globalName.nt; ++k)
+                for(int j = 0; j < n; ++j) {
+                    int v = globalName[k][j];
+                    if(onTrace[v]) { cells(k,v) = 1; ++touched[k]; }
+                }
+            /* count how many trace vertices of each cell lie on one physical facet */
+            matrix incidence = cells * facets;
+            for[k, f, count : incidence] common[k] = max(common[k], int(count));
+            /* an active vertex on that facet already selects both periodic copies,
+               other active vertices must retain the stars of the touched trace nodes */
+            for[k, count : touched] if(count)
+                for(int i = 0; i < n; ++i)
+                    if(common[k] < count || !onTrace[int(globalName[k][i])])
+                        for(int j = 0; j < n; ++j)
+                            if(i != j && onTrace[int(globalName[k][j])])
+                                links(VhGlobalPrivate(k,i), VhGlobalPrivate(k,j)) = 1;
+        }
+        return links;
+    }
+    matrix traceLinks = buildTraceLinks();
+    VhGlobalPrivate owner;
+    if(trueRestrict) {
+        owner[] = -1;
+        int nodes = VhGlobalPrivate.ndofK;
+        for(int k = 0; k < globalName.nt; ++k)
+            for(int j = 0; j < nodes; ++j) {
+                int dof = VhGlobalPrivate(k,j);
+                owner[][dof] = max(owner[][dof], part[][k]);
+            }
+    }
+    /* restricted weights enter at the first layer, before completing the periodic trace */
+    bool prune = false;
+    VhGlobalPrivate naturalWeight;
+    NewMacro privateLayers(p, seed, layers, weights) {
+        VhGlobalPrivate active;
+        if(trueRestrict && removeZeros) {
+            for[dof, value : active[]] value = owner[][dof] == p;
+            /* a thin partition can own a cell without owning any of its nodes */
+            PhGlobalPrivate missing = seed * (active < 1.e-6);
+            if(missing[].max > 0) {
+                VhGlobalPrivate keep;
+                AddLayers(VhGlobalPrivate, missing[], 1, keep[]);
+                active = max(active, keep);
+            }
+            if(overlap > 1) {
+                seed = active > 0;
+                AddLayers(VhGlobalPrivate, seed[], overlap - 1, active[]);
+            }
+        }
+        else
+            AddLayers(VhGlobalPrivate, seed[], overlap, active[]);
+        naturalWeight[] = active[];
+        bool changed = true;
+        while(changed) {
+            changed = false;
+            for[src, dst, link : traceLinks]
+                if(active[][src] > 0 && active[][dst] == 0) {
+                    active[][dst] = 1;
+                    changed = true;
+                }
+        }
+        weights = active > 0;
+        if(layers > overlap) {
+            seed = weights > 0;
+            AddLayers(VhGlobalPrivate, seed[], layers - overlap, active[]);
+            weights = 0.5 * (weights + active);
+        }
+    } EndMacro
+ENDIFMACRO
+IFMACRO(!privateDmesh#Periodic)
+    bool prune = removeZeros;
+    NewMacro privateLayers(p, seed, layers, weights) AddLayers(VhGlobalPrivate, seed[], layers, weights[]); EndMacro
+ENDIFMACRO
 IFMACRO(privateDmesh#N2O)
     int[int] n2oSplitPrivate(0);
 ENDIFMACRO
     {
         int constant = rank;
         for[i, value : supp[]] value = abs(part[][i] - constant) < 0.1;
-        AddLayers(VhGlobalPrivate, supp[], 2 * overlap, suppSmooth[]);
-        int[int] n2o;
-        meshN neighbors;
-        bool connected = false;
-        for[i, value : suppSmooth[]] if(abs(value - 0.5) < 0.5) connected = true;
-        if(!connected)
-            n2o.resize(0);
-        else
-            neighbors = trunc(globalName, suppSmooth > 0.001 && suppSmooth < 0.999, new2old = n2o);
+        privateLayers(rank, supp, 2 * overlap, suppSmooth)
+IFMACRO(privateDmesh#Periodic)
         Unique(part[], intersection[0], remove = constant);
         if(suppSmooth[].max < 0.01) intersection[0].resize(0);
+ENDIFMACRO
         if(s > 1 && level <= 1) {
 IFMACRO(!privateDmesh#N2O)
             globalName = trunc(globalName, suppSmooth > 0.001, split = s);
@@ -160,26 +242,18 @@ ENDIFMACRO
 IFMACRO(privateDmesh#N2O)
             globalName = trunc(globalName, suppSmooth > 0.001, split = s, new2old = n2oSplitPrivate);
 ENDIFMACRO
+IFMACRO(privateDmesh#Periodic)
+            traceLinks = buildTraceLinks();
+ENDIFMACRO
             supp = abs(part - constant) < 0.1;
             suppSmooth = 0;
-            AddLayers(VhGlobalPrivate, supp[], 2 * overlap, suppSmooth[]);
+            privateLayers(rank, supp, 2 * overlap, suppSmooth)
         }
     }
     int[int] n2oGlobalPrivate, n2oNeighbor;
-IFMACRO(!privateDmesh#CartesianPartitioning)
+IFMACRO((!privateDmesh#CartesianPartitioning)&(!privateDmesh#Periodic))
     if(suppSmooth[].max > 0.01) globalName = trunc(globalName, suppSmooth > 0.001, label = 9999, new2old = n2oGlobalPrivate);
 ENDIFMACRO
-    real eps = globalName.measure;
-    real[int] epsTab(intersection[0].n);
-    mpiRequest[int] rq(2 * intersection[0].n);
-    if(mpiSize(comm) == size) {
-        for(int j = 0; j < intersection[0].n; ++j)
-            Irecv(processor(intersection[0][j], comm, rq[j]), epsTab[j]);
-        for(int j = 0; j < intersection[0].n; ++j)
-            Isend(processor(intersection[0][j], comm, rq[intersection[0].n + j]), eps);
-    }
-    else
-        epsTab = 1.0e+30;
     suppSmooth = suppSmooth;
 IFMACRO(!privateDmesh#N2O)
     if(suppSmooth[].max > 0.01) meshName[level - 1] = trunc(globalName, suppSmooth > 0.501, label = fakeInterface, new2old = n2oNeighbor);
@@ -219,9 +293,8 @@ ENDIFMACRO
 IFMACRO(!privateDmesh#CartesianPartitioning)
     {
         int[int] backup = privateDmesh#N2O;
-        int[int] new = n2oGlobalPrivate(privateDmesh#N2O);
-        privateDmesh#N2O.resize(new.n);
-        privateDmesh#N2O = new;
+        if(n2oGlobalPrivate.n)
+            privateDmesh#N2O = n2oGlobalPrivate(backup);
         n2oNeighbor.resize(backup.n);
         n2oNeighbor = backup;
         if(n2oSplitPrivate.n > 0) {
@@ -251,7 +324,7 @@ ENDIFMACRO
                 for(int i = level - 1; i > 0; --i)
                     meshName[i - 1] = meshName[i];
         }
-        if(!removeZeros && (fakeInterface != -111111 || overlap != 1)) {
+        if(!prune && (fakeInterface != -111111 || overlap != 1)) {
             if(suppSmooth[].min < 0.501) {
                 supp = supp;
                 borderName[level - 1] = trunc(globalName, (suppSmooth > (overlap - 0.999) / real(2 * overlap)) && (suppSmooth < 0.501), label = (abs(fakeInterface) + 1) * 100);
@@ -271,18 +344,21 @@ ENDIFMACRO
             }
         }
         fespace VhLocalPrivate(meshName[level - 1], P1);
-IFMACRO(!privateDmesh#meshName)
-NewMacro privateDmesh#meshName#intersectionDef()partitionIntersectionTab EndMacro
-        real[int][int] partitionIntersectionTab(1 + intersection[0].n);
-        privateDmesh#meshName#intersectionDef[0].resize(intersection[0].n);
+        int[int] localToGlobal = restrict(VhLocalPrivate, VhGlobalPrivate, n2oNeighbor);
+        VhLocalPrivate khi, sum;
+        if(!trueRestrict) {
+IFMACRO(privateDmesh#Periodic)
+            khi[] = naturalWeight[](localToGlobal);
 ENDIFMACRO
-IFMACRO(privateBuildDmesh)
-        privateDmesh#meshName#intersectionDef.resize(1 + intersection[0].n);
-        privateDmesh#meshName#intersectionDef[0].resize(intersection[0].n);
+IFMACRO(privateDmesh#CartesianPartitioning)
+            khi = max(2 * suppSmooth - 1.0, 0.0);
 ENDIFMACRO
-        VhLocalPrivate khi = max(2 * suppSmooth - 1.0, 0.0);
-        VhLocalPrivate sum;
-        sum[] = khi[];
+IFMACRO((!privateDmesh#Periodic)&(!privateDmesh#CartesianPartitioning))
+            khi[] = suppSmooth[](localToGlobal);
+            for[i, value : khi[]] value = max(2 * value - 1.0, 0.0);
+ENDIFMACRO
+            sum[] = khi[];
+        }
         VhGlobalPrivate phi;
         if(n2oGlobalPrivate.n == globalName.nt && s == 1) {
             real[int] restrictionPart(n2oGlobalPrivate.n);
@@ -293,22 +369,35 @@ ENDIFMACRO
         else
             part = part;
         n2oGlobalPrivate.resize(0);
+IFMACRO(!privateDmesh#Periodic)
+        /* only owners present on the restricted mesh can seed an overlap layer */
+        Unique(part[], intersection[0], remove = rank);
+ENDIFMACRO
+IFMACRO(!privateDmesh#meshName)
+NewMacro privateDmesh#meshName#intersectionDef()partitionIntersectionTab EndMacro
+        real[int][int] partitionIntersectionTab(1 + intersection[0].n);
+        privateDmesh#meshName#intersectionDef[0].resize(intersection[0].n);
+ENDIFMACRO
+IFMACRO(privateBuildDmesh)
+        privateDmesh#meshName#intersectionDef.resize(1 + intersection[0].n);
+        privateDmesh#meshName#intersectionDef[0].resize(intersection[0].n);
+ENDIFMACRO
         int numberIntersection = 0;
         if(suppSmooth[].max > 0.01) {
-            int[int] restriction = restrict(VhLocalPrivate, VhGlobalPrivate, n2oNeighbor);
-            n2oNeighbor.resize(0);
-            mpiWaitAll(rq);
             for(int i = 0; i < intersection[0].n; ++i) {
                 PhGlobalPrivate suppPartition = abs(part - intersection[0][i]) < 0.1;
-                AddLayers(VhGlobalPrivate, suppPartition[], overlap, phi[]);
-                if(min(eps, epsTab[i]) > 0.0) {
-                    if(intN(globalName, qforder = 2)(phi) / min(eps, epsTab[i]) > 1.0e-10) {
-                        privateDmesh#meshName#intersectionDef[1 + numberIntersection].resize(restriction.n);
-                        privateDmesh#meshName#intersectionDef[1 + numberIntersection] = phi[](restriction);
-                        if(!trueRestrict)
-                            sum[] += privateDmesh#meshName#intersectionDef[1 + numberIntersection];
-                        intersection[0][numberIntersection++] = intersection[0][i];
+                privateLayers(intersection[0][i], suppPartition, overlap, phi)
+                real[int] shared = phi[](localToGlobal);
+                if(shared.max > 0) {
+                    privateDmesh#meshName#intersectionDef[1 + numberIntersection].resize(localToGlobal.n);
+                    privateDmesh#meshName#intersectionDef[1 + numberIntersection] = shared;
+                    if(!trueRestrict) {
+IFMACRO(privateDmesh#Periodic)
+                        shared = naturalWeight[](localToGlobal);
+ENDIFMACRO
+                        sum[] += shared;
                     }
+                    intersection[0][numberIntersection++] = intersection[0][i];
                 }
             }
         }
@@ -345,10 +434,19 @@ ENDIFMACRO
         meshN[int] meshIntersection(numberIntersection);
 IFMACRO(!privateCreateMat)
         int[int][int] n2oIntersection(0);
-        if(trueRestrict && mpiSize(comm) == size && removeZeros)
+        if(trueRestrict && mpiSize(comm) == size && prune)
             n2oIntersection.resize(numberIntersection);
 ENDIFMACRO
+IFMACRO(privateBuildDmesh)
+        if(prune)
+ENDIFMACRO
         for(int j = 0; j < (s == 1 ? 1 : level); ++j) {
+IFMACRO(vectorialfe)
+            fespace singleComponentWhPrivate(meshName[j], vectorialfe);
+ENDIFMACRO
+IFMACRO(!vectorialfe)
+            fespace singleComponentWhPrivate(meshName[j], P);
+ENDIFMACRO
             for(int i = 0; i < numberIntersection; ++i) {
                 int[int] n2o;
                 VhLocalPrivate partitionIntersection;
@@ -364,19 +462,17 @@ ENDIFMACRO
                                                                                                                                    , new2old = n2o, label = 9999);
 ENDIFMACRO
 IFMACRO(!privateCreateMat)
-                if(j == 0 && trueRestrict && mpiSize(comm) == size && removeZeros) {
+                if(j == 0 && trueRestrict && mpiSize(comm) == size && prune) {
                     n2oIntersection[i].resize(n2o.n);
                     n2oIntersection[i] = n2o;
                 }
-                if(!removeZeros)
+                if(!prune)
 ENDIFMACRO
                 {
 IFMACRO(vectorialfe)
-                    fespace singleComponentWhPrivate(meshName[j], vectorialfe);
                     fespace WhIntersectionPrivate(meshIntersection[i], vectorialfe);
 ENDIFMACRO
 IFMACRO(!vectorialfe)
-                    fespace singleComponentWhPrivate(meshName[j], P);
                     fespace WhIntersectionPrivate(meshIntersection[i], P);
 ENDIFMACRO
                     intersection[1 + i + j * numberIntersection] = restrict(WhIntersectionPrivate, singleComponentWhPrivate, n2o);
@@ -384,7 +480,7 @@ ENDIFMACRO
             }
         }
 IFMACRO(!privateCreateMat)
-        if(s == 1 && level > 1 && !removeZeros)
+        if(s == 1 && level > 1 && !prune)
             for(int j = 1; j < level; ++j)
                 for(int i = 0; i < numberIntersection; ++i) {
                     intersection[1 + i + j * numberIntersection].resize(intersection[1 + i].n);
@@ -417,6 +513,10 @@ IFMACRO(!privateCreateMat)
         if(!trueRestrict)
             khi[] ./= sum[];
         else {
+IFMACRO(privateDmesh#Periodic)
+            for[i, v : khi[]] v = owner[][localToGlobal[i]] == rank;
+ENDIFMACRO
+IFMACRO(!privateDmesh#Periodic)
             khi = abs(part - rank) < 0.1;
             VhLocalPrivate sigma = part;
             for(int i = 0; i < numberIntersection; ++i) {
@@ -427,8 +527,12 @@ IFMACRO(!privateCreateMat)
                     }
                 }
             }
+ENDIFMACRO
         }
-        if(trueRestrict && mpiSize(comm) == size && removeZeros) {
+IFMACRO(privateBuildDmesh)
+        real[int] cellOwner(0);
+ENDIFMACRO
+        if(trueRestrict && mpiSize(comm) == size && prune) {
             assert(level == 1);
             meshN ThIntersection;
             mpiRequest[int] rq(2 * numberIntersection);
@@ -458,6 +562,11 @@ IFMACRO(privateDmesh#N2O)
                     privateDmesh#N2O = n2oFilter;
                 }
 ENDIFMACRO
+IFMACRO(privateBuildDmesh)
+                int[int] kept = n2oNeighbor(n2oRemove);
+                cellOwner.resize(kept.n);
+                cellOwner = rank;
+ENDIFMACRO
                 khi = khi;
                 fespace PhLocalPrivate(meshName[0], P0);
                 for(int k = 0; k < 2 * numberIntersection; ++k) {
@@ -471,6 +580,16 @@ ENDIFMACRO
                             PhLocalPrivate afterTrunc;
                             afterTrunc[] = tmpRemove(n2oRemove);
                             meshIntersection[i] = trunc(meshName[0], afterTrunc > 1.0e-6, label = 9999, new2old = n2oIntersection[i]);
+IFMACRO(privateBuildDmesh)
+                            /* a cell can lose its owner when none of its vertices belong to that process:
+                               prefer the original owner, then the lowest process retaining the cell */
+                            int peer = privateDmesh#meshName#intersectionDef[0][i];
+                            for[j, k : n2oIntersection[i]] {
+                                int original = part[][kept[k]];
+                                if(peer == original || (cellOwner[k] != original && peer < cellOwner[k]))
+                                    cellOwner[k] = peer;
+                            }
+ENDIFMACRO
                         }
                         else {
                             skip.resize(skip.n + 1);
@@ -503,6 +622,12 @@ ENDIFMACRO
             }
             mpiWaitAll(rq);
             intersection.resize(1 + numberIntersection - skip.n);
+IFMACRO(vectorialfe)
+            fespace singleComponentWhPrivate(meshName[0], vectorialfe);
+ENDIFMACRO
+IFMACRO(!vectorialfe)
+            fespace singleComponentWhPrivate(meshName[0], P);
+ENDIFMACRO
             j = 0;
             for(int i = 0; i < numberIntersection; ++i) {
                 bool skipped = false;
@@ -514,11 +639,9 @@ ENDIFMACRO
                 }
                 if(!skipped) {
 IFMACRO(vectorialfe)
-                    fespace singleComponentWhPrivate(meshName[0], vectorialfe);
                     fespace WhIntersectionPrivate(meshIntersection[i], vectorialfe);
 ENDIFMACRO
 IFMACRO(!vectorialfe)
-                    fespace singleComponentWhPrivate(meshName[0], P);
                     fespace WhIntersectionPrivate(meshIntersection[i], P);
 ENDIFMACRO
                     intersection[1 + i - j] = restrict(WhIntersectionPrivate, singleComponentWhPrivate, n2oIntersection[i]);
@@ -591,11 +714,9 @@ ENDIFMACRO
 IFMACRO(!privateCreatePartition)
 IFMACRO(!privateCreateMat)
 IFMACRO(privateBuildDmesh)
-        fespace PhLocalPrivate(meshName[level - 1], P0);
-        PhLocalPrivate partLocal;
-        partLocal = part;
-        privateDmesh#meshName#khiDef[1].resize(partLocal[].n);
-        privateDmesh#meshName#khiDef[1] = partLocal[];
+        privateDmesh#meshName#khiDef[1].resize(meshName[level - 1].nt);
+        if(cellOwner.n) privateDmesh#meshName#khiDef[1] = cellOwner;
+        else privateDmesh#meshName#khiDef[1] = part[](n2oNeighbor);
 ENDIFMACRO
 ENDIFMACRO
 ENDIFMACRO
@@ -748,6 +869,7 @@ NewMacro privateDmesh#ThTab#khi()privateDmesh#ThName#khiDef EndMacro
 NewMacro privateDmesh#ThTab#intersection()privateDmesh#ThName#intersectionDef EndMacro
 IFMACRO(ThName#N2O)
 NewMacro privateDmesh#N2O()ThName#N2O EndMacro
+ENDIFMACRO
 IFMACRO(ThName#Periodicity)
 if(mpirank == 0) cout << "Deprecated \"" << Stringification(ThName) << "Periodicity\" macro, switch to: \n  NewMacro " << Stringification(ThName) << "Periodic() EndMacro" << endl; /* TODO FIXME: remove at some point (deprecated since January 2026) */
 ENDIFMACRO
@@ -756,7 +878,6 @@ IFMACRO(ThName#Periodicity)
 exit(21); /* not currently implemented */
 ENDIFMACRO
 NewMacro privateDmesh#Periodic()ThName#Periodic EndMacro
-ENDIFMACRO
 ENDIFMACRO
 IFMACRO(ThName#UserPartitioning)
 IFMACRO(ThName#RefinementFactor)
@@ -772,6 +893,7 @@ int privateS = 1;
 buildOverlapWithPartitioning(ThName, privateBorder, ThName#UserPartitioning, -111111, privateS, ThName#Overlap, intersection, privateDmesh#ThName#khi[0], P1, ThName#Comm, false);
 ENDIFMACRO
 ENDIFMACRO
+IFMACRO(!ThName#UserPartitioning)
 IFMACRO((ThName#Periodic)|(ThName#Periodicity))
 IFMACRO(ThName#RefinementFactor)
 exit(12); /* not currently implemented */
@@ -796,7 +918,6 @@ buildPeriodic(ThName, 1, intersection, privateDmesh#ThName#khi[0], P1, ThName#Co
 ENDIFMACRO
 ENDIFMACRO
 ENDIFMACRO
-IFMACRO(!ThName#UserPartitioning)
 IFMACRO((!ThName#Periodic)&(!ThName#Periodicity))
 IFMACRO(ThName#CartesianPartitioning)
 IFMACRO(!dimension)
@@ -846,10 +967,10 @@ ENDIFMACRO
 if(ThName#Comm) {
 IFMACRO(!dimension)
     NewMacro dimension()2 EndMacro
-ENDIFMACRO
 IFMACRO(!meshN)
     NewMacro meshN()mesh EndMacro
     NewMacro intN()int2d EndMacro
+ENDIFMACRO
 ENDIFMACRO
     int[int] neighbors;
     {
@@ -862,7 +983,6 @@ ENDIFMACRO
             real tmp = ThName.hmax;
             mpiAllReduce(tmp, hmax, ThName#Comm, mpiMAX);
         }
-        int between = 0;
         int size = mpiSize(ThName#Comm);
         int rank = mpiRank(ThName#Comm);
         for(int i = 0; i < size; ++i) {
@@ -890,7 +1010,8 @@ ENDIFMACRO
     DmeshReconstructWithNeighbors(ThName, neighbors)
 }
 EndMacro
-macro DmeshReconstructWithNeighbors(ThName, neighborsName)
+
+macro DmeshReconstructWithNeighbors(ThName, candidateNeighbors)
 IFMACRO(!privateDmesh#ThName)
 NewMacro privateDmesh#ThName()privateDmesh#ThName EndMacro
 NewMacro privateDmesh#ThName#khi()privateDmesh#ThName#khiDef EndMacro
@@ -902,46 +1023,59 @@ ENDIFMACRO
 IFMACRO(!ThName#Comm)
     NewMacro ThName#Comm()mpiCommWorld EndMacro
 ENDIFMACRO
+IFMACRO((!dimension)|(!meshN)|(!intN))
+    if(mpirank == 0) cout << "DmeshReconstructWithNeighbors requires dimension to be set before including macro_ddm.idp" << endl;
+    exit(1);
+ENDIFMACRO
+IFMACRO((dimension)&(meshN)&(intN))
     real[int] part;
     {
         if(verbosity > 0)
             mpiBarrier(ThName#Comm);
         real timerReconstruction = mpiWtime();
+        int rank = mpiRank(ThName#Comm);
+        int[int] neighborsName = candidateNeighbors;
+IFMACRO(ThName#Periodic)
+        /* include the neighbors of boundary processes: they may touch a periodic
+           vertex without owning a periodic edge or face */
+        int[int] lab = (ThName#Periodic')[0], localLabels = labels(ThName);
+        int size = mpiSize(ThName#Comm);
+        int[int] local(size), nearBoundary(size);
+        local = 0;
+        for[i, l : localLabels] for[j, p : lab] if(l == p) local[rank] = 1;
+        if(local[rank]) for[i, p : candidateNeighbors] local[p] = 1;
+        mpiAllReduce(local, nearBoundary, ThName#Comm, mpiMAX);
+        if(nearBoundary[rank]) {
+            nearBoundary[rank] = 0;
+            for[i, p : candidateNeighbors] nearBoundary[p] = 1;
+            findall(nearBoundary, 1, neighborsName);
+        }
+ENDIFMACRO
+IFMACRO(!ThName#Overlap)
         varf vG(uPrivate, vPrivate) = on(labels(ThName), uPrivate = 1.0);
         fespace VhGammaPrivate(ThName, P1);
         VhGammaPrivate gamma;
         gamma[] = vG(0, VhGammaPrivate, tgv = -1);
-        meshN[int] ThTab(neighborsName.n + 2);
+        meshN skin = trunc(ThName, gamma > 0.01, label = -111112);
+ENDIFMACRO
+IFMACRO(ThName#Overlap)
+        meshN skin = ThName;
+ENDIFMACRO
+        bool hasInterior = skin.nt < ThName.nt;
+        meshN[int] ThTab(neighborsName.n + 1 + hasInterior);
         neighborsName.sort;
         int between = 0;
-        int rank = mpiRank(ThName#Comm);
-        for(int i = 0; i < neighborsName.n; ++i)
-            if(neighborsName[i] > rank) {
-                between = i;
-                break;
-            }
-        if(neighborsName.n)
-            if(neighborsName[neighborsName.n - 1] < rank)
-                between = neighborsName.n;
+        while(between < neighborsName.n && neighborsName[between] < rank) ++between;
         mpiRequest[int] rqRecv(neighborsName.n);
         for[i, value : neighborsName]
             Irecv(processor(value, ThName#Comm, rqRecv[i]), ThTab[i + (i >= between)]);
-IFMACRO(!ThName#Overlap)
-        ThTab[between] = trunc(ThName, gamma > 0.01, label = -111112);
-ENDIFMACRO
-IFMACRO(ThName#Overlap)
-        ThTab[between] = ThName;
-ENDIFMACRO
+        ThTab[between] = skin;
         mpiRequest[int] rqSend(neighborsName.n);
         for[i, value : neighborsName]
+            Isend(processor(value, ThName#Comm, rqSend[i]), skin);
 IFMACRO(!ThName#Overlap)
-            Isend(processor(value, ThName#Comm, rqSend[i]), ThTab[between]);
-ENDIFMACRO
-IFMACRO(ThName#Overlap)
-            Isend(processor(value, ThName#Comm, rqSend[i]), ThName);
-ENDIFMACRO
-IFMACRO(!ThName#Overlap)
-        ThTab[neighborsName.n + 1] = trunc(ThName, gamma < 0.01, label = -111112);
+        if(hasInterior)
+            ThTab[neighborsName.n + 1] = trunc(ThName, gamma < 0.01, label = -111112);
 ENDIFMACRO
         mpiWaitAll(rqRecv);
 IFMACRO(dimension,3)
@@ -981,12 +1115,16 @@ ENDIFMACRO
 IFMACRO(ThName#N2O)
     NewMacro privateDmesh#N2O()ThName#N2O EndMacro
 ENDIFMACRO
+IFMACRO(ThName#Periodic)
+    NewMacro privateDmesh#Periodic()ThName#Periodic EndMacro
+ENDIFMACRO
 IFMACRO(ThName#Overlap)
     meshN ThBorder;
     buildOverlapWithPartitioning(ThName, ThBorder, part, -111111, 1, ThName#Overlap, intersection, privateDmesh#ThName#khi[0], P1, ThName#Comm, false);
 ENDIFMACRO
 IFMACRO(!ThName#Overlap)
     buildWithPartitioning(ThName, part, 1, intersection, privateDmesh#ThName#khi[0], P1, ThName#Comm);
+ENDIFMACRO
 ENDIFMACRO
 }
 EndMacro
@@ -1202,25 +1340,27 @@ IFMACRO(privateDmesh#CartesianPartitioning)
         {
             real[int] bb(2 * dimension);
             boundingbox(ThGlobal, bb);
-            PhGlobalPrivate xx = x / (bb[1] - bb[0]), yy = y / (bb[3] - bb[2])
+            PhGlobalPrivate xx = (x - bb[0]) / (bb[1] - bb[0]), yy = (y - bb[2]) / (bb[3] - bb[2]);
+            int size = mpiSize(comm);
 IFMACRO(dimension,2)
-                                                                              ;
-            int i = int(sqrt(mpiSize(comm)));
-            while(mpiSize(comm) % i != 0)
+            int i = int(sqrt(size));
+            while(size % i != 0)
                 --i;
-            int j = mpiSize(comm) / i;
+            int j = size / i;
             partGlobal = int(j * xx) + int(i * yy) * j;
 ENDIFMACRO
 IFMACRO(dimension,3)
-                                                                              , zz = z / (bb[5] - bb[4]);
-            int i = int(mpiSize(comm)^(0.333333333333333));
-            while(mpiSize(comm) % i != 0)
+            PhGlobalPrivate zz = (z - bb[4]) / (bb[5] - bb[4]);
+            int i = 1;
+            while(i + 1 <= size / (i + 1) / (i + 1))
+                ++i;
+            while(size % i != 0)
                 --i;
-            real p = mpiSize(comm) / i;
+            int p = size / i;
             int j = int(sqrt(p));
             while(p % j != 0)
                 --j;
-            int k = int(p / j);
+            int k = p / j;
             partGlobal = int(i * zz) * k * j + int(j * yy) * k + int(k * xx);
 ENDIFMACRO
         }
@@ -1660,14 +1800,11 @@ else {
     searchMethod = 0;
     real[int] bb(2 * dimension);
     boundingbox(ThName, bb);
-    bb(0) -= safety * ThName.hmax;
-    bb(1) += safety * ThName.hmax;
-    bb(2) -= safety * ThName.hmax;
-    bb(3) += safety * ThName.hmax;
-IFMACRO(dimension,3)
-    bb(4) -= safety * ThName.hmax;
-    bb(5) += safety * ThName.hmax;
-ENDIFMACRO
+    real padding = safety * ThName.hmax;
+    for(int i = 0; i < dimension; ++i) {
+        bb[2 * i] -= padding;
+        bb[2 * i + 1] += padding;
+    }
     int size = mpiSize(ThName#Comm);
     real[int] bbAll(2 * dimension * size);
     mpiAllgather(bb, bbAll, ThName#Comm);
@@ -1692,7 +1829,6 @@ ENDIFMACRO
             rankExchange[rankExchange.n - 1] = i;
         }
     }
-    real[int] D, backupRegion(ThName.nt);
 IFMACRO(dimension,2)
     func PkVel = [ThSinglePk, ThSinglePk];
 ENDIFMACRO
@@ -1712,7 +1848,9 @@ ENDIFMACRO
             khi = khiP1;
         else
             khi[] = khiP1[];
-        for[i, value : uVelLocal[]] value *= khi[][i / dimension];
+        /* velocity coefficients are interleaved by component */
+        for(int c = 0; c < dimension; ++c)
+            uVelLocal[](c:c + VhVelPrivate.ndof - 1:dimension) .*= khi[];
         buffer(0:VhVelPrivate.ndof - 1) = uVelLocal[];
         buffer(VhVelPrivate.ndof:VhVelPrivate.ndof + VhKhiPrivate.ndof - 1) = khi[];
         if(khi[].n != uKhi[].n) {
@@ -1723,11 +1861,6 @@ ENDIFMACRO
             buffer(VhVelPrivate.ndof:VhVelPrivate.ndof + VhKhiPrivate.ndof - 1) .*= uKhi[];
     }
     fespace PhPartPrivate(ThName, P0);
-    {
-        PhPartPrivate backup = region;
-        backupRegion = backup[];
-        ThName = change(ThName, fregion = privateDmesh#ThName#khiDef[1][nuTriangle]);
-    }
     meshN[int] recvTh(rankExchange.n);
     meshN[int] sendTh(rankExchange.n);
     real[int][int] exchangeU(rankExchange.n + rankExchange.n);
@@ -1736,7 +1869,7 @@ ENDIFMACRO
     mpiRequest[int] rqRecvTh(rankExchange.n);
     mpiRequest[int] rqRecvU(rankExchange.n);
     for[i, value : rankExchange]
-        Irecv(processor(value, rqRecvTh[i]), recvTh[i]);
+        Irecv(processor(value, ThName#Comm, rqRecvTh[i]), recvTh[i]);
     for[i, value : rankExchange] {
         PhPartPrivate part;
 IFMACRO(dimension,2)
@@ -1755,24 +1888,20 @@ IFMACRO(dimension,3)
 ENDIFMACRO
         if(part[].linfty > 1.0e-2) {
             int[int] n2o;
-            sendTh[i] = trunc(ThName, part > 1.0e-2, new2old = n2o);
+            sendTh[i] = trunc(ThName, part > 1.0e-2, new2old = n2o,
+                              fregion = privateDmesh#ThName#khiDef[1][n2o[nuTriangle]]);
             fespace VhRestrictionPrivate(sendTh[i], ThSinglePk);
-            int[int] map;
-            map = restrict(VhRestrictionPrivate, VhKhiPrivate, n2o);
-            exchangeU[rankExchange.n + i].resize(VhRestrictionPrivate.ndof * (dimension + 1));
-            for[j, w : map] {
-                exchangeU[rankExchange.n + i][dimension * j] = buffer[dimension * w];
-                exchangeU[rankExchange.n + i][dimension * j + 1] = buffer[dimension * w + 1];
-IFMACRO(dimension,3)
-                exchangeU[rankExchange.n + i][dimension * j + 2] = buffer[dimension * w + 2];
-ENDIFMACRO
-                exchangeU[rankExchange.n + i][VhRestrictionPrivate.ndof * dimension + j] = buffer[VhKhiPrivate.ndof * dimension + w];
-            }
-            Isend(processor(value, rqSendTh[i]), sendTh[i]);
-            Isend(processor(value, rqSendU[i]), exchangeU[rankExchange.n + i]);
+            int[int] map = restrict(VhRestrictionPrivate, VhKhiPrivate, n2o);
+            int n = dimension * map.n;
+            exchangeU[rankExchange.n + i].resize(n + map.n);
+            for(int c = 0; c < dimension; ++c)
+                exchangeU[rankExchange.n + i](c:c + n - 1:dimension) = buffer(c:c + VhVelPrivate.ndof - 1:dimension)(map);
+            exchangeU[rankExchange.n + i](n:n + map.n - 1) = buffer(VhVelPrivate.ndof:buffer.n - 1)(map);
+            Isend(processor(value, ThName#Comm, rqSendTh[i]), sendTh[i]);
+            Isend(processor(value, ThName#Comm, rqSendU[i]), exchangeU[rankExchange.n + i]);
         }
         else
-            Isend(processor(value, rqSendTh[i]), sendTh[i]);
+            Isend(processor(value, ThName#Comm, rqSendTh[i]), sendTh[i]);
     }
     meshN gluedExchange;
     {
@@ -1783,11 +1912,17 @@ ENDIFMACRO
             if(recvTh[index].nt) {
                 fespace VhRestrictionPrivate(recvTh[index], ThSinglePk);
                 exchangeU[index].resize(VhRestrictionPrivate.ndof * (dimension + 1));
-                Irecv(processor(rankExchange[index], rqRecvU[index]), exchangeU[index]);
+                Irecv(processor(rankExchange[index], ThName#Comm, rqRecvU[index]), exchangeU[index]);
+            }
+        }
+        /* glue in process order so the triangulation is independent of message arrival */
+        for[index, peer : rankExchange] {
+            if(recvTh[index].nt) {
                 fespace PhRestrictionPrivate(recvTh[index], P0);
-                PhRestrictionPrivate ind = abs(region - rankExchange[index]) < 1.0e-2 ? 1.0 : 0.0;
-                if(abs(ind[].max - 1.0) < 1.0e-2) {
-                    toGlue[j] = trunc(recvTh[index], ind > 1.0e-2);
+                PhRestrictionPrivate ind = abs(region - peer) < 1.0e-2;
+                if(ind[].max > 1.0e-2) {
+                    if(ind[].min > 1.0e-2) toGlue[j] = recvTh[index];
+                    else toGlue[j] = trunc(recvTh[index], ind > 1.0e-2);
                     ++j;
                 }
             }
@@ -1795,7 +1930,6 @@ ENDIFMACRO
         toGlue.resize(j);
         gluedExchange = gluemesh(toGlue);
     }
-    meshN interpolateExchange;
     fespace VhVelExchangePrivate(gluedExchange, PkVel);
     fespace VhKhiExchangePrivate(gluedExchange, ThSinglePk);
     VhVelExchangePrivate defVel(uVelExchange);
@@ -1810,14 +1944,19 @@ ENDIFMACRO
                     R.thresholding(1.0e-2);
                     assert(R.nnz == R.n);
                 }
-                for[i, j, value : R] {
-                    uVelExchange[][dimension * j] += exchangeU[index][dimension * i];
-                    uVelExchange[][dimension * j + 1] += exchangeU[index][dimension * i + 1];
-IFMACRO(dimension,3)
-                    uVelExchange[][dimension * j + 2] += exchangeU[index][dimension * i + 2];
-ENDIFMACRO
-                    uKhiExchange[][j] += exchangeU[index][dimension * VhRestrictionPrivate.ndof + i];
+                int[int] I, J;
+                real[int] C;
+                [I, J, C] = R;
+                I.resize(R.nnz);
+                J.resize(R.nnz);
+                int n = dimension * VhRestrictionPrivate.ndof;
+                real[int] gathered(R.nnz);
+                for(int c = 0; c < dimension; ++c) {
+                    gathered = exchangeU[index](c:c + n - 1:dimension)(I);
+                    uVelExchange[](c:c + VhVelExchangePrivate.ndof - 1:dimension)(J) += gathered;
                 }
+                gathered = exchangeU[index](n:exchangeU[index].n - 1)(I);
+                uKhiExchange[](J) += gathered;
             }
         }
     }
@@ -1836,16 +1975,11 @@ ENDIFMACRO
     VhVelExchangeSafetyPrivate defVel(uVelExchangeSafety);
     VhKhiExchangeSafetyPrivate uKhiExchangeSafety;
     uKhiExchangeSafety[] = uKhiExchange[](map);
-    for[j, w : map] {
-        uVelExchangeSafety[][dimension * j] = uVelExchange[][dimension * w];
-        uVelExchangeSafety[][dimension * j + 1] = uVelExchange[][dimension * w + 1];
-IFMACRO(dimension,3)
-        uVelExchangeSafety[][dimension * j + 2] = uVelExchange[][dimension * w + 2];
-ENDIFMACRO
-    }
+    for(int c = 0; c < dimension; ++c)
+        uVelExchangeSafety[](c:c + VhVelExchangeSafetyPrivate.ndof - 1:dimension)
+            = uVelExchange[](c:c + VhVelExchangePrivate.ndof - 1:dimension)(map);
     uKhiExchangeSafety = convect(defVel(uVelExchangeSafety), dt, uKhiExchangeSafety);
     uKhi = uKhiExchangeSafety;
-    ThName = change(ThName, fregion = backupRegion[nuTriangle]);
     mpiWaitAll(rqSendTh);
     mpiWaitAll(rqSendU);
 }
@@ -1907,20 +2041,11 @@ IFMACRO(!ThName#NestedIn#ThNew)
         if(ThNew.nt) boundingbox(ThNew, tmp);
         else tmp = 1.0e+30;
         bb(2 * dimension:4 * dimension - 1) = tmp;
-        bb(0) -= max(ThName.hmax, ThNew.hmax);
-        bb(1) += max(ThName.hmax, ThNew.hmax);
-        bb(2) -= max(ThName.hmax, ThNew.hmax);
-        bb(3) += max(ThName.hmax, ThNew.hmax);
-        bb(4) -= max(ThName.hmax, ThNew.hmax);
-        bb(5) += max(ThName.hmax, ThNew.hmax);
-        bb(6) -= max(ThName.hmax, ThNew.hmax);
-        bb(7) += max(ThName.hmax, ThNew.hmax);
-IFMACRO(dimension,3)
-        bb(8) -= max(ThName.hmax, ThNew.hmax);
-        bb(9) += max(ThName.hmax, ThNew.hmax);
-        bb(10) -= max(ThName.hmax, ThNew.hmax);
-        bb(11) += max(ThName.hmax, ThNew.hmax);
-ENDIFMACRO
+        real padding = max(ThName.hmax, ThNew.hmax);
+        for(int i = 0; i < 2 * dimension; ++i) {
+            bb[2 * i] -= padding;
+            bb[2 * i + 1] += padding;
+        }
     }
     int size = mpiSize(ThName#Comm);
     real[int] bbAll(4 * dimension * size);
@@ -1965,7 +2090,7 @@ ENDIFMACRO
             rankSend[rankSend.n - 1] = i;
         }
     }
-    real[int] D, backupRegion(ThName.nt);
+    real[int] D;
     VhLocalOldPrivate<PetscScalar> def(scaledU);
 IFMACRO(!transfer#Q)
     PartitionCreate(ThName, D, Pk)
@@ -1981,14 +2106,7 @@ IFMACRO(transfer#Q)
 ENDIFMACRO
     for[i, value : D] scaledU[][i] *= value;
     fespace PhPartPrivate(ThName, P0);
-    if(PhPartPrivate.ndof) {
-        PhPartPrivate backup = region;
-        backupRegion = backup[];
-        int[int] newRegion(ThName.nt);
-        int rank = mpiRank(ThName#Comm);
-        for[i, value : privateDmesh#ThName#khiDef[1]] newRegion[i] = abs(value - rank) < 1.0e-2;
-        ThName = change(ThName, fregion = newRegion[nuTriangle]);
-    }
+    int rank = mpiRank(ThName#Comm);
     meshN[int] recvTh(rankRecv.n);
     meshN[int] sendTh(rankSend.n);
     PetscScalar[int][int] exchangeU(rankSend.n + rankRecv.n);
@@ -1997,7 +2115,7 @@ ENDIFMACRO
     mpiRequest[int] rqRecvTh(rankRecv.n);
     mpiRequest[int] rqRecvU(rankRecv.n);
     for[i, value : rankRecv]
-        Irecv(processor(value, rqRecvTh[i]), recvTh[i]);
+        Irecv(processor(value, ThName#Comm, rqRecvTh[i]), recvTh[i]);
     for[i, value : rankSend] {
         if(PhPartPrivate.ndof) {
             PhPartPrivate part;
@@ -2017,17 +2135,18 @@ IFMACRO(dimension,3)
 ENDIFMACRO
             if(part[].linfty > 1.0e-2) {
                 int[int] n2o;
-                sendTh[i] = trunc(ThName, part > 1.0e-2, new2old = n2o);
+                sendTh[i] = trunc(ThName, part > 1.0e-2, new2old = n2o,
+                                  fregion = int(abs(privateDmesh#ThName#khiDef[1][n2o[nuTriangle]] - rank) < 1.0e-2));
                 fespace VhRestrictionPrivate(sendTh[i], Pk);
                 int[int] map = restrict(VhRestrictionPrivate, VhLocalOldPrivate, n2o);
                 exchangeU[rankRecv.n + i].resize(VhRestrictionPrivate.ndof);
                 exchangeU[rankRecv.n + i] = scaledU[](map);
-                Isend(processor(value, rqSendTh[i]), sendTh[i]);
-                Isend(processor(value, rqSendU[i]), exchangeU[rankRecv.n + i]);
+                Isend(processor(value, ThName#Comm, rqSendTh[i]), sendTh[i]);
+                Isend(processor(value, ThName#Comm, rqSendU[i]), exchangeU[rankRecv.n + i]);
             }
         }
         if(exchangeU[rankRecv.n + i].n == 0)
-            Isend(processor(value, rqSendTh[i]), sendTh[i]);
+            Isend(processor(value, ThName#Comm, rqSendTh[i]), sendTh[i]);
     }
     meshN gluedExchange;
     {
@@ -2038,11 +2157,17 @@ ENDIFMACRO
             if(recvTh[index].nt) {
                 fespace VhRestrictionPrivate(recvTh[index], Pk);
                 exchangeU[index].resize(VhRestrictionPrivate.ndof);
-                Irecv(processor(rankRecv[index], rqRecvU[index]), exchangeU[index]);
+                Irecv(processor(rankRecv[index], ThName#Comm, rqRecvU[index]), exchangeU[index]);
+            }
+        }
+        /* glue in process order so the triangulation is independent of message arrival */
+        for(int index = 0; index < rankRecv.n; ++index) {
+            if(recvTh[index].nt) {
                 fespace PhRestrictionPrivate(recvTh[index], P0);
                 PhRestrictionPrivate ind = region;
-                if(abs(ind[].max - 1.0) < 1.0e-2) {
-                    toGlue[j] = trunc(recvTh[index], ind > 1.0e-2);
+                if(ind[].max > 1.0e-2) {
+                    if(ind[].min > 1.0e-2) toGlue[j] = recvTh[index];
+                    else toGlue[j] = trunc(recvTh[index], ind > 1.0e-2);
                     ++j;
                 }
             }
@@ -2050,8 +2175,6 @@ ENDIFMACRO
         toGlue.resize(j);
         gluedExchange = gluemesh(toGlue);
     }
-    meshN interpolateExchange;
-    fespace PhExchangePrivate(gluedExchange, P0);
     fespace VhExchangePrivate(gluedExchange, Pk);
     VhExchangePrivate<PetscScalar> def(uExchange);
     if(VhExchangePrivate.ndof) uExchange[] = 0.0;
@@ -2060,9 +2183,9 @@ ENDIFMACRO
         if(index != mpiUndefined) {
             if(recvTh[index].nt) {
                 fespace VhRestrictionPrivate(recvTh[index], Pk);
-                VhRestrictionPrivate<PetscScalar> def(uLocal);
-                uLocal[] = exchangeU[index];
-                matrix R = interpolate(VhExchangePrivate, VhRestrictionPrivate, inside = 1);
+                /* each received patch is a subset of the glued source mesh:
+                   search at patch unknowns and transpose the resulting restriction */
+                matrix R = interpolate(VhRestrictionPrivate, VhExchangePrivate, inside = 1, t = 1);
                 int[int] I, J;
                 real[int] C;
                 [I, J, C] = R;
@@ -2086,7 +2209,6 @@ IFMACRO(transfer#Q)
         constructor(P, uANew, uA, locPetscScalar, numbering = empty);
     }
 ENDIFMACRO
-    if(ThName.nt) ThName = change(ThName, fregion = backupRegion[nuTriangle]);
     mpiWaitAll(rqSendTh);
     mpiWaitAll(rqSendU);
 ENDIFMACRO
@@ -2305,6 +2427,22 @@ ENDIFMACRO
 IFMACRO(!with)
         PetscScalar[int] visited(VhGlobalGatherPrivate.ndof);
         visited = 1.0;
+        NewMacro gatherValues(R, values) {
+            PetscScalar[int] buffer = R' * values;
+            buffer .*= visited;
+            uNew[] += buffer;
+            PetscScalar[int] ones(R.n);
+            ones = -1.0;
+            visited += R' * ones;
+IFMACRO(PetscScalar,real)
+            /* clamp the mask at zero, including unknowns shared by several patches */
+            visited += abs(visited);
+            visited *= 0.5;
+ENDIFMACRO
+IFMACRO(!PetscScalar,real)
+            for[j, value : visited] value = max(real(value), 0.0);
+ENDIFMACRO
+        } EndMacro
 ENDIFMACRO
         {
             fespace VhRestrictionPrivate(ThName, Pk);
@@ -2313,13 +2451,7 @@ IFMACRO(with,PETSc)
             uNew[] += R' * vPrivate;
 ENDIFMACRO
 IFMACRO(!with)
-            PetscScalar[int] buffer = R' * uPrivate[];
-            buffer .*= visited;
-            PetscScalar[int] ones(VhRestrictionPrivate.ndof);
-            ones = -1.0;
-            visited += R' * ones;
-            for[j, value : visited] value = max(abs(value), 0.0);
-            uNew[] += buffer;
+            gatherValues(R, uPrivate[])
 ENDIFMACRO
         }
         for(int i = 0; i < mpiSize(comm) - 1; ++i) {
@@ -2330,13 +2462,7 @@ IFMACRO(with,PETSc)
             uNew[] += R' * recvU[index];
 ENDIFMACRO
 IFMACRO(!with)
-            PetscScalar[int] buffer = R' * recvU[index];
-            buffer .*= visited;
-            PetscScalar[int] ones(VhRestrictionPrivate.ndof);
-            ones = -1.0;
-            visited += R' * ones;
-            for[j, value : visited] value = max(abs(value), 0.0);
-            uNew[] += buffer;
+            gatherValues(R, recvU[index])
 ENDIFMACRO
         }
 IFMACRO(with,PETSc)
@@ -2415,8 +2541,6 @@ ENDIFMACRO
     int[int] numberingV;
     GlobalNumbering(MatT, numberingT);
     GlobalNumbering(MatV, numberingV);
-    fespace VhLocalPrivateT(ThName, P0);
-    fespace VhGlobalPrivateT(ThGlobal, P0);
     fespace VhLocalPrivateV(ThName, P1);
     fespace VhGlobalPrivateV(ThGlobal, P1);
     PetscScalar[int] numberingScalarT(numberingT.n), globalT, reduceT(ThGlobal.nt);
@@ -2429,24 +2553,20 @@ ENDIFMACRO
         ChangeNumbering(MatT, numberingScalarT, globalT, inverse = true);
         ChangeNumbering(MatV, numberingScalarV, globalV, inverse = true);
 IFMACRO(ThName#N2O)
-        int[int] restrictionT = restrict(VhLocalPrivateT, VhGlobalPrivateT, ThName#N2O);
-        int[int] restrictionV = restrict(VhLocalPrivateV, VhGlobalPrivateV, ThName#N2O);
+        NewMacro parentCells()ThName#N2O EndMacro
 ENDIFMACRO
 IFMACRO(!ThName#N2O)
-        int[int] restrictionT, restrictionV;
-        {
-            fespace PhGlobalPrivate(ThGlobal, P0);
-            fespace PhLocalPrivate(ThName, P0);
-            matrix R = interpolate(PhLocalPrivate, PhGlobalPrivate);
-            int[int] I, J;
-            real[int] C;
-            [I, J, C] = R;
-            restrictionT = restrict(VhLocalPrivateT, VhGlobalPrivateT, J);
-            restrictionV = restrict(VhLocalPrivateV, VhGlobalPrivateV, J);
-        }
+        fespace PhGlobalPrivate(ThGlobal, P0);
+        fespace PhLocalPrivate(ThName, P0);
+        PhGlobalPrivate cell;
+        cell[] = 0:ThGlobal.nt - 1;
+        PhLocalPrivate localCell = cell;
+        int[int] parentCells(ThName.nt);
+        parentCells = lround(localCell[]);
 ENDIFMACRO
-        for[i, value : restrictionT] reduceT[value] = numberingScalarT[i];
-        for[i, value : restrictionV] reduceV[value] = numberingScalarV[i];
+        int[int] restrictionV = restrict(VhLocalPrivateV, VhGlobalPrivateV, parentCells);
+        reduceT(parentCells) = numberingScalarT;
+        reduceV(restrictionV) = numberingScalarV;
     }
     globalT.resize(ThGlobal.nt);
     globalV.resize(ThGlobal.nv);
