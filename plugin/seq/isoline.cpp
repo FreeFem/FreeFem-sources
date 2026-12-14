@@ -55,8 +55,6 @@ using namespace Fem2D;
 // fonction determinant les points d'intersection
 static int debug = 0;
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
 class FINDLOCALMIN_P1_Op : public E_F0mps {
  public:
   Expression eTh, eu, er;
@@ -92,10 +90,9 @@ class FINDLOCALMIN_P1_Op : public E_F0mps {
   AnyType operator( )(Stack stack) const;
 };
 
-template< class MMesh2 >
-basicAC_F0::name_and_type FINDLOCALMIN_P1_Op< MMesh2 >::name_param[] = {{"eps", &typeid(double)},
+basicAC_F0::name_and_type FINDLOCALMIN_P1_Op::name_param[] = {{"eps", &typeid(double)},
                                                               {"convex", &typeid(long)}};
-template<class Mesh>
+template<class MMesh>
 class ISOLINE_P1_Op : public E_F0mps {
  public:
   Expression eTh, eff, emat, exx, eyy, exy, iso;
@@ -133,8 +130,8 @@ class ISOLINE_P1_Op : public E_F0mps {
 
   AnyType operator( )(Stack stack) const;
 };
-template<class Mesh>
-basicAC_F0::name_and_type ISOLINE_P1_Op<Mesh>::name_param[] = {
+template<class MMesh>
+basicAC_F0::name_and_type ISOLINE_P1_Op<MMesh>::name_param[] = {
   {"iso", &typeid(double)},   {"close", &typeid(long)}, {"smoothing", &typeid(double)},
   {"ratio", &typeid(double)}, {"eps", &typeid(double)}, {"beginend", &typeid(KN< long > *)},
   {"file", &typeid(string *)}};
@@ -361,11 +358,11 @@ int EA_Grid(const KNM_< double > *g, int k, int &e) {
   ffassert(0);
   return 0;
 }
-template<class Mesh>
+template<class MMesh>
 struct SMesh {
-    typedef typename Mesh::Rd Rd;
+    typedef typename MMesh::Rd Rd;
     static Rd Proj(R3 A){return Rd(&A.x);}
-  const Mesh *pTh;
+  const MMesh *pTh;
   const KNM_< double > *g;
     int nv, nt;//, neb;
   int operator( )(int k, int i) const { return pTh ? (*pTh)(k, i) : Th_Grid(g, k, i); }
@@ -374,7 +371,7 @@ struct SMesh {
 
   int ElementAdj(int k, int &e) { return pTh ? pTh->ElementAdj(k, e) : EA_Grid(g, k, e); }
 
-  SMesh(const Mesh *PTh) : pTh(PTh), g(0), nv(pTh->nv), nt(pTh->nt)/*, neb(pTh->neb)*/ {}
+  SMesh(const MMesh *PTh) : pTh(PTh), g(0), nv(pTh->nv), nt(pTh->nt)/*, neb(pTh->neb)*/ {}
 
   SMesh(KNM_< double > *gg)
     : pTh(0), g(gg), nv(gg->N( ) * gg->M( )), nt((gg->N( ) - 1) * (gg->M( ) - 1) * 2)
@@ -383,15 +380,14 @@ struct SMesh {
 };
 
 
-template< class MMesh2 >
-::AnyType FINDLOCALMIN_P1_Op< MMesh2 >::operator( )(Stack stack) const {
+::AnyType FINDLOCALMIN_P1_Op::operator( )(Stack stack) const {
   typedef std::pair< double, int > KEY;
   typedef std::priority_queue< KEY, std::vector< KEY >, std::greater< KEY > > myPQ;
   typedef std::priority_queue< KEY > myPQL;
 
-  const MMesh2 *pTh = GetAny< const MMesh2 * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
   ffassert(pTh);
-  const MMesh2 &Th = *pTh;
+  const Mesh2 &Th = *pTh;
   int ddd1 = verbosity > 9;
   int ddd0 = verbosity > 2;
   int nbv = Th.nv;    // nombre de sommet
@@ -431,7 +427,7 @@ template< class MMesh2 >
   nbrv = 0;
 
   for (int k = 0; k < nbt; ++k) {
-    const typename MMesh2::Element &K = Th[k];
+    const Mesh2::Element &K = Th[k];
 
     for (int i = 0; i < 3; ++i) {
       ++nbrv[Th(K[i])];
@@ -543,10 +539,10 @@ template< class MMesh2 >
   KN< long > *ppr = new KN< long >(sm);
   return Add2StackOfPtr2Free(stack, ppr);
 }
-template<class Mesh>
-AnyType ISOLINE_P1_Op<Mesh>::operator( )(Stack stack) const {
+template<class MMesh>
+AnyType ISOLINE_P1_Op<MMesh>::operator( )(Stack stack) const {
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  typedef typename Mesh::Rd Rd;
+  typedef typename MMesh::Rd Rd;
   KNM< double > *pxy = 0;
   KN< double > *pxx = 0;
   KN< double > *pyy = 0;
@@ -564,9 +560,9 @@ AnyType ISOLINE_P1_Op<Mesh>::operator( )(Stack stack) const {
   const int d = Rd::d;
   ffassert((pxx || pyy) == !pxy);
   //if(pxy)  cout << " PXY ???? " << pxy->N() << " "<< pxy->M() << " " << pxy << "  "<< pxx << " " << pyy <<endl;
-  const Mesh *pTh = GetAny< const Mesh * >((*eTh)(stack));
+  const MMesh *pTh = GetAny< const MMesh * >((*eTh)(stack));
   ffassert(pTh);
-  SMesh<Mesh> Th(pTh);
+  SMesh<MMesh> Th(pTh);
   int nbv = Th.nv;    // nombre de sommet
   int nbt = Th.nt;    // nombre de triangles
   // int nbe=Th.neb; // nombre d'aretes fontiere
@@ -1020,28 +1016,28 @@ AnyType ISOLINE_P1_Op<Mesh>::operator( )(Stack stack) const {
 
   return nbc;
 }
-template<class Mesh>
+template<class MMesh>
 class ISOLINE_P1 : public OneOperator {
  public:
-  typedef const Mesh *pmesh;
+  typedef const MMesh *pmeshT;
   int cas;
 
   ISOLINE_P1( )
-    : OneOperator(atype< long >( ), atype< pmesh >( ), atype< double >( ),
+    : OneOperator(atype< long >( ), atype< pmeshT >( ), atype< double >( ),
                   atype< KN< double > * >( ), atype< KN< double > * >( )),
       cas(4) {}
 
   ISOLINE_P1(int)
-    : OneOperator(atype< long >( ), atype< pmesh >( ), atype< double >( ),
+    : OneOperator(atype< long >( ), atype< pmeshT >( ), atype< double >( ),
                   atype< KNM< double > * >( )),
       cas(3) {}
 
   E_F0 *code(const basicAC_F0 &args) const {
     if (cas == 4) {
-      return new ISOLINE_P1_Op<Mesh>(args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]),
+      return new ISOLINE_P1_Op<MMesh>(args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]),
                                t[2]->CastTo(args[2]), t[3]->CastTo(args[3]));
     } else if (cas == 3) {
-      return new ISOLINE_P1_Op<Mesh>(args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]),
+      return new ISOLINE_P1_Op<MMesh>(args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]),
                                t[2]->CastTo(args[2]));
     } else {
       ffassert(0);    // bug
@@ -1049,20 +1045,18 @@ class ISOLINE_P1 : public OneOperator {
   }
 };
 
-template< class MMesh2 >
 class FINDLOCALMIN_P1 : public OneOperator {
  public:
-  typedef const MMesh2 *pmesh;
   int cas;
 
   FINDLOCALMIN_P1( )
-    : OneOperator(atype< KN< long > * >( ), atype< pmesh >( ), atype< KN< double > * >( ),
+    : OneOperator(atype< KN< long > * >( ), atype< const Mesh2 * >( ), atype< KN< double > * >( ),
                   atype< KN< double > * >( )),
       cas(1) {}
 
   E_F0 *code(const basicAC_F0 &args) const {
     if (cas == 1) {
-      return new FINDLOCALMIN_P1_Op< MMesh2 >(args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]),
+      return new FINDLOCALMIN_P1_Op(args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]),
                                     t[2]->CastTo(args[2]));
     } else {
       ffassert(0);    // bug
@@ -1262,13 +1256,10 @@ class OneOperator5s_ : public OneOperator {
 };
 
 static void finit( ) {
-  typedef const Mesh *pmesh;
 
     Global.Add("isoline", "(", new ISOLINE_P1<MeshS>);
     Global.Add("isoline", "(", new ISOLINE_P1<MeshS>(1));
-    Global.Add("isoline", "(", new ISOLINE_P1<Mesh>);
-  Global.Add("isoline", "(", new ISOLINE_P1<Mesh>(1));
-    Global.Add("isoline", "(", new ISOLINE_P1<Mesh2>);    // generic 2D mesh (mesh2)
+    Global.Add("isoline", "(", new ISOLINE_P1<Mesh2>);
     Global.Add("isoline", "(", new ISOLINE_P1<Mesh2>(1));
 
   Global.Add("Curve", "(", new OneOperator2s_< R3 *, KNM_< double >, double >(Curve));
@@ -1277,8 +1268,7 @@ static void finit( ) {
              new OneOperator5s_< R3 *, KNM_< double >, long, long, double, long * >(Curve));
 
   Global.Add("Area", "(", new OneOperator2s_< double, KNM_< double >, KN_< long > >(mesure));
-    Global.Add("findalllocalmin", "(", new FINDLOCALMIN_P1<Mesh>);
-    Global.Add("findalllocalmin", "(", new FINDLOCALMIN_P1<Mesh2>);
+    Global.Add("findalllocalmin", "(", new FINDLOCALMIN_P1);
     Global.Add("Dichotomy", "(", new OneOperator2_< long ,KN_< double > , double > (Dichotomy));
 }
 

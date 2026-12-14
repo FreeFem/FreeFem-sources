@@ -480,13 +480,13 @@ long uZero(pf3c const & fu, pf3r const & fuc, double const &eps)
     return nkk;
 }
 
-long uZero2D1(const Mesh * const & pTh,KN<Complex>*const &pu, KN<double>*const &pucharge)
+long uZero2D1(const Mesh2 * const & pTh,KN<Complex>*const &pu, KN<double>*const &pucharge)
 {
-    typedef Mesh::Element Element;
+    typedef Mesh2::Element Element;
     typedef Element::Vertex Vertex;
     KN<Complex> &u = *pu;
     KN<double> &ucharge = *pucharge;
-    const Mesh &Th = *pTh;
+    const Mesh2 &Th = *pTh;
     ffassert(u.N()==Th.nv);
     ffassert(ucharge.N()==Th.nt);
     const double twopi = 2.*Pi;
@@ -511,38 +511,15 @@ long uZero2D1(const Mesh * const & pTh,KN<Complex>*const &pu, KN<double>*const &
 }
 
 
-// The set of the points found by uZero2D (not vertices of the mesh), in a quadtree: the quadtree of the old 2D
-// mesh (FQuadTree of Fem2D::Vertex) for the old mesh, the generic one (EF23::GTree) for the generic mesh.
-// When the old class is deleted, only the specialization for Fem2D::Mesh has to be removed.
-template< class MMesh2 >
-struct PointSet2d;
-template<>
-struct PointSet2d< Fem2D::Mesh > {
-    typedef Fem2D::Vertex Vertex;
-    typedef FQuadTree Tree;
-    static const Vertex *TrueNearest(Tree &t, const R2 &P) { return t.TrueNearestVertex(P); }
-    static void Set(Vertex &v, const R2 &P) { v = P; }
-};
-template<>
-struct PointSet2d< Fem2D::Mesh2 > {
-    typedef Fem2D::Mesh2::Vertex Vertex;
-    typedef EF23::GTree< Vertex > Tree;
-    static const Vertex *TrueNearest(Tree &t, const R2 &P) { return t.TrueNearestVertex(P); }
-    static void Set(Vertex &v, const R2 &P) { v.x = P.x; v.y = P.y; }
-};
-
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-long uZero2D(const MMesh2 * const & pTh,KNM<double>*const &ppoints,KN<Complex>*const &pu, KN<double>*const &pucharge, double* const & pdmin)
+long uZero2D(const Mesh2 * const & pTh,KNM<double>*const &ppoints,KN<Complex>*const &pu, KN<double>*const &pucharge, double* const & pdmin)
 {
     const double eps =1e-12,epscharge=0.1;
-    typedef typename MMesh2::Element Element;
-    typedef PointSet2d< MMesh2 > Points;// the points found, in a quadtree (not vertices of the mesh)
-    typedef typename Points::Vertex Vertex;
-    typedef typename Points::Tree Tree;
+    typedef Mesh2::Element Element;
+    typedef Mesh2::Vertex Vertex;
+    typedef EF23::GTree< Vertex > Tree;// the points found, in a quadtree (not vertices of the mesh)
     KN<Complex> &u = *pu;
     KN<double> &ucharge = *pucharge;
-    const MMesh2 &Th = *pTh;
+    const Mesh2 &Th = *pTh;
     KNM<double> &pts=*ppoints;
     KNM<double> points(Th.nt,2);
     KN<Vertex> Pf(Th.nt);
@@ -574,13 +551,13 @@ long uZero2D(const MMesh2 * const & pTh,KNM<double>*const &ppoints,KN<Complex>*c
             R2 Pk = K(P2);
             //  verif ...
             if(gtree->ToClose(Pk,epsP,true)==0 ) { // new points
-                const Vertex * pvi=Points::TrueNearest(*gtree,Pk);
+                const Vertex * pvi=gtree->TrueNearestVertex(Pk);
                 if(pvi)
                 {
                     R2 d(Pk,*pvi);
                     mindist = min(mindist,d.norme2());
                 }
-                Points::Set(Pf[nbc],Pk);
+                Pf[nbc].x=Pk.x; Pf[nbc].y=Pk.y;
                 gtree->Add(Pf[nbc]);
                 points(nbc,0) = Pk.x;
                 points(nbc,1) = Pk.y;
@@ -972,9 +949,8 @@ double interpol(KN_<double> const &  so,KN_<double> const &  xo,KN_<double> cons
 }
 
 static void inittt( ) {
-    Global.Add("uZero2D", "(",new OneOperator5_<long,const Mesh *,KNM<double> *,KN<Complex> *,KN<double> *,double* >(uZero2D<Mesh>));
-    Global.Add("uZero2D", "(",new OneOperator5_<long,const Mesh2 *,KNM<double> *,KN<Complex> *,KN<double> *,double* >(uZero2D<Mesh2>));// mesh2
-   // Global.Add("uZero2D1", "(",new OneOperator3_<long,const Mesh *,KN<Complex> *,KN<double> * >(uZero2D1));
+    Global.Add("uZero2D", "(",new OneOperator5_<long,const Mesh2 *,KNM<double> *,KN<Complex> *,KN<double> *,double* >(uZero2D));
+   // Global.Add("uZero2D1", "(",new OneOperator3_<long,const Mesh2 *,KN<Complex> *,KN<double> * >(uZero2D1));
     Global.Add("uZero", "(",new OneOperator3_<long,pf3c,pf3r,double>(uZero));
     Global.Add("ZeroLines", "(",new OneOperator5_<long,pf3c,double,KNM<double> *,KN<long>*,KN<long>*> (ZeroLines) );
     Global.Add("BSp", "(",new OneOperator2s_<KNM_<double>,KNM_<double>,long >(BSp));

@@ -1,5 +1,5 @@
 // Second order jet (value, gradient, Hessian) of a function of (x,y): small automatic differentiation
-// tool used by the mesh2 versions of the plugin elements to get the first and second derivatives of
+// tool used by the 2D elements of the plugins to get the first and second derivatives of
 // polynomials written with the barycentric coordinates.
 #ifndef MESH2_JET_HPP_
 #define MESH2_JET_HPP_

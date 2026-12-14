@@ -363,9 +363,7 @@ int DistanceIso0(const Tet &K, double *f, double *fK) {
   return ret;
 }
 
-// Tria: the triangle of the old 2D mesh (Fem2D::Triangle) or of the generic one (Fem2D::Triangle2)
-template< class Tria >
-int DistanceIso0Tria(const Tria &K, double *f, double *fK) {
+int DistanceIso0(const Mesh2::Element &K, double *f, double *fK) {
   // fk value f
 
   const double eps = 1e-16;
@@ -437,7 +435,6 @@ double CheckDist(double a, double b) {
 
 // fonction determinant les points d'intersection
 
-template< class MMesh2 >
 class Distance2d_Op : public E_F0mps {
  public:
   Expression eTh, eff, exx;
@@ -470,13 +467,10 @@ class Distance2d_Op : public E_F0mps {
   AnyType operator( )(Stack stack) const;
 };
 
-template< class MMesh2 >
-basicAC_F0::name_and_type Distance2d_Op< MMesh2 >::name_param[] = {{"distmax", &typeid(double)}};
+basicAC_F0::name_and_type Distance2d_Op::name_param[] = {{"distmax", &typeid(double)}};
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-pair< double, long > Add(const MMesh2 &Th, int kk, int ee, double *fv) {
-  const typename MMesh2::Element &K = Th[kk];
+pair< double, long > Add(const Mesh2 &Th, int kk, int ee, double *fv) {
+  const Mesh2::Element &K = Th[kk];
   int a = (ee + 1) % 3;
   int b = (ee + 2) % 3;
   int q = ee;
@@ -508,16 +502,15 @@ pair< double, long > Add(const Mesh3 &Th, int kk, int ee, double *fv) {
   return pair< double, long >(fq, kk * 4 + ee);
 }
 
-template< class MMesh2 >
-int DistanceIso0(const MMesh2 &Th, int k, double *f, double *fv) {
-  typedef typename MMesh2::Element Elem;
+int DistanceIso0(const Mesh2 &Th, int k, double *f, double *fv) {
+  typedef Mesh2::Element Elem;
   const int nbve = 3;
   const Elem &K = Th[k];
   int iK[nbve] = {Th(k, 0), Th(k, 1), Th(k, 2)};
   R fk[nbve] = {f[iK[0]], f[iK[1]], f[iK[2]]};
   // cut here ..
   double FK[nbve] = {fv[iK[0]], fv[iK[1]], fv[iK[2]]};
-  int cas = DistanceIso0Tria(K, fk, FK);
+  int cas = DistanceIso0(K, fk, FK);
   if (cas > 1) {    // OK iso cut triangle
     //
 
@@ -552,10 +545,10 @@ int DistanceIso0(const Mesh3 &Th, int k, double *f, double *fv) {
   return cas;
 }
 
-template< class Mesh >
-AnyType Distance(Stack stack, const Mesh *pTh, Expression eff, KN< double > *pxx, double dmax) {
-  typedef typename Mesh::Element Elem;
-  const int nbve = Mesh::Rd::d + 1;
+template< class MMesh >
+AnyType Distance(Stack stack, const MMesh *pTh, Expression eff, KN< double > *pxx, double dmax) {
+  typedef typename MMesh::Element Elem;
+  const int nbve = MMesh::Rd::d + 1;
   debug = 0;
   if (verbosity > 99) {
     debug = 1;
@@ -566,7 +559,7 @@ AnyType Distance(Stack stack, const Mesh *pTh, Expression eff, KN< double > *pxx
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
   double isovalue = 0.;
   ffassert(pTh);
-  const Mesh &Th(*pTh);
+  const MMesh &Th(*pTh);
   long nbv = Th.nv;    // nombre de sommet
   long nbt = Th.nt;    // nombre de triangles
   // long  nbe=Th.neb; // nombre d'aretes fontiere
@@ -678,16 +671,15 @@ AnyType Distance(Stack stack, const Mesh *pTh, Expression eff, KN< double > *pxx
   return err;
 }
 
-template< class MMesh2 >
-AnyType Distance2d_Op< MMesh2 >::operator( )(Stack stack) const {
+AnyType Distance2d_Op::operator( )(Stack stack) const {
   double distinf = std::numeric_limits< double >::max( );
   double dmax = arg(0, stack, distinf);
 
   KN< double > *pxx = 0;
   pxx = GetAny< KN< double > * >((*exx)(stack));
-  const MMesh2 *pTh = GetAny< const MMesh2 * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
 
-  return Distance< MMesh2 >(stack, pTh, eff, pxx, dmax);
+  return Distance< Mesh2 >(stack, pTh, eff, pxx, dmax);
 }
 
 class Distance3d_Op : public E_F0mps {
@@ -738,16 +730,14 @@ AnyType Distance3d_Op::operator( )(Stack stack) const {
   return Distance< Mesh3 >(stack, pTh, eff, pxx, dmax);
 }
 
-template< class MMesh2 >
 class Distance2d_P1 : public OneOperator {
  public:
-  typedef const MMesh2 *pmesh;
   Distance2d_P1( )
-    : OneOperator(atype< long >( ), atype< pmesh >( ), atype< double >( ),
+    : OneOperator(atype< long >( ), atype< const Mesh2 * >( ), atype< double >( ),
                   atype< KN< double > * >( )) {}
 
   E_F0 *code(const basicAC_F0 &args) const {
-    return new Distance2d_Op< MMesh2 >(args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]),
+    return new Distance2d_Op(args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]),
                              t[2]->CastTo(args[2]));
   }
 };
@@ -766,11 +756,7 @@ class Distance3d_P1 : public OneOperator {
 };
 
 static void finit( ) {
-  typedef const Mesh *pmesh;
-  typedef const Mesh3 *pmesh3;
-
-  Global.Add("distance", "(", new Distance2d_P1< Mesh >);
-  Global.Add("distance", "(", new Distance2d_P1< Mesh2 >);    // generic 2D mesh (mesh2)
+  Global.Add("distance", "(", new Distance2d_P1);
   Global.Add("distance", "(", new Distance3d_P1);
   Global.Add("checkdist", "(", new OneOperator2< double, double, double >(CheckDist));
 }

@@ -173,11 +173,9 @@ AnyType ParMETIS_Op<Type, Mesh>::operator()(Stack stack) const {
 }
 
 static void Load_Init() {
-    Global.Add("parmetis", "(", new ParMETIS<long, Mesh>);
-    Global.Add("parmetis", "(", new ParMETIS<double, Mesh>);
     Global.Add("parmetis", "(", new ParMETIS<long, Mesh3>);
     Global.Add("parmetis", "(", new ParMETIS<double, Mesh3>);
-    Global.Add("parmetis", "(", new ParMETIS<long, Mesh2>);      // generic 2D mesh (mesh2)
+    Global.Add("parmetis", "(", new ParMETIS<long, Mesh2>);
     Global.Add("parmetis", "(", new ParMETIS<double, Mesh2>);
 }
 

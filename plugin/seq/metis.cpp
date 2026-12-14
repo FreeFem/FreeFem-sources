@@ -103,12 +103,12 @@ KN< R > *partmetis( KN< R > *const &part, FESPACE *const &pVh, long const &lpart
   return part;
 }
 
-template< class Mesh, int NO, typename R >
-KN< R > *partmetis(Stack s, KN< R > *const &part, Mesh *const &pTh, long const &lparts) {
+template< class MMesh, int NO, typename R >
+KN< R > *partmetis(Stack s, KN< R > *const &part, MMesh *const &pTh, long const &lparts) {
   ffassert(pTh);
-  const Mesh &Th(*pTh);
+  const MMesh &Th(*pTh);
   idx_t nt = Th.nt, nv = Th.nv;
-  idx_t nve = Mesh::RdHat::d + 1;
+  idx_t nve = MMesh::RdHat::d + 1;
 
   KN< idx_t > eptr(nt + 1), elmnts(nve * nt), epart(nt), npart(nv);
   if(lparts > 1) {
@@ -160,11 +160,11 @@ KN< R > *partmetis(Stack s, KN< R > *const &part, Mesh *const &pTh, long const &
   return part;
 }
 
-KN< long > *partmetisd(Stack s, KN< long > *const &part, Mesh *const &pTh, long const &lparts) {
+KN< long > *partmetisd(Stack s, KN< long > *const &part, const Mesh2 *const &pTh, long const &lparts) {
   ffassert(pTh);
-  const Mesh &Th(*pTh);
+  const Mesh2 &Th(*pTh);
   idx_t nt = Th.nt, nv = Th.nv;
-  idx_t nve = Mesh::Element::NbV;
+  idx_t nve = Mesh2::Element::nv;
 
   KN< idx_t > elmnts(nve * nt), epart(nt), npart(nv);
   if(lparts > 1) {
@@ -192,17 +192,12 @@ KN< long > *partmetisd(Stack s, KN< long > *const &part, Mesh *const &pTh, long 
 
 template<typename pf3r,int NO>
 double metisFE( pf3r const & uij,long const &npar){
-    //  typedef typename v_fes::pfes pfes;
-  //   typedef typename v_fes::FESpace FESpace;
    //  typedef pair<pf3rbase,int> pf3r ;
     typedef typename pf3r::first_type pf3rbase;
     typedef typename remove_pointer<typename pf3r::first_type>::type FEbase;
-    typedef typename FEbase::FESpace FESpace;
-    typedef typename FESpace::Mesh Mesh;
-    typedef typename FEbase::pfes pfes;
+    typedef typename FEbase::FESpace FESpaceT;
+    typedef typename FESpaceT::Mesh MMesh;
  
-   // typedef pf3r.pfes;
-  //  typedef   v_fes3::FESpace FESpace;
     typedef double K;
     
     pf3rbase buij=uij.first;
@@ -210,7 +205,7 @@ double metisFE( pf3r const & uij,long const &npar){
     int comp =uij.second;
     cout << " composant  "<< comp << endl;
     KN<K> * pux=buij->x();
-    FESpace *pVh = uij.first->newVh( );
+    FESpaceT *pVh = uij.first->newVh( );
     ffassert(pVh);
     if(pux ==0 || pux->N() != pVh->NbOfDF) {
         cout << "  FE create or recreate " << pux <<  endl;
@@ -219,13 +214,13 @@ double metisFE( pf3r const & uij,long const &npar){
         *pux = K( );
     }
     cout << " nbdot " << pux->N() << endl;
-    FESpace& Vh= *pVh;
+    FESpaceT& Vh= *pVh;
     int nbdofK = Vh[0].NbDoF( );
-    const Mesh & Th = Vh.Th;
+    const MMesh & Th = Vh.Th;
     cout << " Th nt "<< Th.nt << " ns "<< Th.nv << endl;
     // template< class FESPACE, int NO, typename R >
     // KN< R > *partmetis( KN< R > *const &part, FESPACE *const &pVh, long const &lparts)
-    partmetis<FESpace,NO,K> (pux,pVh,npar);
+    partmetis<FESpaceT,NO,K> (pux,pVh,npar);
     return 0;
 }
 
@@ -241,16 +236,6 @@ static void Load_Init( ) {
     cout << " load: init metis (v 4 )\n";
   }
 #endif
-  Global.Add(
-    "metisnodal", "(",
-    new OneOperator3_< KN< long > *, KN< long > *, const Mesh *, long,
-                       E_F_stackF0F0F0_< KN< long > *, KN< long > *, const Mesh *, long > >(
-      &partmetis< const Mesh, 0 >));
-  Global.Add(
-    "metisdual", "(",
-    new OneOperator3_< KN< long > *, KN< long > *, const Mesh *, long,
-                       E_F_stackF0F0F0_< KN< long > *, KN< long > *, const Mesh *, long > >(
-      &partmetis< const Mesh, 1 >));
   Global.Add(
     "metisnodal", "(",
     new OneOperator3_< KN< long > *, KN< long > *, const Mesh3 *, long,
@@ -282,16 +267,6 @@ static void Load_Init( ) {
                        E_F_stackF0F0F0_< KN< long > *, KN< long > *, const MeshL *, long > >(
       &partmetis< const MeshL, 1 >));
 
-  Global.Add(
-    "metisnodal", "(",
-    new OneOperator3_< KN< double > *, KN< double > *, const Mesh *, long,
-                       E_F_stackF0F0F0_< KN< double > *, KN< double > *, const Mesh *, long > >(
-      &partmetis< const Mesh, 0 >));
-  Global.Add(
-    "metisdual", "(",
-    new OneOperator3_< KN< double > *, KN< double > *, const Mesh *, long,
-                       E_F_stackF0F0F0_< KN< double > *, KN< double > *, const Mesh *, long > >(
-      &partmetis< const Mesh, 1 >));
   Global.Add(
     "metisnodal", "(",
     new OneOperator3_< KN< double > *, KN< double > *, const Mesh3 *, long,
@@ -331,10 +306,6 @@ static void Load_Init( ) {
     Global.Add("metisnodal","(",new OneOperator2_<double,pfLr,long>(metisFE<pfLr,0>));
     Global.Add("metisdual","(",new OneOperator2_<double,pfLr,long>(metisFE<pfLr,1>));
 
-    Global.Add("metisnodal","(",new OneOperator2_<double,pfer,long>(metisFE<pfer,0>));
-    Global.Add("metisdual","(",new OneOperator2_<double,pfer,long>(metisFE<pfer,1>));
-
-  // generic 2D mesh (mesh2)
   Global.Add(
     "metisnodal", "(",
     new OneOperator3_< KN< long > *, KN< long > *, const Mesh2 *, long,

@@ -145,17 +145,14 @@ double funcs1(Stack s, const double &a) { return a; }
 
 // OneOperator1s_   s => add stack  to parameter of the function ...
 // _ => pass const reference ...
-typedef pair< pferbasearray, int > pferarray;
-
-// FEArray: an array of FE functions on the old 2D mesh (pferarray) or on the generic 2D mesh (pf2rarray)
-template< class FEArray >
-double mytest(Stack stack, FEArray const &p) {
+// an array of FE functions on a 2D mesh
+double mytest(Stack stack, pf2rarray const &p) {
   double ret = 0;
 
   typedef double K;
   int comp = p.second;
   cout << " " << comp << endl;    // Numero de la composation generalement 0
-  typename FEArray::first_type pa = p.first;
+  pf2rbasearray pa = p.first;
   int N = pa->N;
   cout << " N = " << N << " ";
 
@@ -200,8 +197,7 @@ static void Load_Init( ) {
                        KN< double > *, KN< double > *, KN< double > *, KN< double > * >(
       CppModTemplate8));
 
-  Global.Add("test", "(", new OneOperator1s_< double, pferarray >(mytest< pferarray >));
-  Global.Add("test", "(", new OneOperator1s_< double, pf2rarray >(mytest< pf2rarray >));    // FE functions on a mesh2
+  Global.Add("test", "(", new OneOperator1s_< double, pf2rarray >(mytest));
 }
 
 LOADFUNC(Load_Init)

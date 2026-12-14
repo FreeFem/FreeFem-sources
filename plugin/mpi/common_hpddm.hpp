@@ -701,8 +701,7 @@ newpMatrice_Creuse<K> kron(Stack stack, Matrice_Creuse<K>* const& A, Matrice_Cre
 
 static void Init_Common() {
     if(!Global.Find("savevtk").NotNull()) {
-        Global.Add("savevtk", "(", new OneOperatorCode<VTK_WriteMesh_Op< Mesh > > );
-        Global.Add("savevtk", "(", new OneOperatorCode<VTK_WriteMesh_Op< Fem2D::Mesh2 > > ); // generic 2D mesh (mesh2)
+        Global.Add("savevtk", "(", new OneOperatorCode<VTK_WriteMesh_Op> );
         Global.Add("savevtk", "(", new OneOperatorCode<VTK_WriteMesh3_Op> );
         Global.Add("savevtk", "(", new OneOperatorCode< VTK_WriteMeshT_Op< MeshS > >);
     }

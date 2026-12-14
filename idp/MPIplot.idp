@@ -1,18 +1,3 @@
-IFMACRO(!meshN2d)
-  IFMACRO(FFMESH2)
-    NewMacro meshN2d()mesh2 EndMacro /* generic 2D mesh: scripts defining FFMESH2 before the include */
-  ENDIFMACRO
-  IFMACRO(!FFMESH2)
-    NewMacro meshN2d()mesh EndMacro  /* old 2D mesh (default) */
-  ENDIFMACRO
-ENDIFMACRO
-IFMACRO(!meshFFMESHT)
-  NewMacro meshFFMESHT()meshN2d EndMacro   /* argument `mesh`: the 2D mesh type of the script */
-  NewMacro mesh2FFMESHT()mesh2 EndMacro
-  NewMacro mesh3FFMESHT()mesh3 EndMacro
-  NewMacro meshSFFMESHT()meshS EndMacro
-  NewMacro meshLFFMESHT()meshL EndMacro
-ENDIFMACRO
 macro PLOTMPIALL(mesh,Pk, Th, u, plotparm)
 { int ver=verbosity;
   verbosity=0;
@@ -20,8 +5,8 @@ macro PLOTMPIALL(mesh,Pk, Th, u, plotparm)
   { 
   if(mpirank==0)
     {
-      mesh#FFMESHT Thi=Th;
-      mesh#FFMESHT[int] ath(mpisize);
+      mesh Thi=Th;
+      mesh[int] ath(mpisize);
       fespace Xh(Thi,Pk);
       Xh[int] uh(mpisize);
       if(Xh.ndof != u.n)

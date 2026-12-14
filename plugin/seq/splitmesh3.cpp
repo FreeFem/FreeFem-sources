@@ -33,22 +33,19 @@ using namespace std;
 using namespace std;
 #include "rgraph.hpp"
 #include "RNM.hpp"
-#include <fem.hpp>
 #include "ff++.hpp"    // Mesh2
-#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
+#include "mesh2d_generic.hpp"    // Mesh2dTools: construction of a 2D mesh
 #include <cmath>
 
 using namespace Fem2D;
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-MMesh2 const *SplitMesh3(Stack stack, MMesh2 const *const &pTh) {
+Mesh2 const *SplitMesh3(Stack stack, Mesh2 const *const &pTh) {
   assert(pTh);
-  const MMesh2 &Th(*pTh);    // le maillage d'origne a decoupe
-  typedef Mesh2dTools< MMesh2 > Tools;    // what differs between the old and the generic 2D mesh
-  typedef typename Tools::V Vertex;
-  typedef typename Tools::T Triangle;
-  typedef typename Tools::B BoundaryEdge;
+  const Mesh2 &Th(*pTh);    // le maillage d'origne a decoupe
+  typedef Mesh2dTools Tools;
+  typedef Tools::V Vertex;
+  typedef Tools::T Triangle;
+  typedef Tools::B BoundaryEdge;
   using Fem2D::R2;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
@@ -104,7 +101,7 @@ MMesh2 const *SplitMesh3(Stack stack, MMesh2 const *const &pTh) {
 
   // generation de la class Mesh a partir des 3 tableaux : v,t,b
   {
-    MMesh2 *m = Tools::build(nbv + nbt, nbt * 3, neb, v, t, b);
+    Mesh2 *m = Tools::build(nbv + nbt, nbt * 3, neb, v, t, b);
     // m->decrement();
     Add2StackOfPtr2FreeRC(stack, m);
     return m;
@@ -121,8 +118,7 @@ static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitme
     cout << " lood: Split3  " << endl;
   }
 
-  Global.Add("splitmesh3", "(", new OneOperator1s_< Mesh const *, Mesh const * >(SplitMesh3< Mesh >));
-  Global.Add("splitmesh3", "(", new OneOperator1s_< Mesh2 const *, Mesh2 const * >(SplitMesh3< Mesh2 >));    // generic 2D mesh (mesh2)
+  Global.Add("splitmesh3", "(", new OneOperator1s_< Mesh2 const *, Mesh2 const * >(SplitMesh3));
   // utilisation
   // mesh Th,Th3;
   // ... construction du maillage Th ici

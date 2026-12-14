@@ -7,19 +7,18 @@
 #include "memory.h"
 #include "mmg/libmmg.h"
 #include "GenericMesh.hpp"
-#include "mesh2d_generic.hpp"// the two 2D meshes: Mesh and Mesh2
+#include "mesh2d_generic.hpp"// Mesh2dTools: construction of a 2D mesh
 
 using namespace Fem2D;
 
 template<class ffmesh> int ffmesh_to_MMG5_pMesh(const ffmesh &, MMG5_pMesh&);
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template<class MMesh2>
-int ffmesh2d_to_MMG5_pMesh(const MMesh2 &Th, MMG5_pMesh& mesh) {
+template<>
+int ffmesh_to_MMG5_pMesh<Mesh2>(const Mesh2 &Th, MMG5_pMesh& mesh) {
   int nVertices       = Th.nv;
   int nTriangles      = Th.nt;
   int nQuadrilaterals = 0;
-  int nEdges          = NbBE2d(Th);
+  int nEdges          = Th.nbe;
 
     if ( MMG2D_Set_meshSize(mesh,nVertices,nTriangles,
                            nQuadrilaterals,nEdges) != 1 ) {
@@ -34,7 +33,7 @@ int ffmesh2d_to_MMG5_pMesh(const MMesh2 &Th, MMG5_pMesh& mesh) {
     }
 
     for (int k = 0; k < Th.nt; k++) {
-      const typename MMesh2::Element &K(Th[k]);
+      const Mesh2::Element &K(Th[k]);
       if ( MMG2D_Set_triangle(mesh,Th.operator()(K[0])+1,Th.operator()(K[1])+1,
                                 Th.operator()(K[2])+1,K.lab,k+1) != 1 ) {
         exit(EXIT_FAILURE);
@@ -42,7 +41,7 @@ int ffmesh2d_to_MMG5_pMesh(const MMesh2 &Th, MMG5_pMesh& mesh) {
     }
 
     for (int k = 0; k < nEdges; k++) {
-      const typename MMesh2::BorderElement &K(Th.be(k));
+      const Mesh2::BorderElement &K(Th.be(k));
       if ( MMG2D_Set_edge(mesh,Th.operator()(K[0])+1,Th.operator()(K[1])+1,
                              K.lab,k+1) != 1 ) {
         exit(EXIT_FAILURE);
@@ -51,11 +50,6 @@ int ffmesh2d_to_MMG5_pMesh(const MMesh2 &Th, MMG5_pMesh& mesh) {
 
   return 0;
 }
-
-template<>
-int ffmesh_to_MMG5_pMesh<Mesh>(const Mesh &Th, MMG5_pMesh& mesh) { return ffmesh2d_to_MMG5_pMesh(Th, mesh); }
-template<>
-int ffmesh_to_MMG5_pMesh<Mesh2>(const Mesh2 &Th, MMG5_pMesh& mesh) { return ffmesh2d_to_MMG5_pMesh(Th, mesh); }
 
 template<>
 int ffmesh_to_MMG5_pMesh<Mesh3>(const Mesh3 &Th, MMG5_pMesh& mesh) {
@@ -138,10 +132,9 @@ int ffmesh_to_MMG5_pMesh<MeshS>(const MeshS &Th, MMG5_pMesh& mesh) {
 
 template<class ffmesh> int MMG5_pMesh_to_ffmesh(const MMG5_pMesh&, ffmesh *&);
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template<class MMesh2>
-int MMG5_pMesh_to_ffmesh2d(const MMG5_pMesh& mesh, MMesh2 *&T_TH) {
-    typedef Mesh2dTools< MMesh2 > Tools;
+template<>
+int MMG5_pMesh_to_ffmesh<Mesh2>(const MMG5_pMesh& mesh, Mesh2 *&T_TH) {
+    typedef Mesh2dTools Tools;
     int ier;
 
     int nVertices   = 0;
@@ -153,11 +146,11 @@ int MMG5_pMesh_to_ffmesh2d(const MMG5_pMesh& mesh, MMesh2 *&T_TH) {
       ier = MMG5_STRONGFAILURE;
     }
 
-    typename Tools::V *v = new typename Tools::V[nVertices];
-    typename Tools::T *t = new typename Tools::T[nTriangles];
-    typename Tools::T *tt = t;
-    typename Tools::B *b = new typename Tools::B[nEdges];
-    typename Tools::B *bb = b;
+    Tools::V *v = new Tools::V[nVertices];
+    Tools::T *t = new Tools::T[nTriangles];
+    Tools::T *tt = t;
+    Tools::B *b = new Tools::B[nEdges];
+    Tools::B *bb = b;
     int k;
 
     int corner, required;
@@ -197,30 +190,18 @@ int MMG5_pMesh_to_ffmesh2d(const MMG5_pMesh& mesh, MMesh2 *&T_TH) {
       Tools::setB(*bb++, v, iv[0], iv[1], lab);
     }
 
-    T_TH = new MMesh2(nVertices, nTriangles, nEdges, v, t, b);
+    T_TH = new Mesh2(nVertices, nTriangles, nEdges, v, t, b);
 
     if (verbosity > 1) {
       cout << "transformation maillage --> mesh " << endl;
       cout << "vertices =" << nVertices << endl;
       cout << "triangles =" << nTriangles << endl;
       cout << "edges =" << nEdges << endl;
-      cout << "T_TH" << T_TH->nv << " " << T_TH->nt << " " << NbBE2d(*T_TH) << endl;
+      cout << "T_TH" << T_TH->nv << " " << T_TH->nt << " " << T_TH->nbe << endl;
     }
 
   return 0;
 }
-
-template<>
-int MMG5_pMesh_to_ffmesh<Mesh>(const MMG5_pMesh& mesh, Mesh *&T_TH) { return MMG5_pMesh_to_ffmesh2d(mesh, T_TH); }
-template<>
-int MMG5_pMesh_to_ffmesh<Mesh2>(const MMG5_pMesh& mesh, Mesh2 *&T_TH) { return MMG5_pMesh_to_ffmesh2d(mesh, T_TH); }
-// the quadtree of the vertices of a new old 2D mesh (the generic mesh builds its own)
-inline void mmg2dSetQuadTree(Mesh *Th) {
-  R2 Pn, Px;
-  Th->BoundingBox(Pn, Px);
-  Th->quadtree = new Fem2D::FQuadTree(Th, Pn, Px, Th->nv);
-}
-inline void mmg2dSetQuadTree(Mesh2 *) {}
 
 template<>
 int MMG5_pMesh_to_ffmesh<Mesh3>(const MMG5_pMesh& mesh, Mesh3 *&T_TH3) {
@@ -438,8 +419,8 @@ basicAC_F0::name_and_type mmg_Op<Mesh3>::name_param[] = {
 {"localParameter"    , &typeid(KNM<double>*)}/*!< [val], Local parameters on given surfaces */
 };
 
-template<class Mesh>
-basicAC_F0::name_and_type mmg_Op<Mesh>::name_param[] = {
+template<class ffmesh>
+basicAC_F0::name_and_type mmg_Op<ffmesh>::name_param[] = {
 {"metric"            , &typeid(KN< double > *)},
 {"verbose"           , &typeid(long)},/*!< [-1..10], Tune level of verbosity */
 {"mem"               , &typeid(long)},/*!< [n/-1], Set memory size to n Mbytes or keep the default value */
@@ -475,20 +456,17 @@ class mmg_ff : public OneOperator {
   E_F0 *code(const basicAC_F0 &args) const { return new mmg_Op<ffmesh>(args, t[0]->CastTo(args[0])); }
 };
 
-// mmg2d: MMesh2 is the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template<class MMesh2>
-AnyType mmg2d_Run(const mmg_Op<MMesh2> &op, Stack stack) {
-  Expression eTh = op.eTh;
-  const Expression *nargs = op.nargs;
+template<>
+AnyType mmg_Op<Mesh2>::operator( )(Stack stack) const {
   // initialisation
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  const MMesh2 *pTh = GetAny< const MMesh2 * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
 
   ffassert(pTh);
-  const MMesh2 &Th = *pTh;
+  const Mesh2 &Th = *pTh;
   int nv = Th.nv;
   int nt = Th.nt;
-  int nbe = NbBE2d(Th);
+  int nbe = Th.nbe;
 
   KN< double > *pmetric = 0;
   KN< long > *prequiredEdge = 0;
@@ -591,27 +569,27 @@ AnyType mmg2d_Run(const mmg_Op<MMesh2> &op, Stack stack) {
   long iso=0L;
 
   int i=1;
-  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_verbose,       op.arg(i,stack,0L));    i++;   /*!< [-1..10], Tune level of verbosity */
-  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_mem,           op.arg(i,stack,0L));    i++;   /*!< [n/-1], Set memory size to n Mbytes or keep the default value */
-  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_debug,         op.arg(i,stack,false)); i++;   /*!< [1/0], Turn on/off debug mode */
-  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_angle,         op.arg(i,stack,false)); i++;   /*!< [1/0], Turn on/off angle detection */
-  if (nargs[i]) {iso = op.arg(i,stack,false); MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_iso,iso);} i++; /*!< [1/0], Level-set meshing */
+  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_verbose,       arg(i,stack,0L));    i++;   /*!< [-1..10], Tune level of verbosity */
+  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_mem,           arg(i,stack,0L));    i++;   /*!< [n/-1], Set memory size to n Mbytes or keep the default value */
+  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_debug,         arg(i,stack,false)); i++;   /*!< [1/0], Turn on/off debug mode */
+  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_angle,         arg(i,stack,false)); i++;   /*!< [1/0], Turn on/off angle detection */
+  if (nargs[i]) {iso = arg(i,stack,false); MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_iso,iso);} i++; /*!< [1/0], Level-set meshing */
                                                                                                i++;   /*!< [1/0], Preserve the initial domain references in level-set mode */
                                                                                                i++;   /*!< [val], Local parameters on given surfaces */
-  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_noinsert,      op.arg(i,stack,false)); i++;   /*!< [1/0], Avoid/allow point insertion */
-  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_noswap,        op.arg(i,stack,false)); i++;   /*!< [1/0], Avoid/allow edge or face flipping */
-  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_nomove,        op.arg(i,stack,false)); i++;   /*!< [1/0], Avoid/allow point relocation */
-  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_nreg,          op.arg(i,stack,false)); i++;   /*!< [0/1], Disabled/enabled normal regularization */
+  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_noinsert,      arg(i,stack,false)); i++;   /*!< [1/0], Avoid/allow point insertion */
+  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_noswap,        arg(i,stack,false)); i++;   /*!< [1/0], Avoid/allow edge or face flipping */
+  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_nomove,        arg(i,stack,false)); i++;   /*!< [1/0], Avoid/allow point relocation */
+  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_nreg,          arg(i,stack,false)); i++;   /*!< [0/1], Disabled/enabled normal regularization */
                                                                                                i++;   /*!< [1/0], Turn on/off point relocation with Scotch */
-  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_nosizreq,      op.arg(i,stack,false)); i++;   /*!< [0/1], Allow/avoid overwritten of sizes at required points (advanced usage) */
-  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_angleDetection,op.arg(i,stack,0.));    i++;   /*!< [val], Value for angle detection */
-  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hmin,          op.arg(i,stack,0.));    i++;   /*!< [val], Minimal mesh size */
-  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hmax,          op.arg(i,stack,0.));    i++;   /*!< [val], Maximal mesh size */
-  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hsiz,          op.arg(i,stack,0.));    i++;   /*!< [val], Constant mesh size */
-  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hausd,         op.arg(i,stack,0.));    i++;   /*!< [val], Control global Hausdorff distance (on all the boundary surfaces of the mesh) */
-  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hgrad,         op.arg(i,stack,0.));    i++;   /*!< [val], Control gradation */
-  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hgradreq,      op.arg(i,stack,0.));    i++;   /*!< [val], Control required gradation */
-  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_ls,            op.arg(i,stack,0.));    i++;   /*!< [val], Value of level-set */
+  if (nargs[i]) MMG2D_Set_iparameter(mesh,sol,MMG2D_IPARAM_nosizreq,      arg(i,stack,false)); i++;   /*!< [0/1], Allow/avoid overwritten of sizes at required points (advanced usage) */
+  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_angleDetection,arg(i,stack,0.));    i++;   /*!< [val], Value for angle detection */
+  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hmin,          arg(i,stack,0.));    i++;   /*!< [val], Minimal mesh size */
+  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hmax,          arg(i,stack,0.));    i++;   /*!< [val], Maximal mesh size */
+  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hsiz,          arg(i,stack,0.));    i++;   /*!< [val], Constant mesh size */
+  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hausd,         arg(i,stack,0.));    i++;   /*!< [val], Control global Hausdorff distance (on all the boundary surfaces of the mesh) */
+  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hgrad,         arg(i,stack,0.));    i++;   /*!< [val], Control gradation */
+  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hgradreq,      arg(i,stack,0.));    i++;   /*!< [val], Control required gradation */
+  if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_ls,            arg(i,stack,0.));    i++;   /*!< [val], Value of level-set */
 
   int ier;
   if (!iso)
@@ -619,7 +597,7 @@ AnyType mmg2d_Run(const mmg_Op<MMesh2> &op, Stack stack) {
   else
     ier = MMG2D_mmg2dls(mesh,sol,NULL);
 
-  MMesh2 *Th_T = nullptr;
+  Mesh2 *Th_T = nullptr;
 
   MMG5_pMesh_to_ffmesh(mesh,Th_T);
 
@@ -627,15 +605,10 @@ AnyType mmg2d_Run(const mmg_Op<MMesh2> &op, Stack stack) {
                  MMG5_ARG_ppMesh,&mesh,MMG5_ARG_ppMet,&sol,
                  MMG5_ARG_end);
 
-  mmg2dSetQuadTree(Th_T);
 
   Add2StackOfPtr2FreeRC(stack, Th_T);
-  return SetAny< const MMesh2 * >(Th_T);
+  return SetAny< const Mesh2 * >(Th_T);
 }
-template<>
-AnyType mmg_Op<Mesh>::operator( )(Stack stack) const { return mmg2d_Run(*this, stack); }
-template<>
-AnyType mmg_Op<Mesh2>::operator( )(Stack stack) const { return mmg2d_Run(*this, stack); }
 
 template<>
 AnyType mmg_Op<Mesh3>::operator( )(Stack stack) const {
@@ -960,8 +933,7 @@ static void Load_Init( ) {
   }
 
   Global.Add("mmg3d", "(", new mmg_ff<Mesh3>);
-  Global.Add("mmg2d", "(", new mmg_ff<Mesh>);
-  Global.Add("mmg2d", "(", new mmg_ff<Mesh2>);// generic 2D mesh (mesh2)
+  Global.Add("mmg2d", "(", new mmg_ff<Mesh2>);
   Global.Add("mmgs", "(", new mmg_ff<MeshS>);
 }
 

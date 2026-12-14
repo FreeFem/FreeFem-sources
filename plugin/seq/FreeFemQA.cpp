@@ -43,24 +43,13 @@ namespace mir {
 // the main class
 // details of FreeFem meshes (connectivity, etc) in file GenericMesh.hpp
 
-// the result of MeshGenQA: an old 2D mesh (with its quadtree) or a generic 2D mesh (mesh2), as the argument
-static Mesh *MeshQAExport(const mir::Triangulation &triQA, const Mesh *) {
-  Mesh *m = triQA.export_to_Mesh( );
-  R2 Pn, Px;
-  m->BoundingBox(Pn, Px);
-  m->quadtree = new Fem2D::FQuadTree(m, Pn, Px, m->nv);
-  return m;
-}
-static Mesh2 *MeshQAExport(const mir::Triangulation &triQA, const Mesh2 *) { return triQA.export_to_Mesh2( ); }
-
-template< class MMesh2 >
 class MeshGenQA : public E_F0mps {
  public:
   static basicAC_F0::name_and_type name_param[];
   static const int n_name_param = 7;
   Expression nargs[n_name_param];    // store named args
 
-  typedef const MMesh2 *Result;
+  typedef const Mesh2 *Result;
   Expression expTh;
   Expression expM11;
   Expression expM12;
@@ -68,7 +57,7 @@ class MeshGenQA : public E_F0mps {
 
   MeshGenQA(const basicAC_F0 &args) {
     args.SetNameParam(n_name_param, name_param, nargs);    // named args
-    expTh = to< const MMesh2 * >(args[0]);                          // a the expression to get the mesh
+    expTh = to< const Mesh2 * >(args[0]);                          // a the expression to get the mesh
     expM11 = to< double >(args[1]);
     expM12 = to< double >(args[2]);
     expM22 = to< double >(args[3]);
@@ -93,18 +82,17 @@ class MeshGenQA : public E_F0mps {
   ~MeshGenQA( ) {}
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< const MMesh2 * >( ), atype< double >( ), atype< double >( ),
+    return ArrayOfaType(atype< const Mesh2 * >( ), atype< double >( ), atype< double >( ),
                         atype< double >( ));
     ;
   }
 
-  static E_F0 *f(const basicAC_F0 &args) { return new MeshGenQA< MMesh2 >(args); }
+  static E_F0 *f(const basicAC_F0 &args) { return new MeshGenQA(args); }
 
   AnyType operator( )(Stack s) const;    // la vraie fonction qui fait faire le boulot
 };
 
-template< class MMesh2 >
-basicAC_F0::name_and_type MeshGenQA< MMesh2 >::name_param[MeshGenQA::n_name_param] = {
+basicAC_F0::name_and_type MeshGenQA::name_param[MeshGenQA::n_name_param] = {
   {"noIsoRef", &typeid(bool)},
   {"finalRefine", &typeid(bool)},
   {"exportIntermediateData", &typeid(bool)},
@@ -112,8 +100,7 @@ basicAC_F0::name_and_type MeshGenQA< MMesh2 >::name_param[MeshGenQA::n_name_para
   {"exportToMathematica", &typeid(bool)},
   {"exportMetricToMathematica", &typeid(bool)},
   {"noRef", &typeid(bool)}};
-template< class MMesh2 >
-AnyType MeshGenQA< MMesh2 >::operator( )(Stack stack) const {
+AnyType MeshGenQA::operator( )(Stack stack) const {
   const bool noIsoRef = arg(0, stack, false);
   const bool finalRefine = arg(1, stack, false);
   const bool exportIntermediateData = arg(2, stack, false);
@@ -135,16 +122,16 @@ AnyType MeshGenQA< MMesh2 >::operator( )(Stack stack) const {
   const bool exportToMathematica = arg(4, stack, false);
   const bool exportMetricToMathematica = arg(5, stack, false);
   const bool noRef = arg(6, stack, false);
-  const MMesh2 *pTh = GetAny< const MMesh2 * >((*expTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*expTh)(stack));
   ffassert(pTh);
-  const MMesh2 &Th = *pTh;
+  const Mesh2 &Th = *pTh;
 
   class FFMetric2 : public mir::Metric2 {
-    const MeshGenQA< MMesh2 > &MGQA_;
+    const MeshGenQA &MGQA_;
     Stack stack_;
 
    public:
-    FFMetric2(const MeshGenQA< MMesh2 > &MGQA, Stack stack, double Lip) : MGQA_(MGQA), stack_(stack) {
+    FFMetric2(const MeshGenQA &MGQA, Stack stack, double Lip) : MGQA_(MGQA), stack_(stack) {
       lip = Lip;
     }
 
@@ -191,7 +178,7 @@ AnyType MeshGenQA< MMesh2 >::operator( )(Stack stack) const {
 
   // generation de la class Mesh a partir des 3 tableaux : v,t,b
   {
-    MMesh2 *m = MeshQAExport(triQA, pTh);    // new Mesh(nbv+nbt,nbt*3,neb,v,t,b);
+    Mesh2 *m = triQA.export_to_Mesh2( );
     // m->decrement();
     Add2StackOfPtr2FreeRC(stack, m);
     return m;
@@ -201,8 +188,7 @@ AnyType MeshGenQA< MMesh2 >::operator( )(Stack stack) const {
 // Init init;
 static void Load_Init( ) {
   cout << "\n  -- lood: init MeshGenQA\n";
-  Global.Add("MeshGenQA", "(", new OneOperatorCode< MeshGenQA< Mesh > >( ));
-  Global.Add("MeshGenQA", "(", new OneOperatorCode< MeshGenQA< Mesh2 > >( ));    // generic 2D mesh (mesh2)
+  Global.Add("MeshGenQA", "(", new OneOperatorCode< MeshGenQA >( ));
 }
 
 LOADFUNC(Load_Init)

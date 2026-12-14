@@ -44,9 +44,7 @@ class VtkWriter {
   };
 
  private:
-  // the meshes: old 2D meshes (Fem2D::Mesh) or generic 2D meshes (Fem2D::Mesh2); _vecismesh2 says which
-  std::vector< const void * > _vecmesh;
-  std::vector< bool > _vecismesh2;
+  std::vector< const Fem2D::Mesh2 * > _vecmesh;
   std::string _nameoffile;
 
   /*! This string contains the name of data file with \\ where there's a \ in the path*/
@@ -74,12 +72,10 @@ class VtkWriter {
     }
   }
 
-  template< class MMesh2 >
-  void addmesh(const MMesh2 *mesh) {
-    const MMesh2 &Th(*mesh);
+  void addmesh(const Fem2D::Mesh2 *mesh) {
+    const Fem2D::Mesh2 &Th(*mesh);
 
     _vecmesh.push_back(mesh);
-    _vecismesh2.push_back(std::is_same< MMesh2, Fem2D::Mesh2 >::value);
     _ofdata.flags(std::ios_base::scientific);
     _ofdata.precision(17);
 
@@ -150,7 +146,7 @@ class VtkWriter {
   }
 
   /*!Add a field*/
-  void addscalar(const string &nameoffield, const KN< double > &val) {
+  void addscalar(const string &nameoffield, const Fem2D::Mesh2 *mesh, const KN< double > &val) {
     _ofdata.flags(std::ios_base::scientific);
     _ofdata.precision(17);
 
@@ -168,7 +164,7 @@ class VtkWriter {
   }
 
   /*!Add a field*/
-  void addvector(const string &nameoffield, const KN< double > &val,
+  void addvector(const string &nameoffield, const Fem2D::Mesh2 *mesh, const KN< double > &val,
                  const KN< double > &val2) {
     _ofdata.flags(std::ios_base::scientific);
     _ofdata.precision(17);
@@ -187,10 +183,7 @@ class VtkWriter {
   }
 
   /*!Get the mesh associated with the series nameofts*/
-  const void *getmeshts(const string &nameofts) { return _vecmesh[0]; }
-
-  /*!true if this mesh is a generic 2D mesh (mesh2)*/
-  bool ismesh2ts(const string &nameofts) { return _vecismesh2[0]; }
+  const Fem2D::Mesh2 *getmeshts(const string &nameofts) { return _vecmesh[0]; }
 
   void init( ) { new (this) VtkWriter( ); }
 
@@ -245,7 +238,7 @@ class Vtkwritesol_Op : public E_F0mps {
       what = 1;
       nbfloat = 1;
       evct = to< double >(args[2]);
-    } else if (BCastTo< pfer >(args[2]) || BCastTo< pf2r >(args[2])) {    // FE function on a mesh or on a mesh2
+    } else if (BCastTo< pf2r >(args[2])) {
       what = 1;
       nbfloat = 1;
       evct = to< double >(args[2]);
@@ -278,10 +271,11 @@ class Vtkwritesol_Op : public E_F0mps {
   AnyType operator( )(Stack stack) const;
 };    // end of class
 
-// MMesh2: the mesh of the writer, an old 2D mesh (Fem2D::Mesh) or a generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-static long Vtkwritesol(Stack stack, VtkWriter &dx, string &name, long what, Expression evct, Expression evct2,
-                        const MMesh2 &Th) {
+AnyType Vtkwritesol_Op::operator( )(Stack stack) const {
+  MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
+  VtkWriter &dx = *(GetAny< VtkWriter * >((*edx)(stack)));
+  string &name = *(GetAny< string * >((*ename)(stack)));
+  const Mesh2 &Th = *(dx.getmeshts(name));
   int nt = Th.nt;
   int nv = Th.nv;
   int nbsol = nv;
@@ -308,7 +302,7 @@ static long Vtkwritesol(Stack stack, VtkWriter &dx, string &name, long what, Exp
 
   // Writes valsol on the file file
   if (what == 1) {
-    dx.addscalar(name, valsol);
+    dx.addscalar(name, &Th, valsol);
   }
 
   if (what == 2) {
@@ -332,19 +326,10 @@ static long Vtkwritesol(Stack stack, VtkWriter &dx, string &name, long what, Exp
     }
 
     // Writes valsol on the file file
-    dx.addvector(name, valsol, valsol2);
+    dx.addvector(name, &Th, valsol, valsol2);
   }
 
   return longdefault;
-}
-
-AnyType Vtkwritesol_Op::operator( )(Stack stack) const {
-  MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  VtkWriter &dx = *(GetAny< VtkWriter * >((*edx)(stack)));
-  string &name = *(GetAny< string * >((*ename)(stack)));
-  const void *pTh = dx.getmeshts(name);
-  if (dx.ismesh2ts(name)) return Vtkwritesol(stack, dx, name, what, evct, evct2, *(const Mesh2 *)pTh);
-  return Vtkwritesol(stack, dx, name, what, evct, evct2, *(const Mesh *)pTh);
 }
 
 // le vrai constructeur est la
@@ -357,8 +342,7 @@ VtkWriter *init_VtkWriter(VtkWriter *const &a, string *const &s) {
   return a;
 }
 
-template< class MMesh2 >
-void *call_addmesh(VtkWriter *const &mt, const MMesh2 *const &pTh) {
+void *call_addmesh(VtkWriter *const &mt, const Fem2D::Mesh2 *const &pTh) {
   mt->addmesh(pTh);
   return NULL;
 }
@@ -372,9 +356,7 @@ static void Load_Init( ) {
   // constructeur  d'un type myType  dans freefem
   TheOperators->Add("<-", new OneOperator2_< VtkWriter *, VtkWriter *, string * >(&init_VtkWriter));
   Global.Add("Vtkaddmesh", "(",
-             new OneOperator2_< void *, VtkWriter *, const Fem2D::Mesh * >(call_addmesh< Fem2D::Mesh >));
-  Global.Add("Vtkaddmesh", "(",
-             new OneOperator2_< void *, VtkWriter *, const Fem2D::Mesh2 * >(call_addmesh< Fem2D::Mesh2 >));    // mesh2
+             new OneOperator2_< void *, VtkWriter *, const Fem2D::Mesh2 * >(call_addmesh));
   Global.Add("Vtkaddscalar", "(", new OneOperatorCode< Vtkwritesol_Op >);
 }
 

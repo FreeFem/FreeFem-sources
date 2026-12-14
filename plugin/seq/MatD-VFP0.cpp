@@ -33,7 +33,7 @@
 
 namespace  Fem2D {
 // code Georges Sadaka
-// MMesh: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+// MMesh: the 2D mesh (Fem2D::Mesh2)
 typedef double R;
 
 class LeastSq2 {
@@ -409,10 +409,6 @@ template< class MMesh >
 KN<double> *OrderVF(Stack stack,const MMesh *const &pTh, KN<double>*const &pkb  )
 { return OrderVF(stack,pTh,pkb, 3L);}
 
-// the area of a triangle: member area of the old 2D mesh, mesure() of the generic one
-template< class T > inline double TriangleArea(const T &K) { return K.area; }
-inline double TriangleArea(const Fem2D::Mesh2::Element &K) { return K.mesure( ); }
-
 template< class MMesh >
 KN<double> *SlopeLimiterVF(Stack stack,const MMesh *const &pTh, KN<double>*const &pw,KN<double>*const &pGw, KN<double>*const &palpha  )
 {
@@ -444,7 +440,7 @@ KN<double> *SlopeLimiterVF(Stack stack,const MMesh *const &pTh, KN<double>*const
         R2 Gk(Gw[2*k],Gw[2*k+1]);
         double nGk2=Gk.norme2();
         double a = 1;
-        if(nGk2 > TriangleArea(K)*1e-10)
+        if(nGk2 > K.mesure()*1e-10)
             for(int e=0;e<3;++e)
             {
                 double ae=1;
@@ -476,8 +472,7 @@ static void AddVF ( ) {
 
 static void Load_Init () {
     if(!mpirank) cout << " load: init MAT_D of VF (G. Sadaka) " << endl;
-    AddVF< Mesh >( );
-    AddVF< Mesh2 >( );    // generic 2D mesh (mesh2)
+    AddVF< Mesh2 >( );
 }
 
 LOADFUNC(Load_Init)

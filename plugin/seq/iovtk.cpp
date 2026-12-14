@@ -67,14 +67,12 @@ using namespace std;
  #include "lgmesh3.hpp"
  #include "lgsolver.hpp"
  #include "problem.hpp"
- // #include "LayerMesh.hpp"
- // #include "TransfoMesh_v2.hpp"
  #include "msh3.hpp"
  // #include "GQuadTree.hpp"
  // #include "lex.hpp"
  */
 #include "ff++.hpp"
-#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
+#include "mesh2d_generic.hpp"    // Mesh2dTools: construction of a 2D mesh
 #include <set>
 #include <vector>
 #include <list>
@@ -463,22 +461,17 @@ void writebin64flush(FILE *fp) {
   fwrite(&ElementChars, l, 1, fp);
 }
 
-// the 2D mesh: the old one (Mesh) or the generic one (Mesh2)
-inline int NbBE2d(const Mesh &Th) { return Th.neb; }    // number of boundary edges
-inline int NbBE2d(const Mesh2 &Th) { return Th.nbe; }
-
-template< class MMesh2 >
-void VTU_WRITE_MESH2D(FILE *fp, const MMesh2 &Th, bool binary, int, bool surface) {
+void VTU_WRITE_MESH2D(FILE *fp, const Mesh2 &Th, bool binary, int, bool surface) {
   int nc, nv, nconnex;
 
   if (surface) {
-    nc = Th.nt + NbBE2d(Th);
+    nc = Th.nt + Th.nbe;
   } else {
     nc = Th.nt;
   }
 
   if (surface) {
-    nconnex = 3 * Th.nt + 2 * NbBE2d(Th);
+    nconnex = 3 * Th.nt + 2 * Th.nbe;
   } else {
     nconnex = 3 * Th.nt;
   }
@@ -543,7 +536,7 @@ void VTU_WRITE_MESH2D(FILE *fp, const MMesh2 &Th, bool binary, int, bool surface
   long *ien = new long[nconnex];
 
   for (long it = 0; it < Th.nt; it++) {
-    const typename MMesh2::Element &K(Th.t(it));
+    const Mesh2::Element &K(Th.t(it));
 
     for (int ii = 0; ii < 3; ii++) {
       ien[3 * it + ii] = Th.operator( )(K[ii]);
@@ -551,8 +544,8 @@ void VTU_WRITE_MESH2D(FILE *fp, const MMesh2 &Th, bool binary, int, bool surface
   }
 
   if (surface) {
-    for (long ibe = 0; ibe < NbBE2d(Th); ibe++) {
-      const typename MMesh2::BorderElement &K(Th.be(ibe));
+    for (long ibe = 0; ibe < Th.nbe; ibe++) {
+      const Mesh2::BorderElement &K(Th.be(ibe));
 
       for (int ii = 0; ii < 2; ii++) {
         ien[3 * Th.nt + 2 * ibe + ii] = Th.operator( )(K[ii]);
@@ -585,7 +578,7 @@ void VTU_WRITE_MESH2D(FILE *fp, const MMesh2 &Th, bool binary, int, bool surface
     }
 
     if (surface) {
-      for (long i = 0; i < NbBE2d(Th); i++) {
+      for (long i = 0; i < Th.nbe; i++) {
         l = runEncodeB64(sizeof(int), (unsigned char *)(ien + 3 * Th.nt + i * 2), ElementChars);
         ElementChars[l] = 0;
         fwrite(&ElementChars, l, 1, fp);
@@ -608,7 +601,7 @@ void VTU_WRITE_MESH2D(FILE *fp, const MMesh2 &Th, bool binary, int, bool surface
     }
 
     if (surface) {
-      for (long i = 0; i < NbBE2d(Th); i++) {
+      for (long i = 0; i < Th.nbe; i++) {
         fprintf(fp, "%ld %ld ", ien[i * 2 + 3 * Th.nt], ien[i * 2 + 3 * Th.nt + 1]);
       }
     }
@@ -636,7 +629,7 @@ void VTU_WRITE_MESH2D(FILE *fp, const MMesh2 &Th, bool binary, int, bool surface
       if (surface) {
         nelem = 2;
 
-        for (long i = nelem + 3 * Th.nt; i <= nelem * NbBE2d(Th) + 3 * Th.nt; i += nelem) {
+        for (long i = nelem + 3 * Th.nt; i <= nelem * Th.nbe + 3 * Th.nt; i += nelem) {
           l = runEncodeB64(sizeof(int), (unsigned char *)&i, ElementChars);
           ElementChars[l] = 0;
           fwrite(&ElementChars, l, 1, fp);
@@ -659,7 +652,7 @@ void VTU_WRITE_MESH2D(FILE *fp, const MMesh2 &Th, bool binary, int, bool surface
     if (surface) {
       nelem = 2;
 
-      for (long i = nelem; i <= nelem * NbBE2d(Th); i += nelem) {
+      for (long i = nelem; i <= nelem * Th.nbe; i += nelem) {
         fprintf(fp, "%ld ", i + 3 * Th.nt);
       }
     }
@@ -684,7 +677,7 @@ void VTU_WRITE_MESH2D(FILE *fp, const MMesh2 &Th, bool binary, int, bool surface
       }
 
       if (surface) {
-        for (long i = 0; i < NbBE2d(Th); i++) {
+        for (long i = 0; i < Th.nbe; i++) {
           unsigned char types = 3;
           l = runEncodeB64(1, &types, ElementChars);
           ElementChars[l] = 0;
@@ -706,7 +699,7 @@ void VTU_WRITE_MESH2D(FILE *fp, const MMesh2 &Th, bool binary, int, bool surface
     }
 
     if (surface) {
-      for (long i = 0; i < NbBE2d(Th); i++) {
+      for (long i = 0; i < Th.nbe; i++) {
         unsigned int types = 3;
         fprintf(fp, "%d ", types);
       }
@@ -722,19 +715,19 @@ void VTU_WRITE_MESH2D(FILE *fp, const MMesh2 &Th, bool binary, int, bool surface
     fprintf(fp, "<DataArray type=\"Int32\" Name=\"Label\" format=\"binary\">\n");
     int label;
     int nl = Th.nt;
-    if (surface) nl += NbBE2d(Th);
+    if (surface) nl += Th.nbe;
     nl *= sizeof(int);
     //  cout << " nl =="<< nl << endl;
     writebin64(fp, nl);
     for (int it = 0; it < Th.nt; it++) {
-      const typename MMesh2::Element &K(Th.t(it));
+      const Mesh2::Element &K(Th.t(it));
       label = K.lab;
       writebin64(fp, label);
     }
 
     if (surface) {
-      for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
-        const typename MMesh2::BorderElement &K(Th.be(ibe));
+      for (int ibe = 0; ibe < Th.nbe; ibe++) {
+        const Mesh2::BorderElement &K(Th.be(ibe));
         label = K.lab;
         writebin64(fp, label);
       }
@@ -745,14 +738,14 @@ void VTU_WRITE_MESH2D(FILE *fp, const MMesh2 &Th, bool binary, int, bool surface
     int label;
 
     for (int it = 0; it < Th.nt; it++) {
-      const typename MMesh2::Element &K(Th.t(it));
+      const Mesh2::Element &K(Th.t(it));
       label = K.lab;
       fprintf(fp, "%d ", label);
     }
 
     if (surface) {
-      for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
-        const typename MMesh2::BorderElement &K(Th.be(ibe));
+      for (int ibe = 0; ibe < Th.nbe; ibe++) {
+        const Mesh2::BorderElement &K(Th.be(ibe));
         label = K.lab;
         fprintf(fp, "%d ", label);
       }
@@ -1365,8 +1358,7 @@ void VTU_WRITE_MESHT(FILE *fp, const MMesh &Th, bool binary, int, bool surface) 
 // LOAD DE FICHIER .vtk (2D)
 //= =============================================
 
-// MMesh2: the mesh built, the generic 2D mesh (Fem2D::Mesh2); vtkload builds it directly
-template< class MMesh2 >
+// vtkload: builds the 2D mesh (Fem2D::Mesh2) directly
 class VTK_LoadMesh_Op : public E_F0mps {
  public:
   Expression filename;
@@ -1390,8 +1382,7 @@ class VTK_LoadMesh_Op : public E_F0mps {
   AnyType operator( )(Stack stack) const;
 };
 
-template< class MMesh2 >
-basicAC_F0::name_and_type VTK_LoadMesh_Op< MMesh2 >::name_param[] = {{"reft", &typeid(long)},
+basicAC_F0::name_and_type VTK_LoadMesh_Op::name_param[] = {{"reft", &typeid(long)},
                                                            {"swap", &typeid(bool)},
                                                            {"refe", &typeid(long)},
                                                            {"namelabel", &typeid(string*)},
@@ -1402,13 +1393,12 @@ class VTK_LoadMesh : public OneOperator {
   VTK_LoadMesh( ) : OneOperator(atype< const Fem2D::Mesh2 * >( ), atype< string * >( )) {}
 
   E_F0 *code(const basicAC_F0 &args) const {
-    return new VTK_LoadMesh_Op< Fem2D::Mesh2 >(args, t[0]->CastTo(args[0]));
+    return new VTK_LoadMesh_Op(args, t[0]->CastTo(args[0]));
   }
 };
 
-template< class MMesh2 >
-MMesh2 *VTK_Load(const string &filename, bool bigEndian, KN<KN<double> >* pfields) {
-  typedef Mesh2dTools< MMesh2 > Tools;
+Mesh2 *VTK_Load(const string &filename, bool bigEndian, KN<KN<double> >* pfields) {
+  typedef Mesh2dTools Tools;
   // swap = bigEndian or not bigEndian
   // variable freefem++
   int nv, nt = 0, nbe = 0;
@@ -1474,7 +1464,7 @@ MMesh2 *VTK_Load(const string &filename, bool bigEndian, KN<KN<double> >* pfield
     cout << "   vtkio: Reading points " << nv << endl;
   }
 
-  typename Tools::V *vff = new typename Tools::V[nv];
+  Tools::V *vff = new Tools::V[nv];
 
   for (int i = 0; i < nv; i++) {
     double xyz[3];
@@ -1785,10 +1775,10 @@ MMesh2 *VTK_Load(const string &filename, bool bigEndian, KN<KN<double> >* pfield
               err++;
               break;
             }
-            // bug B38 of the old 2D mesh (the bytes of the NEXT value are swapped: wrong values and a write after the
-            // end of the array) fixed for the generic 2D mesh (mesh2) only: the value just read is swapped
+            // bug B38 (the bytes of the NEXT value were swapped: wrong values and a write after the end of the
+            // array): the value just read is swapped
             if (!bigEndian)
-              FreeFEM::SwapBytes((char *)(std::is_same< MMesh2, Fem2D::Mesh2 >::value ? pv - 1 : pv), sizeof(double), 1);
+              FreeFEM::SwapBytes((char *)(pv - 1), sizeof(double), 1);
           }
         }
         else {
@@ -1807,18 +1797,18 @@ MMesh2 *VTK_Load(const string &filename, bool bigEndian, KN<KN<double> >* pfield
   fclose(fp);
 
   // 2D Versions
-  typename Tools::T *tff;
+  Tools::T *tff;
   if (nt > 0) {
-    tff = new typename Tools::T[nt];
+    tff = new Tools::T[nt];
   }
 
-  typename Tools::T *ttff = tff;
-  typename Tools::B *bff;
+  Tools::T *ttff = tff;
+  Tools::B *bff;
   if (nbe > 0) {
-    bff = new typename Tools::B[nbe];
+    bff = new Tools::B[nbe];
   }
 
-  typename Tools::B *bbff = bff;
+  Tools::B *bbff = bff;
 
   for (unsigned int i = 0; i < numElements; i++) {
     int type = TypeCells[i];
@@ -1862,11 +1852,10 @@ MMesh2 *VTK_Load(const string &filename, bool bigEndian, KN<KN<double> >* pfield
   delete[] TypeCells;
   if (loadlabs) delete[] LabCells;
 
-  return Tools::build(nv, nt, nbe, vff, tff, bff);    // (with the quadtree for the old mesh)
+  return Tools::build(nv, nt, nbe, vff, tff, bff);
 }
 
-template< class MMesh2 >
-AnyType VTK_LoadMesh_Op< MMesh2 >::operator( )(Stack stack) const {
+AnyType VTK_LoadMesh_Op::operator( )(Stack stack) const {
   string *pffname = GetAny< string * >((*filename)(stack));
   bool swap = false;
   int reftri = 1;
@@ -1890,20 +1879,19 @@ AnyType VTK_LoadMesh_Op< MMesh2 >::operator( )(Stack stack) const {
   }
   KN<KN<double> > * pfields=nullptr;
   pfields=arg(4, stack,pfields);
-  MMesh2 *Th = VTK_Load< MMesh2 >(*pffname, swap, pfields);
+  Mesh2 *Th = VTK_Load(*pffname, swap, pfields);
 
   // A faire fonction pour changer le label
 
   Add2StackOfPtr2FreeRC(stack, Th);
 
-  return SetAny< const MMesh2 * >(Th);
+  return SetAny< const Mesh2 * >(Th);
 }
 
 //= =============================================
 // ECRITURE DE FICHIER .vtk (2D)
 //= =============================================
 
-template< class MMesh2 >
 class VTK_WriteMesh_Op : public E_F0mps {
  public:
   typedef long Result;
@@ -1931,13 +1919,13 @@ class VTK_WriteMesh_Op : public E_F0mps {
       }
     }
 
-    void writesolutionP0_float_binary(FILE *fp, const MMesh2 &Th, Stack stack, bool surface,
+    void writesolutionP0_float_binary(FILE *fp, const Mesh2 &Th, Stack stack, bool surface,
                                       bool bigEndian) const {
       MeshPoint *mp3(MeshPointStack(stack)),mps=*mp3;
       R2 Cdg_hat = R2(1. / 3., 1. / 3.);
 
       for (int it = 0; it < Th.nt; it++) {
-        const typename MMesh2::Element &K(Th.t(it));
+        const Mesh2::Element &K(Th.t(it));
         mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
         for (int j = 0; j < nbfloat; j++) {
@@ -1952,11 +1940,11 @@ class VTK_WriteMesh_Op : public E_F0mps {
       }
 
       if (surface) {
-        for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
+        for (int ibe = 0; ibe < Th.nbe; ibe++) {
           // determination du triangle contenant cette edge
           int ie;
           int it = Th.BoundaryElement(ibe, ie);
-          const typename MMesh2::Element &K(Th.t(it));
+          const Mesh2::Element &K(Th.t(it));
           mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
           for (int j = 0; j < nbfloat; j++) {
@@ -1974,12 +1962,12 @@ class VTK_WriteMesh_Op : public E_F0mps {
       fprintf(fp, "\n");
       *mp3 = mps;}
 
-    void writesolutionP0_float(FILE *fp, const MMesh2 &Th, Stack stack, bool surface) const {
+    void writesolutionP0_float(FILE *fp, const Mesh2 &Th, Stack stack, bool surface) const {
       MeshPoint *mp3(MeshPointStack(stack));
       R2 Cdg_hat = R2(1. / 3., 1. / 3.);
 
       for (int it = 0; it < Th.nt; it++) {
-        const typename MMesh2::Element &K(Th.t(it));
+        const Mesh2::Element &K(Th.t(it));
         mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
         for (int j = 0; j < nbfloat; j++) {
@@ -1990,11 +1978,11 @@ class VTK_WriteMesh_Op : public E_F0mps {
       }
 
       if (surface) {
-        for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
+        for (int ibe = 0; ibe < Th.nbe; ibe++) {
           // determination du triangle contenant cette edge
           int ie;
           int it = Th.BoundaryElement(ibe, ie);
-          const typename MMesh2::Element &K(Th.t(it));
+          const Mesh2::Element &K(Th.t(it));
           mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
           for (int j = 0; j < nbfloat; j++) {
@@ -2008,14 +1996,14 @@ class VTK_WriteMesh_Op : public E_F0mps {
       fprintf(fp, "\n");
     }
 
-    void writesolutionP0_float_XML(FILE *fp, const MMesh2 &Th, Stack stack, bool surface) const {
+    void writesolutionP0_float_XML(FILE *fp, const Mesh2 &Th, Stack stack, bool surface) const {
       MeshPoint *mp3(MeshPointStack(stack));
       R2 Cdg_hat = R2(1. / 3., 1. / 3.);
       unsigned char ElementChars[256];
       long nc = Th.nt;
 
       if (surface) {
-        nc = nc + NbBE2d(Th);
+        nc = nc + Th.nbe;
       }
 
       unsigned nbytes = nc * sizeof(float) * (*this).nbfloat;
@@ -2024,7 +2012,7 @@ class VTK_WriteMesh_Op : public E_F0mps {
       fwrite(&ElementChars, l, 1, fp);
 
       for (int it = 0; it < Th.nt; it++) {
-        const typename MMesh2::Element &K(Th.t(it));
+        const Mesh2::Element &K(Th.t(it));
         mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
         for (int j = 0; j < nbfloat; j++) {
@@ -2037,11 +2025,11 @@ class VTK_WriteMesh_Op : public E_F0mps {
       }
 
       if (surface) {
-        for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
+        for (int ibe = 0; ibe < Th.nbe; ibe++) {
           // determination du triangle contenant cette edge
           int ie;
           int it = Th.BoundaryElement(ibe, ie);
-          const typename MMesh2::Element &K(Th.t(it));
+          const Mesh2::Element &K(Th.t(it));
           mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
           for (int j = 0; j < nbfloat; j++) {
@@ -2061,7 +2049,7 @@ class VTK_WriteMesh_Op : public E_F0mps {
       fprintf(fp, "\n");
     }
 
-    void writesolutionP0_float(FILE *fp, const MMesh2 &Th, Stack stack, bool surface, bool binary,
+    void writesolutionP0_float(FILE *fp, const Mesh2 &Th, Stack stack, bool surface, bool binary,
                                bool bigEndian, bool XML = false) const {
       if (binary) {
         if (!XML) {
@@ -2074,13 +2062,13 @@ class VTK_WriteMesh_Op : public E_F0mps {
       }
     }
 
-    void writesolutionP0_double_binary(FILE *fp, const MMesh2 &Th, Stack stack, bool surface,
+    void writesolutionP0_double_binary(FILE *fp, const Mesh2 &Th, Stack stack, bool surface,
                                        bool bigEndian) const {
       MeshPoint *mp3(MeshPointStack(stack));
       R2 Cdg_hat = R2(1. / 3., 1. / 3.);
 
       for (int it = 0; it < Th.nt; it++) {
-        const typename MMesh2::Element &K(Th.t(it));
+        const Mesh2::Element &K(Th.t(it));
         mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
         for (int j = 0; j < (*this).nbfloat; j++) {
@@ -2095,11 +2083,11 @@ class VTK_WriteMesh_Op : public E_F0mps {
       }
 
       if (surface) {
-        for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
+        for (int ibe = 0; ibe < Th.nbe; ibe++) {
           // determination du triangle contenant cette edge
           int ie;
           int it = Th.BoundaryElement(ibe, ie);
-          const typename MMesh2::Element &K(Th.t(it));
+          const Mesh2::Element &K(Th.t(it));
           mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
           for (int j = 0; j < (*this).nbfloat; j++) {
@@ -2117,13 +2105,13 @@ class VTK_WriteMesh_Op : public E_F0mps {
       fprintf(fp, "\n");
     }
 
-    void writesolutionP0_double(FILE *fp, const MMesh2 &Th, Stack stack, bool surface) const {
+    void writesolutionP0_double(FILE *fp, const Mesh2 &Th, Stack stack, bool surface) const {
       MeshPoint *mp3(MeshPointStack(stack));
       R2 Cdg_hat = R2(1. / 3., 1. / 3.);
       unsigned char ElementChars[256];
 
       for (int it = 0; it < Th.nt; it++) {
-        const typename MMesh2::Element &K(Th.t(it));
+        const Mesh2::Element &K(Th.t(it));
         mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
         for (int j = 0; j < (*this).nbfloat; j++) {
@@ -2134,11 +2122,11 @@ class VTK_WriteMesh_Op : public E_F0mps {
       }
 
       if (surface) {
-        for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
+        for (int ibe = 0; ibe < Th.nbe; ibe++) {
           // determination du triangle contenant cette edge
           int ie;
           int it = Th.BoundaryElement(ibe, ie);
-          const typename MMesh2::Element &K(Th.t(it));
+          const Mesh2::Element &K(Th.t(it));
           mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
           for (int j = 0; j < (*this).nbfloat; j++) {
@@ -2151,14 +2139,14 @@ class VTK_WriteMesh_Op : public E_F0mps {
       fprintf(fp, "\n");
     }
 
-    void writesolutionP0_double_XML(FILE *fp, const MMesh2 &Th, Stack stack, bool surface) const {
+    void writesolutionP0_double_XML(FILE *fp, const Mesh2 &Th, Stack stack, bool surface) const {
       unsigned char ElementChars[256];
       MeshPoint *mp3(MeshPointStack(stack));
       R2 Cdg_hat = R2(1. / 3., 1. / 3.);
       long nc = Th.nt;
 
       if (surface) {
-        nc = nc + NbBE2d(Th);
+        nc = nc + Th.nbe;
       }
 
       unsigned nbytes = nc * sizeof(double) * (*this).nbfloat;
@@ -2167,7 +2155,7 @@ class VTK_WriteMesh_Op : public E_F0mps {
       fwrite(&ElementChars, l, 1, fp);
 
       for (int it = 0; it < Th.nt; it++) {
-        const typename MMesh2::Element &K(Th.t(it));
+        const Mesh2::Element &K(Th.t(it));
         mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
         for (int j = 0; j < (*this).nbfloat; j++) {
@@ -2180,11 +2168,11 @@ class VTK_WriteMesh_Op : public E_F0mps {
       }
 
       if (surface) {
-        for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
+        for (int ibe = 0; ibe < Th.nbe; ibe++) {
           // determination du triangle contenant cette edge
           int ie;
           int it = Th.BoundaryElement(ibe, ie);
-          const typename MMesh2::Element &K(Th.t(it));
+          const Mesh2::Element &K(Th.t(it));
           mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
           for (int j = 0; j < (*this).nbfloat; j++) {
@@ -2205,7 +2193,7 @@ class VTK_WriteMesh_Op : public E_F0mps {
       fprintf(fp, "\n");
     }
 
-    void writesolutionP0_double(FILE *fp, const MMesh2 &Th, Stack stack, bool surface, bool binary,
+    void writesolutionP0_double(FILE *fp, const Mesh2 &Th, Stack stack, bool surface, bool binary,
                                 bool bigEndian, bool XML = false) const {
       if (binary) {
         if (!XML) {
@@ -2218,7 +2206,7 @@ class VTK_WriteMesh_Op : public E_F0mps {
       }
     }
 
-    void writesolutionP1_float(FILE *fp, const MMesh2 &Th, Stack stack, bool binary, bool bigEndian,
+    void writesolutionP1_float(FILE *fp, const Mesh2 &Th, Stack stack, bool binary, bool bigEndian,
                                bool XML = false) const {
       unsigned char ElementChars[256];
       MeshPoint *mp3(MeshPointStack(stack));
@@ -2301,7 +2289,7 @@ class VTK_WriteMesh_Op : public E_F0mps {
       fprintf(fp, "\n");
     }
 
-    void writesolutionP1_double(FILE *fp, const MMesh2 &Th, Stack stack, bool binary, bool bigEndian,
+    void writesolutionP1_double(FILE *fp, const Mesh2 &Th, Stack stack, bool binary, bool bigEndian,
                                 bool XML = false) const {
       unsigned char ElementChars[256];
       MeshPoint *mp3(MeshPointStack(stack));
@@ -2416,8 +2404,8 @@ class VTK_WriteMesh_Op : public E_F0mps {
       filename = CastTo< string * >(args[0]);
     }
 
-    if (BCastTo< const MMesh2 * >(args[1])) {
-      eTh = CastTo< const MMesh2 * >(args[1]);
+    if (BCastTo< const Mesh2 * >(args[1])) {
+      eTh = CastTo< const Mesh2 * >(args[1]);
     }
 
     nbofsol = l.size( );
@@ -2480,16 +2468,15 @@ class VTK_WriteMesh_Op : public E_F0mps {
   }
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< string * >( ), atype< const MMesh2 * >( ), true);
+    return ArrayOfaType(atype< string * >( ), atype< const Mesh2 * >( ), true);
   }    // all type
 
-  static E_F0 *f(const basicAC_F0 &args) { return new VTK_WriteMesh_Op< MMesh2 >(args); }
+  static E_F0 *f(const basicAC_F0 &args) { return new VTK_WriteMesh_Op(args); }
 
   AnyType operator( )(Stack stack) const;
 };
 
-template< class MMesh2 >
-basicAC_F0::name_and_type VTK_WriteMesh_Op< MMesh2 >::name_param[] = {{"dataname", &typeid(string *)},
+basicAC_F0::name_and_type VTK_WriteMesh_Op::name_param[] = {{"dataname", &typeid(string *)},
                                                             {"withsurfacemesh", &typeid(bool)},
                                                             {"order", &typeid(KN_< long >)},
                                                             // A rajouter dans le 3D
@@ -2502,8 +2489,7 @@ basicAC_F0::name_and_type VTK_WriteMesh_Op< MMesh2 >::name_param[] = {{"dataname
 #endif
                                                             {"append", &typeid(bool)}};
 
-template< class MMesh2 >
-void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool binary, int datasize,
+void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const Mesh2 &Th, bool binary, int datasize,
                     bool surface, bool bigEndian) {
   fprintf(fp, "# vtk DataFile Version 2.0\n");
   fprintf(fp, "%s, Created by Freefem++ \n", filename.c_str( ));
@@ -2522,7 +2508,7 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
     fprintf(fp, "POINTS %d float\n", Th.nv);
 
     for (unsigned int i = 0; i < Th.nv; i++) {
-      const Mesh::Vertex &P = Th.vertices[i];
+      const Mesh2::Vertex &P = Th.vertices[i];
       float f[3];
       f[0] = P.x;
       f[1] = P.y;
@@ -2541,7 +2527,7 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
     fprintf(fp, "POINTS %d double\n", Th.nv);
 
     for (unsigned int i = 0; i < Th.nv; i++) {
-      const Mesh::Vertex &P = Th.vertices[i];
+      const Mesh2::Vertex &P = Th.vertices[i];
       double f[3];
       f[0] = P.x;
       f[1] = P.y;
@@ -2573,8 +2559,8 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
   // loop over all elements we need to save and count vertices
   int numElements, totalNumInt;
   if (surface) {
-    numElements = Th.nt + NbBE2d(Th);
-    totalNumInt = Th.nt * 3 + NbBE2d(Th) * 2 + numElements;
+    numElements = Th.nt + Th.nbe;
+    totalNumInt = Th.nt * 3 + Th.nbe * 2 + numElements;
   } else {
     numElements = Th.nt;
     totalNumInt = Th.nt * 3 + numElements;
@@ -2594,7 +2580,7 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
     }
 
     for (int it = 0; it < Th.nt; it++) {
-      const typename MMesh2::Element &K(Th.t(it));
+      const Mesh2::Element &K(Th.t(it));
       int iv[IntType + 1];
 
       iv[0] = IntType;
@@ -2617,8 +2603,8 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
 
       constexpr int IntType = 2;
 
-      for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
-        const typename MMesh2::BorderElement &K(Th.be(ibe));
+      for (int ibe = 0; ibe < Th.nbe; ibe++) {
+        const Mesh2::BorderElement &K(Th.be(ibe));
         int iv[IntType + 1];
         iv[0] = IntType;
 
@@ -2640,7 +2626,7 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
     }
 
     for (int it = 0; it < Th.nt; it++) {
-      const typename MMesh2::Element &K(Th.t(it));
+      const Mesh2::Element &K(Th.t(it));
       int iv[IntType + 1];
       iv[0] = IntType;
 
@@ -2658,8 +2644,8 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
 
       constexpr int IntType = 2;
 
-      for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
-        const typename MMesh2::BorderElement &K(Th.be(ibe));
+      for (int ibe = 0; ibe < Th.nbe; ibe++) {
+        const Mesh2::BorderElement &K(Th.be(ibe));
         int iv[IntType + 1];
         iv[0] = IntType;
 
@@ -2691,7 +2677,7 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
     }
 
     if (surface) {
-      for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
+      for (int ibe = 0; ibe < Th.nbe; ibe++) {
         type = VTK_EDGE;
         if (!bigEndian) {
           FreeFEM::SwapBytes((char *)&type, sizeof(int), 1);
@@ -2711,7 +2697,7 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
     if (surface) {
       type = VTK_EDGE;
 
-      for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
+      for (int ibe = 0; ibe < Th.nbe; ibe++) {
         // fprintf(fp,"%d%c",type,(ibe%10==9)? '\n' : ' ');
         fprintf(fp, "%d ", type);
       }
@@ -2729,7 +2715,7 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
   // list<int> list_label_Border_Elem;
   {
     for (int it = 0; it < Th.nt; it++) {
-      const typename MMesh2::Element &K(Th.t(it));
+      const Mesh2::Element &K(Th.t(it));
       list< int >::const_iterator ilist;
       int labOk = 0;
 
@@ -2746,8 +2732,8 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
     }
 
     if (surface) {
-      for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
-        const typename MMesh2::BorderElement &K(Th.be(ibe));
+      for (int ibe = 0; ibe < Th.nbe; ibe++) {
+        const Mesh2::BorderElement &K(Th.be(ibe));
         list< int >::const_iterator ilist;
         int labOk = 0;
 
@@ -2780,7 +2766,7 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
     int label;
 
     for (int it = 0; it < Th.nt; it++) {
-      const typename MMesh2::Element &K(Th.t(it));
+      const Mesh2::Element &K(Th.t(it));
       label = K.lab;
       if (!bigEndian) {
         FreeFEM::SwapBytes((char *)&label, sizeof(int), 1);
@@ -2790,8 +2776,8 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
     }
 
     if (surface) {
-      for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
-        const typename MMesh2::BorderElement &K(Th.be(ibe));
+      for (int ibe = 0; ibe < Th.nbe; ibe++) {
+        const Mesh2::BorderElement &K(Th.be(ibe));
         label = K.lab;
         if (!bigEndian) {
           FreeFEM::SwapBytes((char *)&label, sizeof(int), 1);
@@ -2804,14 +2790,14 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
     int label;
 
     for (int it = 0; it < Th.nt; it++) {
-      const typename MMesh2::Element &K(Th.t(it));
+      const Mesh2::Element &K(Th.t(it));
       label = K.lab;
       fprintf(fp, "%d\n", label);
     }
 
     if (surface) {
-      for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
-        const typename MMesh2::BorderElement &K(Th.be(ibe));
+      for (int ibe = 0; ibe < Th.nbe; ibe++) {
+        const Mesh2::BorderElement &K(Th.be(ibe));
         label = K.lab;
         fprintf(fp, "%d\n", label);
       }
@@ -2857,15 +2843,14 @@ void VTK_WRITE_MESH2D(const string &filename, FILE *fp, const MMesh2 &Th, bool b
   fprintf(fp, "\n");
 }
 
-template< class MMesh2 >
-AnyType VTK_WriteMesh_Op< MMesh2 >::operator( )(Stack stack) const {
+AnyType VTK_WriteMesh_Op::operator( )(Stack stack) const {
    MeshPoint *mps = MeshPointStack(stack), mp = *mps;
 
   string *pffname = GetAny< string * >((*filename)(stack));
-  const MMesh2 *pTh = GetAny< const MMesh2 * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
 
   ffassert(pTh);
-  const MMesh2 &Th = *pTh;
+  const Mesh2 &Th = *pTh;
   bool bigEndian = isBigEndian( );
   bool swap = bigEndian;
   bool binary = true;
@@ -3013,7 +2998,7 @@ AnyType VTK_WriteMesh_Op< MMesh2 >::operator( )(Stack stack) const {
           if (order[ii] == 0) {
             int nsol;
             if (surface) {
-              nsol = Th.nt + NbBE2d(Th);
+              nsol = Th.nt + Th.nbe;
             } else {
               nsol = Th.nt;
             }
@@ -3053,7 +3038,7 @@ AnyType VTK_WriteMesh_Op< MMesh2 >::operator( )(Stack stack) const {
           if (order[ii] == 0) {
             int nsol;
             if (surface) {
-              nsol = Th.nt + NbBE2d(Th);
+              nsol = Th.nt + Th.nbe;
             } else {
               nsol = Th.nt;
             }
@@ -3200,7 +3185,7 @@ AnyType VTK_WriteMesh_Op< MMesh2 >::operator( )(Stack stack) const {
 
   delete[] pch;
   *mps=mp;// retore state
-  return (MMesh2 *)NULL;
+  return (Mesh2 *)NULL;
 }
 
 //= =============================================
@@ -6907,79 +6892,6 @@ AnyType VTK_LoadMeshT_Op< MMesh >::operator( )(Stack stack) const {
 // FIN 3D SURFACE Fichier .vtk
 //= ======================
 
-void saveMatlab(const string &file, const Mesh &Th) {
-  // ErrorInsaveMesh e;
-  {
-    ofstream pf(file.c_str( ));
-    ffassert(pf);
-    typedef Mesh::Element Element;
-
-    for (int k = 0; k < Th.nt; ++k) {
-      Element &K = Th[k];
-      pf << "x = [ ";
-
-      for (size_t n = 0; n < 3; n++) {
-        pf << std::setprecision(17) << setw(18) << K[n].x << " ";
-      }
-
-      pf << std::setprecision(17) << setw(18) << K[0].x << " ]; ";
-      pf << "y = [ ";
-
-      for (size_t n = 0; n < 3; n++) {
-        pf << std::setprecision(17) << setw(18) << K[n].y << " ";
-      }
-
-      pf << std::setprecision(17) << setw(18) << K[0].y << " ]; ";
-      pf << "line(x,y);" << endl;
-    }
-
-    pf.close( );
-  }
-}
-
-void saveTecplot(const string &file, const Mesh &Th) {
-  string shape;
-  ofstream pf(file.c_str( ));
-  size_t n, m;
-
-  pf << "TITLE = \" \"\n";
-  pf << "VARIABLES = \"X\", \"Y\"";
-  if (Th.dim == 3) {
-    pf << ", \"Z\"";
-  }
-
-  pf << endl;
-  if (Th.dim == 2) {
-    m = 3;
-    shape = "TRIANGLE";
-  }
-  /*      else if (el->getShape()==LINE) {
-   *      m = 2;
-   *      shape = "LINESEG";
-   *      }
-   */
-  else if (Th.dim == 3) {
-    m = 4;
-    shape = "TETRAHEDRON";
-  }
-
-  pf << "ZONE N=" << Th.nv << ", E=" << Th.nt << ", F=FEPOINT, ET=" << shape << endl;
-
-  for (int i = 0; i < Th.nv; i++) {
-    pf << std::setprecision(17) << setw(18) << (R2)Th(i) << " \n";
-  }
-
-  for (int k = 0; k < Th.nt; ++k) {
-    for (n = 0; n < m; n++) {
-      pf << Th(k, n) + 1 << "  ";
-    }
-
-    pf << endl;
-  }
-
-  pf.close( );
-}
-
 /*  class Init1 { public:
  * Init1();
  * };
@@ -6988,19 +6900,13 @@ void saveTecplot(const string &file, const Mesh &Th) {
 
 #ifndef COMMON_HPDDM_PARALLEL_IO
 static void Load_Init( ) {
-  typedef Mesh *pmesh;
-  typedef Mesh3 *pmesh3;
-  typedef MeshS *pmeshS;
-  typedef MeshL *pmeshL;
-
   // if (verbosity)
   if (verbosity && (mpirank == 0)) {
     cout << " load: iovtk " << endl;
   }
 
   if (!Global.Find("savevtk").NotNull( )) {
-    Global.Add("savevtk", "(", new OneOperatorCode< VTK_WriteMesh_Op< Mesh > >);
-    Global.Add("savevtk", "(", new OneOperatorCode< VTK_WriteMesh_Op< Mesh2 > >);    // generic 2D mesh (mesh2)
+    Global.Add("savevtk", "(", new OneOperatorCode< VTK_WriteMesh_Op >);
     Global.Add("savevtk", "(", new OneOperatorCode< VTK_WriteMesh3_Op >);
     Global.Add("savevtk", "(", new OneOperatorCode< VTK_WriteMeshT_Op< MeshS > >);
   }

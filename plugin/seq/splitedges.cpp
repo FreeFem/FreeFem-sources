@@ -26,22 +26,20 @@
 /* clang-format on */
 
 #include "ff++.hpp"
-#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
+#include "mesh2d_generic.hpp"    // Mesh2dTools: construction of a 2D mesh
 
 using namespace Fem2D;
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-const MMesh2 *Split_Edges(Stack stack, MMesh2 const *const &pTh, long *dK) {
+const Mesh2 *Split_Edges(Stack stack, Mesh2 const *const &pTh, long *dK) {
   bool v10 = verbosity > 10;
   bool vp = verbosity > 1;
 
   assert(pTh);
-  const MMesh2 &Th(*pTh);    // le maillage d'origne a decoupe
-  typedef Mesh2dTools< MMesh2 > Tools;    // what differs between the old and the generic 2D mesh
-  typedef typename Tools::V Vertex;
-  typedef typename Tools::T Triangle;
-  typedef typename Tools::B BoundaryEdge;
+  const Mesh2 &Th(*pTh);    // le maillage d'origne a decoupe
+  typedef Mesh2dTools Tools;
+  typedef Tools::V Vertex;
+  typedef Tools::T Triangle;
+  typedef Tools::B BoundaryEdge;
   using Fem2D::R2;
   int nbtn = Th.nt;
   int nbvn = Th.nv;
@@ -52,7 +50,7 @@ const MMesh2 *Split_Edges(Stack stack, MMesh2 const *const &pTh, long *dK) {
       if (dK[k] & (1 << e)) {
         nbtn++;
         int ee(e), kk;
-        kk = Mesh2dTools< MMesh2 >::adj(Th, k, ee);    // k itself on the boundary
+        kk = Mesh2dTools::adj(Th, k, ee);    // k itself on the boundary
         if (kk <= k) {
           nbvn++;
         }
@@ -84,7 +82,7 @@ const MMesh2 *Split_Edges(Stack stack, MMesh2 const *const &pTh, long *dK) {
 
   // copie des anciens sommets (remarque il n'y a pas operateur de copy des sommets)
   for (int i = 0; i < nbv; i++) {
-    const typename MMesh2::Vertex &V = Th(i);
+    const Mesh2::Vertex &V = Th(i);
     vv->x = V.x;
     vv->y = V.y;
     vv->lab = V.lab;
@@ -98,9 +96,9 @@ const MMesh2 *Split_Edges(Stack stack, MMesh2 const *const &pTh, long *dK) {
     for (int e = 0; e < 3; ++e) {
       if (dK[k] & (1 << e)) {
         int ee(e), kk;
-        kk = Mesh2dTools< MMesh2 >::adj(Th, k, ee);    // k itself on the boundary
+        kk = Mesh2dTools::adj(Th, k, ee);    // k itself on the boundary
         if (kk <= k) {
-          const typename MMesh2::Element &K = Th[k];
+          const Mesh2::Element &K = Th[k];
           int i0 = (e + 1) % 3;
           int i1 = (e + 2) % 3;
           R2 A = ((R2)K[i0] + K[i1]) / 2.;
@@ -125,7 +123,7 @@ const MMesh2 *Split_Edges(Stack stack, MMesh2 const *const &pTh, long *dK) {
   int nberr = 0;
 
   for (int k = 0; k < nbt; k++) {
-    const typename MMesh2::Element &K = Th[k];
+    const Mesh2::Element &K = Th[k];
     int j0 = Th(k, 0), j1 = Th(k, 1), j2 = Th(k, 2);
     int p[] = {0, 1, 2};
     R Le[] = {K.lenEdge2(0), K.lenEdge2(1), K.lenEdge2(2)};
@@ -208,7 +206,7 @@ const MMesh2 *Split_Edges(Stack stack, MMesh2 const *const &pTh, long *dK) {
   ffassert(bb - b == nebn);
   // generation de la class Mesh a partir des 3 tableaux : v,t,b
   {
-    MMesh2 *m = Tools::build(nbvn, nbtn, nebn, v, t, b);
+    Mesh2 *m = Tools::build(nbvn, nbtn, nebn, v, t, b);
     // m->decrement();
     Add2StackOfPtr2FreeRC(stack, m);
     return m;
@@ -219,41 +217,39 @@ const MMesh2 *Split_Edges(Stack stack, MMesh2 const *const &pTh, long *dK) {
 // static void Load_Init() soit appele a moment du chargement dynamique
 // du fichier
 //
-template< class MMesh2 >
 class SplitEdges : public E_F0mps {
  public:
-  typedef const MMesh2 *Result;
+  typedef const Mesh2 *Result;
   Expression expTh;
   Expression spt;
 
   SplitEdges(const basicAC_F0 &args) {
     args.SetNameParam( );
-    expTh = to< const MMesh2 * >(args[0]);    // a the expression to get the mesh
+    expTh = to< const Mesh2 * >(args[0]);    // a the expression to get the mesh
     spt = to< double >(args[1]);     // a the expression to get the mesh
   }
 
-  static ArrayOfaType typeargs( ) { return ArrayOfaType(atype< const MMesh2 * >( ), atype< double >( )); }
+  static ArrayOfaType typeargs( ) { return ArrayOfaType(atype< const Mesh2 * >( ), atype< double >( )); }
 
-  static E_F0 *f(const basicAC_F0 &args) { return new SplitEdges< MMesh2 >(args); }
+  static E_F0 *f(const basicAC_F0 &args) { return new SplitEdges(args); }
 
   AnyType operator( )(Stack s) const;
 };
 
-template< class MMesh2 >
-AnyType SplitEdges< MMesh2 >::operator( )(Stack stack) const {
-  const MMesh2 *pTh = GetAny< const MMesh2 * >((*expTh)(stack));
+AnyType SplitEdges::operator( )(Stack stack) const {
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*expTh)(stack));
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
   bool v10 = verbosity > 10;
 
   ffassert(pTh);
-  const MMesh2 &Th(*pTh);
+  const Mesh2 &Th(*pTh);
   KN< long > dK(Th.nt);
   dK = 0L;
   int ne = 0;
 
   for (int k = 0; k < Th.nt; k++) {
     for (int e = 0; e < 3; e++) {
-      const typename MMesh2::Element &K = Th[k];
+      const Mesh2::Element &K = Th[k];
       int e1 = (e + 1) % 3;
       int e2 = (e + 2) % 3;
       R2 P1 = K[e1], P2 = K[e2];
@@ -272,7 +268,7 @@ AnyType SplitEdges< MMesh2 >::operator( )(Stack stack) const {
       }
 
       int ee(e), kk;
-      kk = Mesh2dTools< MMesh2 >::adj(Th, k, ee);    // k itself on the boundary
+      kk = Mesh2dTools::adj(Th, k, ee);    // k itself on the boundary
       if ((kk < k) && (kk >= 0)) {
         bool bee = dK[kk] & (1 << ee);
         if (bee != be) {
@@ -290,7 +286,7 @@ AnyType SplitEdges< MMesh2 >::operator( )(Stack stack) const {
   }
 
   *mp = mps;
-  return SetAny< const MMesh2 * >(Split_Edges(stack, pTh, (long *)dK));
+  return SetAny< const Mesh2 * >(Split_Edges(stack, pTh, (long *)dK));
 }
 
 static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitmesh3"  a freefem++
@@ -298,8 +294,7 @@ static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitme
     cout << " lood: Split3  " << endl;
   }
 
-  Global.Add("SplitEdgeMesh", "(", new OneOperatorCode< SplitEdges< Mesh > >( ));
-  Global.Add("SplitEdgeMesh", "(", new OneOperatorCode< SplitEdges< Mesh2 > >( ));    // generic 2D mesh (mesh2)
+  Global.Add("SplitEdgeMesh", "(", new OneOperatorCode< SplitEdges >( ));
   // utilisation
   // mesh Th,Th3;
   // ... construction du maillage Th ici

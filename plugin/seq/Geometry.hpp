@@ -300,10 +300,7 @@ class Triangulation {
   // R2&)=NULL, double Lip=5): vertices(Vertices), edges(Edges), metric(Metric), lip(Lip)
   // {if(!check()) cout << "Invalid triangulation !" << endl; movie_init();} //pointer mismatch
 #ifdef FF___HPP_
-  Triangulation(const Fem2D::Mesh &Th, const Metric2 &Metric);     // from the old 2D mesh
-  Triangulation(const Fem2D::Mesh2 &Th, const Metric2 &Metric);    // from the generic 2D mesh (mesh2)
-  template< class MMesh2 >
-  void import_ff(const MMesh2 &Th);    // the code of the two constructors (GeometryQA.cpp)
+  Triangulation(const Fem2D::Mesh2 &Th, const Metric2 &Metric);    // from a FreeFEM 2D mesh
 #endif
 
   void Delaunay_ordered(const vector< bool > &toExclude);
@@ -368,10 +365,7 @@ class Triangulation {
   }
 
   void export_to_FreeFem(const char *filename) const;
-  Fem2D::Mesh *export_to_Mesh( ) const;      // to the old 2D mesh
-  Fem2D::Mesh2 *export_to_Mesh2( ) const;    // to the generic 2D mesh (mesh2)
-  template< class Tools >
-  typename Tools::Mesh *export_to_ff( ) const;    // the code of the two exports (GeometryQA.cpp)
+  Fem2D::Mesh2 *export_to_Mesh2( ) const;    // to a FreeFEM 2D mesh
   void export_to_Mathematica(const char *filename) const {
     ofstream data_out;
     data_out.open(filename);

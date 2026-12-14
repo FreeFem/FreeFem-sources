@@ -58,7 +58,6 @@
 #define _USE_MATH_DEFINES
 #ifndef WITH_NO_INIT
 #include "ff++.hpp"
-#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
 #include "AFunction_ext.hpp"
 #include "eigenv.h"
 #endif
@@ -153,12 +152,10 @@ R3 *courbe(Stack stack, const KNM_< double > &b, const double &ss) {
  *
  *
  */
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-KN< double > *courbure(Stack stack, MMesh2 const *const &pTh, KN< long > *const &lab, bool axi) {
+KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &lab, bool axi) {
   const double pi = M_PI;
   const double twopi = 2 * M_PI;
-  const MMesh2 &Th = *pTh;
+  const Mesh2 &Th = *pTh;
 
   KN< double > *pc = new KN< double >(Th.nv);
   KN< double > &c = *pc;
@@ -181,11 +178,11 @@ KN< double > *courbure(Stack stack, MMesh2 const *const &pTh, KN< long > *const 
   le = 0.;
   nr = 0.;
 
-  for (int ee = 0; ee < NbBE2d(Th); ++ee) {
-    const typename MMesh2::BorderElement &e = Th.be(ee);
+  for (int ee = 0; ee < Th.nbe; ++ee) {
+    const Mesh2::BorderElement &e = Th.be(ee);
     if (mlab.find(e.lab) != mlab.end( )) {
       int ie, i = Th.BoundaryElement(ee, ie);
-      const typename MMesh2::Element &K(Th[i]);
+      const Mesh2::Element &K(Th[i]);
       R2 E = K.Edge(ie);
       double lE = E.norme( );
       int iv[] = {Th(K[VerticesOfTriangularEdge[ie][0]]), Th(K[VerticesOfTriangularEdge[ie][1]])};
@@ -207,7 +204,7 @@ KN< double > *courbure(Stack stack, MMesh2 const *const &pTh, KN< long > *const 
     }
   }
 
-  double epsTh = sqrt(Mesh2dTools< MMesh2 >::area(Th) / Th.nt) * 1e-6;    // bofbof
+  double epsTh = sqrt(Th.mes / Th.nt) * 1e-6;    // bofbof
 
   for (int i = 0; i < Th.nv; ++i) {
     if (cn[i] == 3) {
@@ -251,29 +248,21 @@ KN< double > *courbure(Stack stack, MMesh2 const *const &pTh, KN< long > *const 
   return Add2StackOfPtr2FreeRC(stack, pc);
 }
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-KN< double > *courbure(Stack stack, MMesh2 const *const &pTh, KN< long > *const &lab) {
+KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &lab) {
   return courbure(stack, pTh, lab, 0);
 }
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-KN< double > *courbure(Stack stack, MMesh2 const *const &pTh, const long &lab) {
+KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, const long &lab) {
   KN< long > ll(1);
   ll = lab;
   return courbure(stack, pTh, &ll, 0);
 }
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-KN< double > *courbureaxi(Stack stack, MMesh2 const *const &pTh, KN< long > *const &lab) {
+KN< double > *courbureaxi(Stack stack, Mesh2 const *const &pTh, KN< long > *const &lab) {
   return courbure(stack, pTh, lab, 1);
 }
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-KN< double > *courbureaxi(Stack stack, MMesh2 const *const &pTh, const long &lab) {
+KN< double > *courbureaxi(Stack stack, Mesh2 const *const &pTh, const long &lab) {
   KN< long > ll(1);
   ll = lab;
   return courbure(stack, pTh, &ll, 1);
@@ -337,11 +326,9 @@ KNM< double > *equiparametre(Stack stack, const KNM_< double > &bb, const long &
   return Add2StackOfPtr2FreeRC(stack, pc);
 }
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-double ExtractBorder(Stack stack, MMesh2 const *const &pTh, KN_< long > const &lab,
+double ExtractBorder(Stack stack, Mesh2 const *const &pTh, KN_< long > const &lab,
                      KNM< double > *const &bb) {
-  const MMesh2 &Th = *pTh;
+  const Mesh2 &Th = *pTh;
 
   map< long, int > mlab;
 
@@ -354,16 +341,16 @@ double ExtractBorder(Stack stack, MMesh2 const *const &pTh, KN_< long > const &l
     mlab[l] = i;
   }
 
-  KN< long > nx(Th.nv), nee(NbBE2d(Th) * 2), mark(Th.nv);
+  KN< long > nx(Th.nv), nee(Th.nbe * 2), mark(Th.nv);
   nx = -1;
   mark = -1;
   int nel = 0;
 
-  for (int ee = 0, k = 0; ee < NbBE2d(Th); ++ee) {
-    const typename MMesh2::BorderElement &e = Th.be(ee);
+  for (int ee = 0, k = 0; ee < Th.nbe; ++ee) {
+    const Mesh2::BorderElement &e = Th.be(ee);
     if (mlab.find(e.lab) != mlab.end( )) {
       int ie, i = Th.BoundaryElement(ee, ie);
-      const typename MMesh2::Element &K(Th[i]);
+      const Mesh2::Element &K(Th[i]);
       R2 E = K.Edge(ie);
       int iv[] = {Th(K[VerticesOfTriangularEdge[ie][0]]), Th(K[VerticesOfTriangularEdge[ie][1]])};
       nx[iv[0]] = nel;
@@ -438,9 +425,7 @@ double ExtractBorder(Stack stack, MMesh2 const *const &pTh, KN_< long > const &l
   return reparametrage(stack, b);
 }
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-double ExtractBorder(Stack stack, MMesh2 const *const &pTh, long const &lab, KNM< double > *const &bb) {
+double ExtractBorder(Stack stack, Mesh2 const *const &pTh, long const &lab, KNM< double > *const &bb) {
   KN< long > tab(1);
   tab = lab;
   return ExtractBorder(stack, pTh, tab, bb);
@@ -526,26 +511,15 @@ double VonMises(const double &arr, const double &arz, const double &azz, const d
 
 static void finit( ) {
   Global.Add("extractborder", "(",
-             new OneOperator3s_< double, pmesh, KN_< long >, KNM< double > * >(ExtractBorder< Mesh >));
+             new OneOperator3s_< double, pmesh2, KN_< long >, KNM< double > * >(ExtractBorder));
   Global.Add("extractborder", "(",
-             new OneOperator3s_< double, pmesh, long, KNM< double > * >(ExtractBorder< Mesh >));
+             new OneOperator3s_< double, pmesh2, long, KNM< double > * >(ExtractBorder));
 
-  Global.Add("curvature", "(", new OneOperator2s_< KN< double > *, pmesh, KN< long > * >(courbure< Mesh >));
-  Global.Add("curvature", "(", new OneOperator2s_< KN< double > *, pmesh, long >(courbure< Mesh >));
+  Global.Add("curvature", "(", new OneOperator2s_< KN< double > *, pmesh2, KN< long > * >(courbure));
+  Global.Add("curvature", "(", new OneOperator2s_< KN< double > *, pmesh2, long >(courbure));
   Global.Add("raxicurvature", "(",
-             new OneOperator2s_< KN< double > *, pmesh, KN< long > * >(courbureaxi< Mesh >));
-  // generic 2D mesh (mesh2)
-  Global.Add("extractborder", "(",
-             new OneOperator3s_< double, pmesh2, KN_< long >, KNM< double > * >(ExtractBorder< Mesh2 >));
-  Global.Add("extractborder", "(",
-             new OneOperator3s_< double, pmesh2, long, KNM< double > * >(ExtractBorder< Mesh2 >));
-
-  Global.Add("curvature", "(", new OneOperator2s_< KN< double > *, pmesh2, KN< long > * >(courbure< Mesh2 >));
-  Global.Add("curvature", "(", new OneOperator2s_< KN< double > *, pmesh2, long >(courbure< Mesh2 >));
-  Global.Add("raxicurvature", "(",
-             new OneOperator2s_< KN< double > *, pmesh2, KN< long > * >(courbureaxi< Mesh2 >));
-  Global.Add("raxicurvature", "(", new OneOperator2s_< KN< double > *, pmesh, long >(courbureaxi< Mesh >));
-  Global.Add("raxicurvature", "(", new OneOperator2s_< KN< double > *, pmesh2, long >(courbureaxi< Mesh2 >));
+             new OneOperator2s_< KN< double > *, pmesh2, KN< long > * >(courbureaxi));
+  Global.Add("raxicurvature", "(", new OneOperator2s_< KN< double > *, pmesh2, long >(courbureaxi));
   Global.Add("curves", "(", new OneOperator2s_< R3 *, KNM_< double >, double >(courbe));
   Global.Add("setcurveabcisse", "(", new OneOperator1s_< double, KNM_< double > >(reparametrage));
   Global.Add("setcurveabcisse", "(", new OneOperator3s_< double, KNM_< double > , long , long >(reparametrage));

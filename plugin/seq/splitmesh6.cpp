@@ -40,9 +40,8 @@ using namespace std;
 using namespace std;
 #include "rgraph.hpp"
 #include "RNM.hpp"
-#include <fem.hpp>
 #include "ff++.hpp"    // Mesh2
-#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
+#include "mesh2d_generic.hpp"    // Mesh2dTools, BuildMesh2d, BoundaryEdgeMap
 #include <cmath>
 
 using namespace Fem2D;
@@ -75,40 +74,9 @@ R2 incircleCenter(R2 A, R2 B, R2 C)
     return G;
  }
 
-// MMesh2: the mesh to split and the result, the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2).
-// The new mesh is first built as plain arrays; the old mesh is then renumbered by Mesh::renum( ) as before, and
-// the generic one by the same Gibbs renumbering on the arrays (GibbsRenumbering2d of mesh2d_generic.hpp): the
-// two meshes have the same numbering.
-static Fem2D::Mesh *SplitMesh6Build(const Fem2D::Mesh *, const std::vector< double > &xy, const std::vector< int > &vlab,
-                                    const std::vector< int > &tri, const std::vector< int > &tlab,
-                                    const std::vector< int > &edge, const std::vector< int > &elab) {
-  using namespace Fem2D;
-  int nv = vlab.size( ), nt = tlab.size( ), neb = elab.size( );
-  Vertex *v = new Vertex[nv];
-  Triangle *t = new Triangle[nt];
-  BoundaryEdge *b = new BoundaryEdge[neb];
-  for (int i = 0; i < nv; i++) {
-    v[i].x = xy[2 * i];
-    v[i].y = xy[2 * i + 1];
-    v[i].lab = vlab[i];
-  }
-  for (int k = 0; k < nt; k++) t[k].set(v, tri[3 * k], tri[3 * k + 1], tri[3 * k + 2], tlab[k]);
-  for (int e = 0; e < neb; e++) b[e] = BoundaryEdge(v, edge[2 * e], edge[2 * e + 1], elab[e]);
-  Mesh *m = new Mesh(nv, nt, neb, v, t, b);
-  m->renum( );
-  R2 Pn, Px;
-  m->BoundingBox(Pn, Px);
-  m->quadtree = new Fem2D::FQuadTree(m, Pn, Px, m->nv);
-  return m;
-}
-static Fem2D::Mesh2 *SplitMesh6Build(const Fem2D::Mesh2 *, const std::vector< double > &xy, const std::vector< int > &vlab,
-                                     const std::vector< int > &tri, const std::vector< int > &tlab,
-                                     const std::vector< int > &edge, const std::vector< int > &elab) {
-  return BuildMesh2d< Fem2D::Mesh2 >(xy, vlab, tri, tlab, edge, elab, true);
-}
-
-template< class MMesh2 >
-MMesh2 const *SplitMesh6New(Stack stack, MMesh2 const *const &pTh,int flags) {
+// The new mesh is first built as plain arrays, then renumbered by the Gibbs renumbering on the arrays
+// (BuildMesh2d of mesh2d_generic.hpp).
+Mesh2 const *SplitMesh6New(Stack stack, Mesh2 const *const &pTh,int flags) {
   //  flags == 0 basis
     //  flags == 1  Powell-Sabin refinend
     
@@ -116,8 +84,8 @@ MMesh2 const *SplitMesh6New(Stack stack, MMesh2 const *const &pTh,int flags) {
     bool PowellSabin = flags ==1;
     if(verbosity>1)
          cout << "SplitMesh6New "<<flags <<endl;
-  const MMesh2 &Th(*pTh);    // le maillage d'origne a decoupe
-  typedef Mesh2dTools< MMesh2 > Tools;
+  const Mesh2 &Th(*pTh);    // le maillage d'origne a decoupe
+  typedef Mesh2dTools Tools;
   using Fem2D::R2;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
@@ -148,7 +116,7 @@ MMesh2 const *SplitMesh6New(Stack stack, MMesh2 const *const &pTh,int flags) {
 
   // copie des anciens sommets
   for (int i = 0; i < nbv; i++) {
-    const typename Tools::V &V = Th(i);
+    const Tools::V &V = Th(i);
     xy.push_back(V.x);
     xy.push_back(V.y);
     vlab.push_back(V.lab);
@@ -156,7 +124,7 @@ MMesh2 const *SplitMesh6New(Stack stack, MMesh2 const *const &pTh,int flags) {
 
   // generation des points barycentre de trianngles o c
   for (int k = 0; k < nbt; k++) {
-    const typename Tools::T &K = Th[k];
+    const Tools::T &K = Th[k];
       R2 G;
       if(PowellSabin)
           G = incircleCenter(K[0] ,K[1] ,K[2] );
@@ -168,7 +136,7 @@ MMesh2 const *SplitMesh6New(Stack stack, MMesh2 const *const &pTh,int flags) {
   }
 
   // generation des milieux des cote
-  BoundaryEdgeMap< MMesh2 > bem(Th);    // the boundary edge of two vertices
+  BoundaryEdgeMap bem(Th);    // the boundary edge of two vertices
   int nn = 0;
 
   for (int k = 0; k < nbt; ++k) {
@@ -184,7 +152,7 @@ MMesh2 const *SplitMesh6New(Stack stack, MMesh2 const *const &pTh,int flags) {
         else
           M = ((R2)Th(v0) + Th(v1)) / 2.;
         int lab = 0;
-        const typename Tools::B *be = bem(v0, v1);
+        const Tools::B *be = bem(v0, v1);
         if (be) {
           lab = be->lab;
         }
@@ -236,14 +204,12 @@ MMesh2 const *SplitMesh6New(Stack stack, MMesh2 const *const &pTh,int flags) {
   }
 
   // generation du maillage a partir des tableaux, renumerote (Gibbs)
-  MMesh2 *m = SplitMesh6Build(pTh, xy, vlab, tri, tlab, edge, elab);
+  Mesh2 *m = BuildMesh2d(xy, vlab, tri, tlab, edge, elab, true);
   Add2StackOfPtr2FreeRC(stack, m);
   return m;
 }
-template< class MMesh2 >
-MMesh2 const *SplitMesh6(Stack stack, MMesh2 const *const &pTh) { return SplitMesh6New(stack, pTh, 0); }
-template< class MMesh2 >
-MMesh2 const *SplitPowellSabin(Stack stack, MMesh2 const *const &pTh) { return SplitMesh6New(stack, pTh, 1); }
+Mesh2 const *SplitMesh6(Stack stack, Mesh2 const *const &pTh) { return SplitMesh6New(stack, pTh, 0); }
+Mesh2 const *SplitPowellSabin(Stack stack, Mesh2 const *const &pTh) { return SplitMesh6New(stack, pTh, 1); }
 
 // truc pour que la fonction
 // static void Load_Init() soit appele a moment du chargement dynamique
@@ -255,10 +221,8 @@ static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitme
     cout << " load: splitmesh6  " << endl;
   }
 
-    Global.Add("splitmesh6", "(", new OneOperator1s_< Mesh const *, Mesh const * >(SplitMesh6< Mesh >));
-    Global.Add("splitmesh6PowellSabin", "(", new OneOperator1s_< Mesh const *, Mesh const * >(SplitPowellSabin< Mesh >));
-    Global.Add("splitmesh6", "(", new OneOperator1s_< Mesh2 const *, Mesh2 const * >(SplitMesh6< Mesh2 >));    // generic 2D mesh (mesh2)
-    Global.Add("splitmesh6PowellSabin", "(", new OneOperator1s_< Mesh2 const *, Mesh2 const * >(SplitPowellSabin< Mesh2 >));
+    Global.Add("splitmesh6", "(", new OneOperator1s_< Mesh2 const *, Mesh2 const * >(SplitMesh6));
+    Global.Add("splitmesh6PowellSabin", "(", new OneOperator1s_< Mesh2 const *, Mesh2 const * >(SplitPowellSabin));
    
      // utilisation
   // mesh Th,Th3;
