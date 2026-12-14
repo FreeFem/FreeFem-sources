@@ -513,9 +513,9 @@ struct GFESpacePtrTFE {
     
 // Numbering of the nodes / degrees of freedom of a fespace.
 // Generic meshes: the numbering of GenericMesh::BuildDFNumbering.
-// Generic 2D mesh (Mesh2): the numbering of the old 2D kernel (ConstructDataFElement::Make of FESpace.cpp and
-// FESpace::renum of gibbs.cpp), defined in FESpacen.cpp, so that a fespace on a mesh2 has exactly the dof numbers
-// of the same fespace on the old 2D mesh (issum: the element is a sum / product of elements, [E1,E2,...]).
+// 2D mesh (Mesh2): its own numbering (vertex, edge and triangle nodes, periodic classes, Gibbs renumbering of
+// gibbs.cpp), defined in FESpacen.cpp; these dof numbers must not change
+// (issum: the element is a sum / product of elements, [E1,E2,...]).
 template<class Mesh> class GTypeOfFESum;
 DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int ndfon[4],int nbequibe,int *equibe,bool gibbs);
 template<class MMesh>
@@ -584,7 +584,7 @@ public:
           cerr << " Error, lockOrientation must be true to build fespace ; must check orientation element for mesh" ;
           assert(lockOrientation);
       }
-	// generic 2D mesh: the message of the old 2D FESpace is printed by BuildDFNumberingMesh2 (FESpacen.cpp)
+	// 2D mesh: the message is printed by BuildDFNumberingMesh2 (FESpacen.cpp)
 	if(Mesh::Rd::d==2 && Mesh::RdHat::d==2)
 	  { }
 	else
@@ -843,7 +843,7 @@ void InterpolationMatrix<RdHat>::set(const GFElement<Mesh> & FK)
 typedef  GTypeOfFE<Mesh3> TypeOfFE3;
 typedef  GTypeOfFE<MeshS> TypeOfFES;
 typedef  GTypeOfFE<MeshL> TypeOfFEL;
-typedef  GTypeOfFE<Mesh2> TypeOfFE2d;   // generic 2D mesh (TypeOfFE2 is already the old 2D type in lgfem.cpp)
+typedef  GTypeOfFE<Mesh2> TypeOfFE2d;   // 2D mesh
 typedef  GFESpace<Mesh3> FESpace3;
 typedef  GFESpace<MeshS> FESpaceS;
 typedef  GFESpace<MeshL> FESpaceL;

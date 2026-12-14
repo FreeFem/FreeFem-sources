@@ -39,7 +39,7 @@ struct Mesh2dTools {
   static const B *boundaryEdge(const Fem2D::Mesh2 &Th, int i, int j) {
     // the boundary edges of an element are known (BoundaryElement gives the element of a boundary edge), not
     // the boundary edges of a vertex: linear search, only for a few calls; see BoundaryEdgeMap for many calls.
-    // The last one if the edge is given several times (as the old 2D mesh did).
+    // The last one if the edge is given several times.
     for (int e = Th.nbe - 1; e >= 0; --e) {
       int a = Th(Th.be(e)[0]), c = Th(Th.be(e)[1]);
       if ((a == i && c == j) || (a == j && c == i)) return &Th.be(e);
@@ -50,8 +50,8 @@ struct Mesh2dTools {
 };
 
 // ---- Gibbs renumbering of the vertices -----------------------------------------------------------------
-// GibbsRenumbering2d(nv, nt, tri, r) of the kernel (declared in src/fflib/lgmesh3.hpp): the renumbering of the
-// old 2D mesh (gibbs.cpp) for triangles given by vertex numbers (tri[3*k+j]).
+// GibbsRenumbering2d(nv, nt, tri, r) of the kernel (declared in src/fflib/lgmesh3.hpp): the renumbering of
+// gibbs.cpp for triangles given by vertex numbers (tri[3*k+j]).
 
 // A 2D mesh given by plain arrays (vertices x, y, label; triangles tri[3*k+j], region; boundary edges
 // edge[2*e+j], label): the mesh (ready for the language) with or without the Gibbs renumbering of the

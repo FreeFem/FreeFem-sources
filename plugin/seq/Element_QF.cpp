@@ -191,7 +191,7 @@ namespace Fem2D {
         this->coefInterpolation[i] = 1.;
       }
 
-      // same search table as the old 2D element: increase m until each quadrature point finds itself
+      // search table: increase m until each quadrature point finds itself
       int err = 0, iter = 0;
 
       while (1) {

@@ -528,10 +528,9 @@ template<class Mesh> void GTypeOfFESum<Mesh>::set(const Mesh & Th,const Element 
      }
      
 // ---------------------------------------------------------------------------------------------------------
-//  Numbering of the nodes and of the degrees of freedom of a fespace on the generic 2D mesh (Mesh2):
-//  the algorithm of the old 2D kernel (ConstructDataFElement::Make of FESpace.cpp, BuildPeriodic2 /
-//  numeroteclink of lgfem.cpp for the periodic classes, FESpace::renum / FESpace::gibbsv of gibbs.cpp),
-//  so that for the same vertices, triangles and boundary edges the two kernels give the same numbers.
+//  Numbering of the nodes and of the degrees of freedom of a fespace on the 2D mesh (Mesh2).
+//  The numbers below are the historical ones of FreeFEM in 2D (periodic classes, Gibbs renumbering of gibbs.cpp);
+//  they must not change: the dof numbers are visible to the scripts and fix the order of the unknowns.
 //   - one node by vertex / edge / triangle having dof;
 //   - only vertex nodes and no periodicity: the nodes are the vertices (no array);
 //   - otherwise: the vertex nodes first (number of the vertex, or of its periodic class), then, if periodic and
@@ -547,7 +546,7 @@ int gibbsa_(long *n, long *ptvois, long *vois, long *r, long *m, long *nv, long 
             long *w1, long *w2, long *pfold, long *pfnew, long *impre, long *nfout);
 namespace Fem2D {
 
-// same as FESpace::gibbsv (gibbs.cpp): the node-node graph (ptvoi, vois) for gibbsa_,
+// the node-node graph (ptvoi, vois) for gibbsa_,
 // nodes of the element i : noe[nbne*i+j], j < nbne
 static int gibbsvNodes(long nbss,long nbt,int nbne,const int *noe,long* ptvoi,long* vois,long* lvois,long* w,long* v)
 {
@@ -598,7 +597,7 @@ static int gibbsvNodes(long nbss,long nbt,int nbne,const int *noe,long* ptvoi,lo
     return 0;
 }
 
-// same as FESpace::renum (gibbs.cpp): r[old node] = new node if the renumbering has to be applied
+// Gibbs renumbering of the nodes: r[old node] = new node if the renumbering has to be applied
 static bool GibbsNodes(int nv,int nbt,int nbne,const int *noe,KN<long> & r)
 {
     long  pfold =0, pfnew=0;
@@ -639,7 +638,7 @@ static int FindClass(KN<int> & c,int i)
     while(c[i]!=i) i = c[i] = c[c[i]];
     return i;
 }
-// numbers of the classes, in the order of their smallest item (as numeroteclink of lgfem.cpp); return the number of classes
+// numbers of the classes, in the order of their smallest item; return the number of classes
 static int NumberClasses(KN<int> & c)
 {
     int n=c.N(),nc=0;
@@ -655,7 +654,7 @@ static int NumberClasses(KN<int> & c)
     return nc;
 }
 
-// the message of the old 2D FESpace (ConstructDataFElement, FESpace.cpp), printed as there before the message of the
+// the message of the construction of a 2D fespace, printed before the message of the
 // Gibbs renumbering: nn nodes, of which nvn on the vertices and ntn on the triangles (the others on the edges)
 static void PrintNbOfNodesMesh2(int nn,int nvn,int ntn,const int ndfon[4])
 {
@@ -722,7 +721,7 @@ DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int andfon[4],int nbeq
             }
             nb_dfv=NumberClasses(ndfv);
             nb_dfe=NumberClasses(ndfe);
-            if(verbosity>2) cout << "  -- nb df on vertices " << nb_dfv << endl; // as BuildPeriodic2 of the old 2D kernel
+            if(verbosity>2) cout << "  -- nb df on vertices " << nb_dfv << endl;
         }
         const int lne=nt*nbne;
         p = new int[lne];
@@ -758,7 +757,7 @@ DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int andfon[4],int nbeq
             if(kt) p[i++]=nn++;
         }
         ffassert(i==lne);
-        h.nfind=0; // no message of ~HashTable (verbosity > 4): the old 2D kernel has no such table
+        h.nfind=0; // no message of ~HashTable (verbosity > 4)
         PrintNbOfNodesMesh2(nn, ks ? (periodic ? nb_dfv : nv) : 0, kt ? nt : 0, ndfon);
         if(gibbs)
         {
@@ -792,7 +791,7 @@ DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int andfon[4],int nbeq
 DataFENodeDF BuildDFNumberingFE(const Mesh2 & Th,const GTypeOfFE<Mesh2> & tfe,int nbequibe,int *equibe,bool issum)
 {
     int ndfon[4]={tfe.ndfonVertex,tfe.ndfonEdge,tfe.ndfonFace,tfe.ndfonVolume};
-    // the old kernel: always for [E1,E2,..], only if dof on vertices or edges for a simple element
+    // Gibbs renumbering: always for [E1,E2,..], only if dof on vertices or edges for a simple element
     bool gibbs = issum || dynamic_cast<const GTypeOfFESum<Mesh2> *>(&tfe) || ndfon[0] || ndfon[1];
     return BuildDFNumberingMesh2(Th,ndfon,nbequibe,equibe,gibbs);
 }

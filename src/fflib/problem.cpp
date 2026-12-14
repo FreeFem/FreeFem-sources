@@ -203,10 +203,8 @@ inline void  CheckErrorOptimisation(const Complex ccc,const Complex& cc,const ch
  throwassert(*((long *)s));
  MeshPoint *mp = MeshPointStack(s);
  long l = 0;
- if (mp->isMesh2( ) && (mp->e > -1))    // generic 2D mesh (mesh2)
+ if ((mp->T2) && (mp->e > -1) && (mp->d == 2))
  l = mp->Th2->nElementonB(mp->t, mp->e);
- else if ((mp->T) && (mp->e > -1) && (mp->d == 2))
- l = mp->Th->nTonEdge(mp->t, mp->e);
  else if (mp->d == 3 && mp->dHat == 3 && mp->T3 && (mp->f >= 0))
  {  cout << mp->t <<" .. " << mp->f << " ";
  l = mp->Th3->nElementonB(mp->t, mp->f);
@@ -696,9 +694,9 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
     
     
     
-    // The edge, its length, its normal and the integration points exactly as in the version of the old 2D mesh
-    // (same floating-point operations and same order of the points along the edge: the two triangles see the
-    // edge in opposite senses), so that the matrices are bitwise identical.
+    // The edge, its length, its normal and the integration points: the floating-point operations and the
+    // order of the points along the edge below are required for reproducible results (the two triangles see the
+    // edge in opposite senses).
     R2 E=T.Edge(ie);
     double le = sqrt((E,E));
     R2 PA(TriangleHat[VerticesOfTriangularEdge[ie][0]]),
@@ -706,7 +704,7 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
     PC(TriangleHat[OppositeVertex[ie]]);
     R2 PP_A(TriangleHat[VerticesOfTriangularEdge[iie][1]]),
     PP_B(TriangleHat[VerticesOfTriangularEdge[iie][0]]),
-    PP_C(TriangleHat[OppositeVertex[iie]]);    // iie: the opposite vertex in the adjacent triangle (the old 2D mesh takes ie: defect of binside=, not reproduced on mesh2)
+    PP_C(TriangleHat[OppositeVertex[iie]]);    // iie: the opposite vertex in the adjacent triangle (not ie)
     R2 Normal(E.perp()/-le);
     
     for (npi=0;npi<FIb.n;npi++) // loop on the integration point
@@ -1639,7 +1637,7 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
         StackOfPtr2Free * sptr = WhereStackOfPtr2Free(stack);
         bool sptrclean=true;
         const CDomainOfIntegration & di= *b->di;
-         ffassert(di.d==2 && di.mesh2);    // integral on a mesh2
+         ffassert(di.d==2);    // integral on a 2D mesh
         const Mesh2 * pThdi = GetAny<pmesh2>( (* di.Th)(stack));
         if ( pThdi != &Th || &Uh.Th !=&Th || &Vh.Th !=&Th) {
             cout << " --Use matrix formulation ---" << endl;
@@ -1849,7 +1847,7 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
         {
           //  ffassert(0);
             // label of the boundary edge on the edge, seen from its two triangles for an internal boundary edge
-            // (as Th.TheBoundaryEdge(i1,i2) for the old 2D mesh)
+            // (BoundaryEdgeOfElement)
             for (int i=ti0;i< ti1; i++)
             {
                 if ( all || setoflab.find(Th[i].lab) != setoflab.end())
@@ -2106,7 +2104,7 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
         if(verbosity>9) cout << "  -- CPU assemble mat " <<  CPUtime()-CPU0 << " s\n";
     }
 
-    // the same with a generic 2D mesh (mesh2): as for the old 2D mesh
+    // 3D curve / 2D mesh on meshL
     template<class R>
     void AssembleBilinearForm(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpace2 & Vh,bool sym,
                           MatriceCreuse<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
@@ -2115,7 +2113,7 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
       ffassert(0);
     }
 
-    // the same with a generic 2D mesh (mesh2): as for the old 2D mesh
+    // 2D mesh / 3D curve on meshL
     template<class R>
     void AssembleBilinearForm(Stack stack,const MeshL & Th,const FESpace2 & Uh,const FESpaceL & Vh,bool sym,
                          MatriceCreuse<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
@@ -2736,7 +2734,7 @@ bool optfindsame(const ElmU *&K,RdH & Pt,bool &outside, const ElmU *&Ku,RdH & Pt
 
 // case 2d
     // integral on the triangle it of Th (ie<0), on its edge ie, or on the segment Q[0],Q[1] of the reference
-    // triangle (levelset), unknowns and test functions on any mesh2; mapu / mapt: optional maps of the
+    // triangle (levelset), unknowns and test functions on any 2D mesh; mapu / mapt: optional maps of the
     // integration point for the unknown / test functions
     template<class R>
     void  AddMatElem(Expression const *const  mapu,Expression const * const mapt, MatriceMap<R> & A,const Mesh2 & Th,const BilinearOperator & Op,bool sym,int it,  int ie,int label,
@@ -3206,7 +3204,7 @@ bool optfindsame(const ElmU *&K,RdH & Pt,bool &outside, const ElmU *&Ku,RdH & Pt
 
 // 3D Surf / 3D volume on meshS
 // case 2d
-// 3D curve / generic 2D mesh (mesh2) on meshL
+// 3D curve / 2D mesh on meshL
 template<class R>
 void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,bool sym,int it,int ie,int label,
                  const FESpaceL & Uh,const FESpace2 & Vh,const GQuadratureFormular<R1> & FI,const QuadratureFormular1d & FIb,
@@ -3311,7 +3309,7 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
     *MeshPointStack(stack) = mp;
 }
 
-// generic 2D mesh (mesh2) / 3D curve on meshL
+// 2D mesh / 3D curve on meshL
 template<class R>
 void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,bool sym,int it,int ie,int label,
                  const FESpace2 & Uh,const FESpaceL & Vh,const GQuadratureFormular<R1> & FI,const QuadratureFormular1d & FIb,
@@ -4772,7 +4770,7 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
 // case 3D Surf / 3D volume on meshS
 // case 2d
    // creating an instance of AssembleBilinearForm with map
-   // case 3D curve / generic 2D mesh (mesh2) on meshL
+   // case 3D curve / 2D mesh on meshL
    template<class R>
    void AssembleBilinearForm(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpace2 & Vh,bool sym,
                              MatriceMap<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
@@ -4888,7 +4886,7 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
        if (where_in_stack) delete [] where_in_stack;
    }
 
-   // case generic 2D mesh (mesh2) / 3D curve on meshL
+   // case 2D mesh / 3D curve on meshL
    template<class R>
    void AssembleBilinearForm(Stack stack,const MeshL & Th,const FESpace2 & Uh,const FESpaceL & Vh,bool sym,
                           MatriceMap<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
@@ -6389,7 +6387,7 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
                 }
             }
         }
-        // segment in the triangle (int1d with levelset): the branch of the old 2D mesh
+        // segment in the triangle (int1d with levelset)
         else if(B)
         {  // int on isovalue ...
             R2 PA(B[0]),PB(B[1]);
@@ -7401,7 +7399,7 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
                  }*/
 
             }
-        // segment in the triangle (int1d with levelset): the branch of the old 2D mesh
+        // segment in the triangle (int1d with levelset)
         else if(B)
         {
             R2 PA(B[0]),PB(B[1]);
@@ -8637,7 +8635,7 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
     }
 
 // case 2d
-    // level set: integral on the segment [PPA, PPB] of the reference triangle (from the old 2D version)
+    // level set: integral on the segment [PPA, PPB] of the reference triangle
     template<class R>
     void  Element_rhs(const FElement2 & Kv,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
                       const QuadratureFormular1d & FI ,const R2 & PPA,const R2 &PPB,int optim)
@@ -8777,7 +8775,7 @@ template<class R>
         // warning the to edge are in opposite sens
         R2 PP_A(TriangleHat[VerticesOfTriangularEdge[iie][1]]),
         PP_B(TriangleHat[VerticesOfTriangularEdge[iie][0]]),
-        PP_C(TriangleHat[OppositeVertex[iie]]);    // iie: the opposite vertex in the adjacent triangle (the old 2D mesh takes ie: defect of binside=, not reproduced on mesh2)
+        PP_C(TriangleHat[OppositeVertex[iie]]);    // iie: the opposite vertex in the adjacent triangle (not ie)
         R2 Normal(E.perp()/-le);
         double cmean = onborder ? 1. : 0.5;
         for (npi=0;npi<FI.n;npi++) // loop on the integration point
@@ -10111,7 +10109,7 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
         *mps =mp;
     }
 
-   // the same with a generic 2D mesh (mesh2): as for the old 2D mesh
+   // 3D curve / 2D mesh on meshL
    template<class R>
    void AssembleBC(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpace2 & Vh,bool sym,
                    MatriceCreuse<R>  * A,KN_<R> * B,KN_<R> * X, const  BC_set * bc, double tgv, int * mpirankandsize)
@@ -10119,7 +10117,7 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
        ffassert(0);
    }
 
-   // the same with a generic 2D mesh (mesh2): as for the old 2D mesh
+   // 2D mesh / 3D curve on meshL
    template<class R>
    void AssembleBC(Stack stack,const MeshL & Th,const FESpace2 & Uh,const FESpaceL & Vh,bool sym,
                    MatriceCreuse<R>  * A,KN_<R> * B,KN_<R> * X, const  BC_set * bc, double tgv, int * mpirankandsize)
@@ -10841,7 +10839,7 @@ void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> 
 
         //            const  FormLinear * l=dynamic_cast<const  FormLinear *>(e);
         const CDomainOfIntegration & di= *l->di;
-        ffassert(di.d==2 && di.mesh2);    // integral on a mesh2
+        ffassert(di.d==2);    // integral on a 2D mesh
 
         const Mesh2 & ThI = Th;// * GetAny<pmesh>( (* di.Th)(stack));
         bool sameMesh = &ThI == &Vh.Th;
@@ -10868,7 +10866,6 @@ void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> 
         bool all=true;
         bool VF=l->VF();  // finite Volume or discontinuous Galerkin
 
-        // same trace as for the old 2D mesh
         if (verbosity>2) cout << "  -- AssembleLinearForm 2, discontinuous Galerkin  =" << VF << " binside = "<< binside
             << " levelset integration " <<di.islevelset()<< " withmap: "<<  di.withmap() << "\n";
         if(verbosity>2) cout << mpirank <<" ti0= " << ti0 << ", ti1 =" << ti1 << endl;
@@ -11003,7 +11000,6 @@ void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> 
         else if (kind==CDomainOfIntegration::intalledges)
         {
             ffassert(mapt==0);
-            // as for the old 2D mesh
             if(VF)
             {
                 pair_stack_double bstack(stack,& binside);
@@ -11030,7 +11026,7 @@ void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> 
             {
                 for (int ie=0;ie<3;ie++)
                 if ( sameMesh)
-                {   // bug B2 of the old 2D mesh (the region of the triangle was given as label) fixed for Mesh2 only:
+                {   // the label given to the expression:
                     // the label of the boundary edge or notalabel, as in the VF branch, the matrices and the integrals
                     int ib = ThI.BoundaryEdgeOfElement(i,ie);
                     int lab = ib>=0 ? ThI.be(ib).lab :  notalabel;
@@ -11359,7 +11355,7 @@ void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> 
     }
 
 
-   // 3D curve / generic 2D mesh (mesh2) on meshL: as for the old 2D mesh
+   // 3D curve / 2D mesh on meshL
    template<class R>
    void AssembleLinearForm(Stack stack,const MeshL & Th,const FESpace2 & Vh,KN_<R> * B,const  FormLinear * l, int * mpirankandsize)
    {
@@ -11635,7 +11631,7 @@ void  InitCompositeProblem( vector<int> &typeUh, vector<long> & offsetUh,
                 delete Bbloc;
                 delete Xbloc;
             }
-            else if( typeUh[I] == 8){ // generic 2D mesh (mesh2)
+            else if( typeUh[I] == 2){ // 2D mesh
                 const FESpace2 * PUh = (FESpace2 *) pfesUh[I]->getpVh();
                 const FESpace2 & Uh= *PUh;
                 FEbase<R,v_fes2d> * u_h_loc = (FEbase<R,v_fes2d> *) u_h[I];
@@ -11791,7 +11787,7 @@ void  DispatchSolution( vector<int> &typeUh, vector<long> & offsetUh,
             for(int i=0; i<PUh->NbOfDF; i++){ (*Xbloc)[i] = (*X)[i+offsetUh[I]]; } 
             (*u_h_loc)=Xbloc;
         }  
-        else if( typeUh[I] == 8){ // generic 2D mesh (mesh2)
+        else if( typeUh[I] == 2){ // 2D mesh
 
             const FESpace2 * PUh = (FESpace2 *) pfesUh[I]->getpVh();
             const FESpace2 & Uh= *PUh;
@@ -12128,7 +12124,7 @@ void FEbaseToCompositeFESpaceInfo(const int &first_component,const int & size_co
             typeUh[kkk] = type_varFE[i];
             pfesUh[kkk] = (pfesL) *(tyty->pVh);
         }
-        else if( type_varFE[i]== 8){ // generic 2D mesh (mesh2)
+        else if( type_varFE[i]== 2){ // 2D mesh
             FEbase<R, v_fes2d> * tyty = (FEbase<R, v_fes2d> *) u_h[i];
             FESpace2 *tmpVarToUpdateUh = tyty->newVh(); // get FESpace2 and update FESpace2
             sizeUh[kkk] = tmpVarToUpdateUh->NbOfDF;
@@ -12223,7 +12219,7 @@ AnyType Problem::evalComposite(Stack stack, DataComposite  * data, CountPointer<
                         FEbase<R, v_fesL> * tyty = (FEbase<R, v_fesL> *) u_hh[i-1].first;
                         ffassert( (tyty->newVh()->N == u_hh[i-1].second+1) );
                     }
-                    else if( type_var[i-1]== 8){ // generic 2D mesh (mesh2)
+                    else if( type_var[i-1]== 2){ // 2D mesh
                         FEbase<R, v_fes2d> * tyty = (FEbase<R, v_fes2d> *) u_hh[i-1].first;
                         ffassert( (tyty->newVh()->N == u_hh[i-1].second+1) );
                     }
@@ -12333,7 +12329,7 @@ AnyType Problem::evalComposite(Stack stack, DataComposite  * data, CountPointer<
             if ( &(fes->Th) != (MeshL*) (*data->pThU)[i] ){ ds.initmat=true; (*data->pThU)[i]=(void*) &fes->Th; }
             
         }
-        else if(typeUh[i]== 8){ // generic 2D mesh (mesh2)
+        else if(typeUh[i]== 2){ // 2D mesh
             FESpace2 * fes = (FESpace2 *) pfesUh[i]->getpVh();
             if ( &(fes->Th) != (Mesh2*) (*data->pThU)[i] ){ ds.initmat=true; (*data->pThU)[i]=(void*) &fes->Th; }
             
@@ -12367,7 +12363,7 @@ AnyType Problem::evalComposite(Stack stack, DataComposite  * data, CountPointer<
             FESpaceL *fes = (FESpaceL *) pfesVh[i]->getpVh();
             if ( &(fes->Th) != (MeshL*) (*data->pThV)[i] ){ ds.initmat=true; (*data->pThV)[i]=(void*) &(fes->Th); }
         }
-        else if( typeVh[i]== 8){ // generic 2D mesh (mesh2)
+        else if( typeVh[i]== 2){ // 2D mesh
             FESpace2 *fes = (FESpace2 *) pfesVh[i]->getpVh();
             if ( &(fes->Th) != (Mesh2*) (*data->pThV)[i] ){ ds.initmat=true; (*data->pThV)[i]=(void*) &(fes->Th); }
         }
@@ -12540,7 +12536,7 @@ AnyType Problem::evalComposite(Stack stack, DataComposite  * data, CountPointer<
                 FEbase<R,v_fesL> * u_h_loc = (FEbase<R,v_fesL> *) u_h[i];
                 cout  << "          min " << (u_h_loc)->x()->min() << "  max " << (u_h_loc)->x()->max() << endl ;
             }
-            else if( typeUh[i] == 8){ // generic 2D mesh (mesh2)
+            else if( typeUh[i] == 2){ // 2D mesh
                 FEbase<R,v_fes2d> * u_h_loc = (FEbase<R,v_fes2d> *) u_h[i];
                 cout  << "          min " << (u_h_loc)->x()->min() << "  max " << (u_h_loc)->x()->max() << endl ;
             }
@@ -12654,16 +12650,15 @@ std::pair< bool,bool> isSameDimAndComplexTypeProblem(const ListOfId &l){
                         if(dim==0 || dim==5){ dim=5;}
                         else{ return_samedim = false; }
                     }
-                    
-                    // mesh2 (generic 2D mesh)
+                    // 2D mesh
                     if(BCastTo<pf2c>(c) ){
                         complextype = true;
-                        if(dim==0 || dim==Problem::DIM_MESH2){ dim=Problem::DIM_MESH2;}
+                        if(dim==0 || dim==2){ dim=2;}
                         else{ return_samedim = false; }
                     }
                     if(BCastTo<pf2r>(c) ){
                         realtype = true;
-                        if(dim==0 || dim==Problem::DIM_MESH2){ dim=Problem::DIM_MESH2;}
+                        if(dim==0 || dim==2){ dim=2;}
                         else{ return_samedim = false; }
                     }
                 }
@@ -12706,15 +12701,15 @@ std::pair< bool,bool> isSameDimAndComplexTypeProblem(const ListOfId &l){
                 if(dim==0 || dim==5){ dim=5;}
                 else{ return_samedim = false; }
             }
-            // mesh2 (generic 2D mesh)
+            // 2D mesh
             if(BCastTo<pf2c>(c) ){
                 complextype = true;
-                if(dim==0 || dim==Problem::DIM_MESH2){ dim=Problem::DIM_MESH2;}
+                if(dim==0 || dim==2){ dim=2;}
                 else{ return_samedim = false; }
             }
             if(BCastTo<pf2r>(c) ){
                 realtype = true;
-                if(dim==0 || dim==Problem::DIM_MESH2){ dim=Problem::DIM_MESH2;}
+                if(dim==0 || dim==2){ dim=2;}
                 else{ return_samedim = false; }
             }
         }
@@ -12761,9 +12756,9 @@ int dimProblem(const ListOfId &l)
                     if(BCastTo<pfSr>(c) ) ffassert(dim==0 || dim==4),dim=4;
                     if(BCastTo<pfSc>(c) ) ffassert(dim==0 || dim==4),dim=4;
                     if(BCastTo<pfLr>(c) ) ffassert(dim==0 || dim==5),dim=5;
-                    if(BCastTo<pf2r>(c) ) ffassert(dim==0 || dim==Problem::DIM_MESH2),dim=Problem::DIM_MESH2;
+                    if(BCastTo<pf2r>(c) ) ffassert(dim==0 || dim==2),dim=2;
                     if(BCastTo<pfLc>(c) ) ffassert(dim==0 || dim==5),dim=5;
-                    if(BCastTo<pf2c>(c) ) ffassert(dim==0 || dim==Problem::DIM_MESH2),dim=Problem::DIM_MESH2;
+                    if(BCastTo<pf2c>(c) ) ffassert(dim==0 || dim==2),dim=2;
                 }
             }
 
@@ -12776,9 +12771,9 @@ int dimProblem(const ListOfId &l)
             if(BCastTo<pfSr>(c) ) ffassert(dim==0 || dim==4),dim=4;
             if(BCastTo<pfSc>(c) ) ffassert(dim==0 || dim==4),dim=4;
             if(BCastTo<pfLr>(c) ) ffassert(dim==0 || dim==5),dim=5;
-            if(BCastTo<pf2r>(c) ) ffassert(dim==0 || dim==Problem::DIM_MESH2),dim=Problem::DIM_MESH2;
+            if(BCastTo<pf2r>(c) ) ffassert(dim==0 || dim==2),dim=2;
             if(BCastTo<pfLc>(c) ) ffassert(dim==0 || dim==5),dim=5;
-            if(BCastTo<pf2c>(c) ) ffassert(dim==0 || dim==Problem::DIM_MESH2),dim=Problem::DIM_MESH2;
+            if(BCastTo<pf2c>(c) ) ffassert(dim==0 || dim==2),dim=2;
         }
         }
     }
@@ -12810,7 +12805,7 @@ AnyType Problem::operator()(Stack stack) const
         else
             return eval<double,FESpaceL,v_fesL>(stack,data,data->AR,data->AcadnaR);
     }
-    else if(dim==Problem::DIM_MESH2) {    // generic 2D mesh (mesh2)
+    else if(dim==2) {    // 2D mesh
         Data<FESpace2> *data= dataptr2d(stack);
         if (complextype)
             return eval<Complex,FESpace2,v_fes2d>(stack,data,data->AC,data->AcadnaC);
@@ -13068,8 +13063,8 @@ void GetBilinearParamCompositeFESpace(const ListOfId &l,basicAC_F0::name_and_typ
                 else if(BCastTo<pfLc>(c) )  var[j]=CastTo<pfLc>(c),type_var[j++]=5;
                 else if(BCastTo<pfLr>(c) )  var[j]=CastTo<pfLr>(c),type_var[j++]=5;
 
-                else if(BCastTo<pf2c>(c) )  var[j]=CastTo<pf2c>(c),type_var[j++]=8; // generic 2D mesh (mesh2): 8 = type id of its fespace
-                else if(BCastTo<pf2r>(c) )  var[j]=CastTo<pf2r>(c),type_var[j++]=8;
+                else if(BCastTo<pf2c>(c) )  var[j]=CastTo<pf2c>(c),type_var[j++]=2; // 2D mesh: 2 = type id of its fespace
+                else if(BCastTo<pf2r>(c) )  var[j]=CastTo<pf2r>(c),type_var[j++]=2;
                 else CompileError(" Casting error of type of FEbase.");
             }
             else{
@@ -13115,7 +13110,7 @@ void GetBilinearParamCompositeFESpace(const ListOfId &l,basicAC_F0::name_and_typ
             else
                 verified_E_FEcompo_ForProblem<double,v_fesL>( typeFEbase, k, NbLocalitem, local_var, local_type_var );
         }
-        else if(typeFEbase == 8){ // generic 2D mesh (mesh2)
+        else if(typeFEbase == 2){ // 2D mesh
             if(complextype)
                 verified_E_FEcompo_ForProblem<Complex,v_fes2d>( typeFEbase, k, NbLocalitem, local_var, local_type_var );
             else
@@ -13281,7 +13276,7 @@ dim( isCompositeProblem(l) ? 6 :  ( isSameDimAndComplexTypeProblem(l).first ? di
         top = offset + sizeof( DataComposite );
     }
     else{
-        top = offset + max(sizeof(Data<FESpace2>),sizeof(Data<FESpace2>));
+        top = offset + max(sizeof(Data<FESpace2>),sizeof(Data<FESpace3>));
     }
     bool iscomplex=isSameDimAndComplexTypeProblem(l).second; // iscomplex of the type of argument u1,u2, ... of : problem myproblem([u1,u2],[v1,v2]), ...
 
@@ -13291,7 +13286,7 @@ dim( isCompositeProblem(l) ? 6 :  ( isSameDimAndComplexTypeProblem(l).first ? di
         iscomplex=GetBilinearParam<pfSr,pfSc>(l,name_param,n_name_param,nargs, Nitem,Mitem,var);
     else if (dim==5)  // dim = 5 for a 3D curve problem
         iscomplex=GetBilinearParam<pfLr,pfLc>(l,name_param,n_name_param,nargs, Nitem,Mitem,var);
-    else if (dim==DIM_MESH2)  // problem on a mesh2 (generic 2D mesh)
+    else if (dim==2)  // problem on a 2D mesh
         iscomplex=GetBilinearParam<pf2r,pf2c>(l,name_param,n_name_param,nargs, Nitem,Mitem,var);
     else if (dim==6){
         if(! isCompositeProblem(l) ){
@@ -13823,7 +13818,7 @@ namespace Fem2D {
     template   void AssembleBC<Complex,MeshS,FESpaceS,FESpaceS>(Stack stack,const MeshS & Th,const FESpaceS & Uh,const FESpaceS & Vh,bool sym,
                                                 MatriceCreuse<Complex>  * A,KN_<Complex> * B,KN_<Complex> * X, const list<C_F0> &largs , double tgv, int * mpirankandsize);
 
-    // generic 2D mesh (mesh2)
+    // 2D mesh
     template  bool AssembleVarForm<double,MatriceCreuse<double>,Mesh2,FESpace2,FESpace2>(Stack stack,const Mesh2 & Th,
                                                                            const FESpace2 & Uh,const FESpace2 & Vh,bool sym,
                                                                            MatriceCreuse<double>  * A,KN_<double> * B,const list<C_F0> &largs , int * mpirankandsize);
@@ -13866,7 +13861,7 @@ namespace Fem2D {
     template   void AssembleBC<Complex,MeshL,FESpaceL,FESpaceL>(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpaceL & Vh,bool sym,
                                                  MatriceCreuse<Complex>  * A,KN_<Complex> * B,KN_<Complex> * X, const list<C_F0> &largs , double tgv, int * mpirankandsize);
 
-    /////// 3D  curve / generic 2D mesh (mesh2) on meshL
+    /////// 3D  curve / 2D mesh on meshL
     // instantation for type double
 
     template bool AssembleVarForm<double,MatriceCreuse<double>,MeshL,FESpaceL,FESpace2>(Stack stack,const MeshL & Th,
@@ -13887,7 +13882,7 @@ namespace Fem2D {
                                                                           MatriceMap<Complex> * A,KN_<Complex> * B,const list<C_F0> &largs , int * mpirankandsize);
     template void AssembleBC<Complex,MeshL,FESpaceL,FESpace2>(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpace2 & Vh,bool sym,
                                                  MatriceCreuse<Complex>  * A,KN_<Complex> * B,KN_<Complex> * X, const list<C_F0> &largs , double tgv, int * mpirankandsize);
-    /////// generic 2D mesh (mesh2) / 3D  curve on meshL
+    /////// 2D mesh / 3D  curve on meshL
     // instantation for type double
 
     template bool AssembleVarForm<double,MatriceCreuse<double>,MeshL,FESpace2,FESpaceL>(Stack stack,const MeshL & Th,
@@ -13998,19 +13993,19 @@ namespace Fem2D {
 
 template class Call_FormLinear<v_fes3>;
 template class Call_FormLinear<v_fesS>;
-template class Call_FormLinear<v_fes2d>;   // generic 2D mesh (mesh2)
+template class Call_FormLinear<v_fes2d>;   // 2D mesh
 template class Call_FormLinear<v_fesL>;
 
 template class Call_FormBilinear<v_fes3,v_fes3>;
 template class Call_FormBilinear<v_fesS,v_fesS>;
-template class Call_FormBilinear<v_fes2d,v_fes2d>;   // generic 2D mesh (mesh2)
+template class Call_FormBilinear<v_fes2d,v_fes2d>;   // 2D mesh
 template class Call_FormBilinear<v_fesL,v_fesL>;
 
 template class Call_FormBilinear<v_fesL, v_fesS>; //  3D curve / 3D Surf on meshL and bem
 template class Call_FormBilinear<v_fesS, v_fesL>; //  3D Surf / 3D curve on meshL
-template class Call_FormBilinear<v_fesL, v_fes2d>;  //  3D curve / generic 2D mesh (mesh2), bem
-template class Call_FormBilinear<v_fesS, v_fes2d>;  //  3D Surf / generic 2D mesh (mesh2), bem
-template class Call_FormBilinear<v_fes2d, v_fesL>;  //  generic 2D mesh (mesh2) / 3D curve on meshL
+template class Call_FormBilinear<v_fesL, v_fes2d>;  //  3D curve / 2D mesh, bem
+template class Call_FormBilinear<v_fesS, v_fes2d>;  //  3D Surf / 2D mesh, bem
+template class Call_FormBilinear<v_fes2d, v_fesL>;  //  2D mesh / 3D curve on meshL
 template class Call_FormBilinear<v_fesS, v_fes3>;  //  3D Surf / 3D volume on meshS
 template class Call_FormBilinear<v_fes3, v_fesS>;  //  3D volume / 3D Surf on meshS
 

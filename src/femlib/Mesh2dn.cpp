@@ -370,12 +370,12 @@ void GSave2(FILE * ff,const Mesh & Th)
     }
 
 // ---------------------------------------------------------------------------------------------------------
-//  Point location on a Mesh2: port of the search of the old 2D mesh (Mesh::Find, Mesh::DataFindBoundary,
-//  Mesh::ConsAdjacence, Mesh::Buildbnormalv of fem.cpp), so that a mesh2 returns exactly the triangle, the
-//  reference point and the outside flag of the old mesh with the same vertices, triangles and boundary edges.
-//  The quadtree is the one of the old mesh (FQuadTree, integer coordinates), on a copy of the vertices.
+//  Point location on a Mesh2: the starting triangle is given by a quadtree of the vertices (FQuadTree, integer
+//  coordinates, on a copy of the vertices), then a walk in the triangles; a point outside is projected on the
+//  boundary.  The triangle, the reference point and the outside flag returned for a point on an edge, on a
+//  vertex or outside are part of the results of the scripts: this algorithm must not change.
 // ---------------------------------------------------------------------------------------------------------
-static inline int BinaryRandFind() {    // as BinaryRand of fem.cpp: the same use of the sequence of rand()
+static inline int BinaryRandFind() {    // one value of the sequence of rand() by call (reproducible results)
 #ifdef RAND_MAX
   const long HalfRandMax = RAND_MAX/2;
   return rand() < HalfRandMax;
@@ -385,7 +385,7 @@ static inline int BinaryRandFind() {    // as BinaryRand of fem.cpp: the same us
 }
 
 struct Mesh2::FindData {
-  typedef Fem2D::Vertex OVertex;    // the vertex of the old 2D mesh, with its exterior normal: the points of FQuadTree
+  typedef Fem2D::Vertex OVertex;    // a vertex with its exterior normal: the points of FQuadTree
   const Mesh2 & Th;
   OVertex *v;               // copy of the vertices
   R2 *bnormalv;             // normals of the boundary vertices
@@ -393,7 +393,7 @@ struct Mesh2::FindData {
   int *contening;           // a triangle of each vertex (the last one)
   int *bhead, *blink;       // boundary edges of each vertex (chained list)
   int *behl;                // 3*k+e : the triangle k and the edge e of each boundary edge
-  // boundary data (DataFindBoundary of the old mesh), built at the first point found outside
+  // boundary data, built at the first point found outside
   FQuadTree *tree;
   KN<OVertex> P;            // middle of the boundary edges, lab = 3*k+e
   KN<double> delta;
@@ -409,7 +409,7 @@ private:
 };
 
 // The messages of the generic kernel (GMesh2, BuildAdj, item(k,i), nb adj, HashTable, GTree, ...) are not printed
-// for a Mesh2: the logs of the scripts are those of the old 2D mesh (see PrintOldMeshSummary).
+// for a Mesh2: it has its own messages (see PrintMeshSummary).
 namespace {
   struct QuietGeneric {
     long v;
@@ -459,7 +459,7 @@ Mesh2::FindData::FindData(const Mesh2 & TTh)
       blink[j2] = bhead[i];
       bhead[i] = j2;
     }
-  // the triangle of each boundary edge: the one of the mesh (rule of the old 2D mesh, see Mesh2::BuildAdj)
+  // the triangle of each boundary edge: the one of the mesh (see Mesh2::BuildAdj)
   for (int i = 0; i < nbe; i++) {
     int e, k = Th.BoundaryElement(i, e);
     behl[i] = 3*k + e;
@@ -493,7 +493,7 @@ Mesh2::FindData::FindData(const Mesh2 & TTh)
   std::map<const Mesh2 *, FindBox>::const_iterator ib = FindBoxes().find(&Th);
   if (ib == FindBoxes().end())
     quadtree = new FQuadTree(v, Pn, Px, nv);
-  else {    // the box given by the tool which built the mesh (as the quadtree kept by the old mesh)
+  else {    // the box given by the tool which built the mesh
     quadtree = new FQuadTree();
     quadtree->cMin = ib->second.cMin;
     quadtree->cMax = ib->second.cMax;
@@ -521,7 +521,7 @@ void Mesh2::FindData::BuildBoundary()
   P.resize(nbe);
   delta.resize(nbe);
   int nv = 0;
-  for (int be = 0; be < nbe; ++be) {    // all the boundary edges, as in the old mesh
+  for (int be = 0; be < nbe; ++be) {    // all the boundary edges
     const BorderElement & E = Th.be(be);
     R2 A = E[0], B = E[1];
     R2 AB(A, B);
@@ -636,10 +636,10 @@ const Mesh2::Element * Mesh2::Find(R2 P, R2 & Phat, bool & outside, const Elemen
   const Element *triangles = elements;
   int CasePichon = 0;
   int securesearch = 0;
-  // it00 (starting triangle given by the quadtree) is not initialized in the old Mesh::Find when tstart is given,
-  // and it is read after a search that ends outside (test "it != it00" below): in practice the old code reads
-  // there the value left by the last search without tstart (same stack slot). This is reproduced with a static
-  // variable, to get the same triangle as the old mesh in this case too (interpolation matrices, searchMethod > 0).
+  // it00 (starting triangle given by the quadtree) is not set when tstart is given,
+  // and it is read after a search that ends outside (test "it != it00" below): it then has
+  // the value left by the last search without tstart, kept in a static
+  // variable (interpolation matrices, searchMethod > 0); required for reproducible results.
   static int lastit00 = -1;
   int it, j, it00 = lastit00;
   const Element *rett = 0;
@@ -668,7 +668,7 @@ RESTART:
 
     const R2 & A(K[0]), & B(K[1]), & C(K[2]);
     R l[3] = {0, 0, 0};
-    R area2 = Area2(A, B, C);    // 2*area of the old triangle
+    R area2 = Area2(A, B, C);    // 2*area of the triangle
     R eps = -area2*1e-6;
     l[0] = Area2(P, B, C);
     l[1] = Area2(A, P, C);
@@ -839,7 +839,7 @@ void Mesh2::BuildBoundaryEdgeOfElement()
 {
 	// beofelement[3*k+e] : the boundary edge with the two vertices of the edge e of the triangle k (or -1), seen
 	// from the two triangles of an internal boundary edge; the last one if an edge is given several times
-	// (as Mesh::TheBoundaryEdge of the old 2D mesh, which is a search by vertices)
+	// (a search by vertices)
 	delete [] beofelement;
 	beofelement = new int[3*nt];
 	for (int i=0;i<3*nt;i++) beofelement[i]=-1;
@@ -865,9 +865,9 @@ void Mesh2::BuildBoundaryEdgeOfElement()
 	delete [] head;
 }
 
-// The messages of the construction of an old 2D mesh (Mesh::ConsAdjacence, Mesh::Buildbnormalv of fem.cpp), with
-// the same verbosity conditions
-static void PrintOldMeshSummary(const Mesh2 & Th)
+// The messages of the construction of a 2D mesh, with
+// their verbosity conditions
+static void PrintMeshSummary(const Mesh2 & Th)
 {
   if (verbosity <= 1) return;
   int nbedges = 0, nbbedges = 0;    // edges, edges with one triangle
@@ -897,13 +897,13 @@ void Mesh2::BuildAdj()
 	const int nbesave = nbe;
 	nbe = 0;
 	{
-	  QuietGeneric quiet;    // no message of the generic kernel: the messages are those of the old 2D mesh
+	  QuietGeneric quiet;    // no message of the generic kernel: see PrintMeshSummary
 	  GenericMesh<Triangle2,BoundaryEdge2,Vertex2>::BuildAdj();
 	}
 	nbe = nbesave;
 	delete [] BoundaryElementHeadLink;
 	BoundaryElementHeadLink = new int[nbe];
-	// triangle and edge of each boundary edge: exactly the loop of Mesh::ConsAdjacence (fem.cpp).  The edges
+	// triangle and edge of each boundary edge (this loop must not change: reproducible results).  The edges
 	// of the triangles are chained by the sum of their two vertices, the last one first; a boundary edge
 	// (i0,i1) takes the first edge of this list which goes from i0 to i1 (triangle on the left of the boundary
 	// edge), otherwise the last edge of the list with these two vertices (smallest 3*k+e), and -1 if the
@@ -953,8 +953,8 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	borderelements = bb;
 
 	// A mesh given without boundary edge takes the edges which are in one triangle only, in the order of the
-	// triangles, with the label 1 and the orientation of the triangle: as the old 2D mesh (Mesh::ConsAdjacence
-	// of fem.cpp), with its message
+	// triangles, with the label 1 and the orientation of the triangle
+	// (with a message)
 	if (nbe == 0 && nt > 0)
 	  {
 	    int *head = new int[2*nv], *link = new int[3*nt];
@@ -1015,7 +1015,7 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	  BuildBoundaryEdgeOfElement();
 	  BuildGTree();    // for Find
 	}
-	PrintOldMeshSummary(*this);    // the messages of the old 2D mesh
+	PrintMeshSummary(*this);
 
 }
 

@@ -822,7 +822,7 @@ void GenericMesh<T,B,V>::BuildjElementConteningVertex()
     for(int i=0;i<nv;++i)
 	if (ElementConteningVertex[i]<0)
 	    if(kerr<10) lerr[kerr++]=i;
-    // generic 2D mesh: a vertex in no triangle is accepted, as by the old 2D mesh (some tools produce such meshes)
+    // 2D mesh: a vertex in no triangle is accepted (some tools produce such meshes)
     const bool orphanok = (Rd::d==2 && RdHat::d==2);
     if(kerr && (!orphanok || verbosity>1))
       {
@@ -1935,7 +1935,7 @@ DataFENodeDF GenericMesh<T,B,V>::BuildDFNumbering(int ndfon[NbTypeItemElement],i
 	      }
 	  }
       }
-       if(verbosity > ((Rd::d==2 && RdHat::d==2) ? 2 : 0))    // generic 2D mesh: quiet like the old 2D kernel
+       if(verbosity > ((Rd::d==2 && RdHat::d==2) ? 2 : 0))    // 2D mesh: no message at verbosity 1 and 2
 	 {   cout << "  -- Build Nodes/DF on mesh :   n.v. " << nv <<  ", n. elmt. " << nt << ", n b. elmt. " <<nbe << endl;
 	     cout << "     nb of Nodes " << nbNodes << "    nb of DoF   " << NbOfDF <<"  DFon="
 	          << ndfon[0]<<ndfon[1]<<ndfon[2]<<ndfon[3]<<endl ;

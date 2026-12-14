@@ -111,8 +111,8 @@ string typeFEtoString(int typeFE)
     toto= "FESpace3D Surf";
   }else if(typeFE == 5){
     toto= "FESpace3D Curve";
-  }else if(typeFE == 8){
-    toto= "FESpace2D Vol (mesh2)";
+  }else if(typeFE == 2){
+    toto= "FESpace2D Vol";
   }
   else{
     cerr << "func typeFEtoString ::  error in the type of FESpace " << endl;
@@ -1646,7 +1646,7 @@ void varfBemToCompositeBlockLinearSystem_hmat(const int& iUh, const int &jVh,
       creationHMatrixtoBEMForm<R, MeshL, FESpaceL, FESpaceL> ( PUh, PVh, VFBEM, 
                       b_largs_zz, stack, dsbem, Hmat );
     }
-    else if( typeUh == 5 && typeVh == 8 ){    // 8: 2D mesh
+    else if( typeUh == 5 && typeVh == 2 ){    // 2: 2D mesh
       //ffassert( !(iUh==jVh) );
       // case Uh[i] == MeshL et Vh[j] = Mesh2
                     
@@ -1667,7 +1667,7 @@ void varfBemToCompositeBlockLinearSystem_hmat(const int& iUh, const int &jVh,
       creationHMatrixtoBEMForm<R, MeshS, FESpaceS, FESpaceS> ( PUh, PUh, VFBEM, 
                         b_largs_zz, stack, dsbem, Hmat );
     }
-    else if( typeUh == 8 && typeVh == 5 ){    // 8: 2D mesh
+    else if( typeUh == 2 && typeVh == 5 ){    // 2: 2D mesh
       // case Uh[i] == Mesh2 et Vh[j] = MeshL
       if(verbosity>3) cout << " === creation de la matrice BEM pour un bloc non diagonaux === " << endl;
       if(verbosity>3) cout << " ===      hypothesis:: FESpace become FESpaceL for Uh      === " << endl;
@@ -1747,15 +1747,15 @@ Matrice_Creuse<double> * buildBlockMatrixInterpolation( const int &, const int&,
   
   ffassert( !(LLUh == LLVh) );
 
-  if( typeUh == 5 && typeVh == 8 ){
-    // case Uh[i] == MeshL and Vh[j] = 2D mesh  else if( typeUh == 5 && typeVh == 8 ){
-    // case Uh[i] == MeshL and Vh[j] = generic 2D mesh (mesh2)
+  if( typeUh == 5 && typeVh == 2 ){
+    // case Uh[i] == MeshL and Vh[j] = 2D mesh  else if( typeUh == 5 && typeVh == 2 ){
+    // case Uh[i] == MeshL and Vh[j] = 2D mesh
     const FESpaceL * PUh = (FESpaceL *) LLUh->getpVh();
     const FESpace2 * PVh = (FESpace2 *) LLVh->getpVh();
     return buildMatrixInterpolationForCompositeFESpace<double,FESpaceL,FESpace2>( PUh, PVh );
   }
-  else if( typeUh == 8 && typeVh == 5 ){
-    // case Uh[i] == generic 2D mesh (mesh2) and Vh[j] = MeshL
+  else if( typeUh == 2 && typeVh == 5 ){
+    // case Uh[i] == 2D mesh and Vh[j] = MeshL
     const FESpace2 * PUh = (FESpace2 *) LLUh->getpVh();
     const FESpaceL * PVh = (FESpaceL *) LLVh->getpVh();
     return buildMatrixInterpolationForCompositeFESpace<double,FESpaceL,FESpace2>( PVh, PUh );
@@ -1796,11 +1796,11 @@ void varfBemToCompositeBlockLinearSystem(const int& i, const int &j,
   bool isNeedInterpolationMatrix = false;
   bool isNeedInterpolationMatrixLeft = false;
 
-  if( typeUh == 5 && typeVh == 8){    // 8: 2D mesh
+  if( typeUh == 5 && typeVh == 2){    // 2: 2D mesh
     isNeedInterpolationMatrix = true;
     isNeedInterpolationMatrixLeft = true;
   }
-  else if( typeUh == 8 && typeVh == 5){
+  else if( typeUh == 2 && typeVh == 5){
     isNeedInterpolationMatrix = true;
     isNeedInterpolationMatrixLeft = false;
   }
@@ -1974,7 +1974,7 @@ void varfToCompositeBlockLinearSystemALLCASE_pfes( const int& i, const int &j,
   if( verbosity >3 && mpirank ==0) cout << "PARALLEL :: mpisize=" << mpirankandsize[1] << endl;
   #endif
   #endif
-  if(typeUh == 8 && typeVh == 8){   // 2D mesh -- 2D mesh
+  if(typeUh == 2 && typeVh == 2){   // 2D mesh -- 2D mesh
     const FESpace2 * PUh = (FESpace2*) pfesUh->getpVh(); // update the FESpace1
     const FESpace2 * PVh = (FESpace2*) pfesVh->getpVh(); // update the FESpace2
 
@@ -1982,21 +1982,19 @@ void varfToCompositeBlockLinearSystemALLCASE_pfes( const int& i, const int &j,
                 initmat, initx, sym, tgv, b_largs_zz, stack, B, X, hm_A,mpirankandsize,B_from_varf);
 
   }
-#ifdef FF_MESH2_MESHL_ASSEMBLY
-  // MeshL -- mesh2 and mesh2 -- MeshL (integrals on the MeshL): they need the instances
+  // MeshL -- 2D mesh and 2D mesh -- MeshL (integrals on the MeshL): they need the instances
   // AssembleVarForm<R,MatriceCreuse<R>,MeshL,FESpaceL,FESpace2>, <R,MatriceMap<R>,MeshL,FESpaceL,FESpace2>,
   // AssembleBC<R,MeshL,FESpaceL,FESpace2> and the same with <MeshL,FESpace2,FESpaceL> of problem.cpp
-  else if(typeUh == 5 && typeVh == 8){
+  else if(typeUh == 5 && typeVh == 2){
     const FESpaceL * PUh = (FESpaceL*) pfesUh->getpVh();
     const FESpace2 * PVh = (FESpace2*) pfesVh->getpVh();
     varfToCompositeBlockLinearSystemALLCASE_pfesT<R,MeshL,v_fesL,v_fes2d>( i, j, offsetUh, offsetVh, PUh, PVh, initmat, initx, sym, tgv, b_largs_zz, stack, B, X, hm_A,mpirankandsize,B_from_varf);
   }
-  else if(typeUh == 8 && typeVh == 5){
+  else if(typeUh == 2 && typeVh == 5){
     const FESpace2 * PUh = (FESpace2*) pfesUh->getpVh();
     const FESpaceL * PVh = (FESpaceL*) pfesVh->getpVh();
     varfToCompositeBlockLinearSystemALLCASE_pfesT<R,MeshL,v_fes2d,v_fesL>( i, j, offsetUh, offsetVh, PUh, PVh, initmat, initx, sym, tgv, b_largs_zz, stack, B, X, hm_A,mpirankandsize,B_from_varf);
   }
-#endif
   else if(typeUh == 3 && typeVh == 3){   // Mesh3 -- Mesh3
     const FESpace3 * PUh = (FESpace3*) pfesUh->getpVh(); // update the FESpace1
     const FESpace3 * PVh = (FESpace3*) pfesVh->getpVh(); // update the FESpace2
@@ -2254,7 +2252,7 @@ if(method == 1){
             
             
             // block non diagonal matrix        
-            if( (*pUh)->typeFE[i] == 5 && (*pVh)->typeFE[j] == 8 ){
+            if( (*pUh)->typeFE[i] == 5 && (*pVh)->typeFE[j] == 2 ){
               // case Uh[i] == MeshL et Vh[j] = Mesh2  // Est ce que cela a un sens?
               
               cout << " === creation de la matrice BEM pour un bloc non diagonaux === " << endl;
@@ -2289,7 +2287,7 @@ if(method == 1){
             ffassert( (*pUh)->vect[i]->getpVh() != (*pVh)->vect[j]->getpVh() ) ;
             
             
-            if( (*pUh)->typeFE[i] == 5 && (*pVh)->typeFE[j] == 8 ){
+            if( (*pUh)->typeFE[i] == 5 && (*pVh)->typeFE[j] == 2 ){
               // case Uh[i] == MeshL et Vh[j] = Mesh2 
               const FESpaceL * PUh = (FESpaceL *) (*pUh)->vect[i]->getpVh();
               const FESpace2 * PVh = (FESpace2 *) (*pVh)->vect[j]->getpVh();

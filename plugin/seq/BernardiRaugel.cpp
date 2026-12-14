@@ -114,8 +114,8 @@ namespace Fem2D {
 
   void TypeOfFE_P2BR_Mesh2::FB(const What_d whatdn, const Mesh &Th, const Element &K,
                                const RdHat &PHat, RNMK_ &val) const {
-    // body of the element of the old 2D mesh, verbatim (same floating-point operations)
-    bool whatd[last_operatortype];    // the operators asked, as the array of the old 2D elements
+    // the order of the floating-point operations below is required for reproducible results
+    bool whatd[last_operatortype];    // the operators asked
     for (int i = 0; i < last_operatortype; ++i) whatd[i] = (whatdn & (1 << i)) != 0;
 
     R2 A(K[0]), B(K[1]), C(K[2]);

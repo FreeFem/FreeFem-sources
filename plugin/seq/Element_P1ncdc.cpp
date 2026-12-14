@@ -42,8 +42,7 @@ namespace Fem2D {
 //   P1bdcnc : the same + the cubic bubble, 4th dof = value at the barycenter, all the dof on the triangle
 //   P1bnc   : P1 nonconforming (1 dof per edge, value at the middle) + the cubic bubble (1 dof in the triangle)
 // basis functions: 1 - 2 lambda_i (- lb / 3 with the bubble), lb = 27 lambda_0 lambda_1 lambda_2
-// The second derivatives are computed (zero for P1dcnc, the ones of the bubble for the 2 others); the elements
-// of the old 2D mesh did not have them (P1dcnc returned dy, the 2 others stopped on an assertion).
+// The second derivatives are computed (zero for P1dcnc, the ones of the bubble for the 2 others).
   class TypeOfFE_P1ncdc_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
     typedef Mesh2 Mesh;
@@ -66,7 +65,7 @@ namespace Fem2D {
       operator const int *( ) const { return dfon; }
     };
 
-    // nsub: subdivision for the plot (as the old element); discon: no dof shared between the triangles
+    // nsub: subdivision for the plot; discon: no dof shared between the triangles
     TypeOfFE_P1ncdc_Mesh2(int onedge, int ontria, int nsub, bool discon)
       : GTypeOfFE< Mesh2 >(A4(onedge, ontria), 1, nsub, true, discon),
         bubble(3 * onedge + ontria == 4) {
@@ -83,7 +82,7 @@ namespace Fem2D {
 
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
             RNMK_ &val) const {
-      // first the element of the old 2D mesh, verbatim (same floating-point operations)
+      // the order of the floating-point operations below is required for reproducible results
       if (!bubble) {
     // const Element & K(FE.T);
     R2 A(K[0]), B(K[1]), C(K[2]);
@@ -164,7 +163,7 @@ namespace Fem2D {
   }
 }
       if (bubble && (whatd & Fop_D2)) {
-        // second derivatives of the bubble (the old element does not have them)
+        // second derivatives of the bubble
         R l[3] = {1. - PHat.x - PHat.y, PHat.x, PHat.y};
         const R clb = 1. / 3.;
         R2 Dl[3];
@@ -196,7 +195,7 @@ namespace Fem2D {
         }
     }
 
-    // point evaluation with the formulas of the old elements (not the generic sum over the basis functions)
+    // point evaluation with their own formulas, not the generic sum over the basis functions (reproducible results)
     R operator( )(const FElement &K, const RdHat &PHat, const KN_< R > &u, int componante, int op) const {
       if (op > 2) return GTypeOfFE< Mesh2 >::operator( )(K, PHat, u, componante, op);
       if (!bubble) {

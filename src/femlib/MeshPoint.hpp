@@ -22,20 +22,20 @@ class MeshPointBase { public:
   R3 P;
   R3 PHat;
   union {
-  const void * Th;    // any of the pointers of the union (the 2D mesh is Th2, below)
+  const void * Th;    // any of the pointers of the union
+  const Mesh2 * Th2;
   const Mesh3 * Th3;
   const MeshS * ThS;
   const MeshL * ThL;
   };
   union{
-  const void * T;    // any of the pointers of the union (the triangle of a 2D mesh is T2, below)
+  const void * T;    // any of the pointers of the union
+  const Triangle2 * T2;
   const Tet * T3;
   const TriangleS * TS;
   const EdgeL * TL;
       
   };
-  const Mesh2 * Th2 = nullptr;      // 2D mesh: not in the unions, see isMesh2()
-  const Triangle2 * T2 = nullptr;
   long region, t,v,f,e,gsens; // triangle,vertex, face or edge
   long  label;
   R3 N; //  if on boundary
@@ -74,8 +74,6 @@ class MeshPointBase { public:
      P.z=doublenotset;
      T=nullptr;
      Th=nullptr;
-     T2=nullptr;
-     Th2=nullptr;
      label =notaregion;
      region = notaregion;
      VF=0;  
@@ -92,8 +90,6 @@ class MeshPointBase { public:
      P.z=z;
      T=nullptr;
      Th=nullptr;
-     T2=nullptr;
-     Th2=nullptr;
      label =0;
      region = notaregion;
      t=f=e=v=-1;
@@ -106,17 +102,11 @@ class MeshPointBase { public:
 
 
 
-  // ---------------------------------------------------------------------------------------------
-  // 2D mesh (Mesh2, Triangle2).  The pointers Th2 / T2 are NOT in the unions above: for a point of a
-  // 2D mesh the union pointers Th / T are null; see isMesh2().
-  // ---------------------------------------------------------------------------------------------
-  bool isMesh2() const { return d==2 && T==nullptr && T2!=nullptr; }
-
+  // ------- 2D mesh
   void set(const R2 &P2,const R2 & P_Hat,const  baseFElement2 & K,int ll,const R2 &NN,int iedge)
    {
      P.x=P2.x; P.y=P2.y; P.z=0;
      PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
-     T=nullptr; Th=nullptr;
      T2=&K.T;
      Th2=&K.Vh.Th;
      region = T2->lab;
@@ -135,7 +125,6 @@ class MeshPointBase { public:
    {
      P.x=P2.x; P.y=P2.y; P.z=0;
      PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
-     T=nullptr; Th=nullptr;
      T2=&aK;
      Th2=&aTh;
      region = T2->lab;
@@ -154,7 +143,6 @@ class MeshPointBase { public:
    {
      P.x=P2.x; P.y=P2.y; P.z=0;
      PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
-     T=nullptr; Th=nullptr;
      T2=&K.T;
      Th2=&K.Vh.Th;
      region = T2->lab;
@@ -171,7 +159,6 @@ class MeshPointBase { public:
    {
      P.x=P2.x; P.y=P2.y; P.z=0;
      PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
-     T=nullptr; Th=nullptr;
      T2=&K.T;
      Th2=&K.Vh.Th;
      region = T2->lab;
@@ -203,7 +190,6 @@ class MeshPointBase { public:
    {
      P.x=P2.x; P.y=P2.y; P.z=0;
      PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
-     T=nullptr; Th=nullptr;
      T2=&aK;
      Th2=&aTh;
      region = T2->lab;
@@ -219,7 +205,6 @@ class MeshPointBase { public:
    }
   void setP(const Mesh2 * pTh,int tt,int ss)
    {
-     T=nullptr; Th=nullptr;
      T2=&(*pTh)[tt];
      const Mesh2::Vertex & V=(*T2)[ss];
      P.x=V.x; P.y=V.y; P.z=0;
@@ -238,7 +223,6 @@ class MeshPointBase { public:
    }
   void change(const R2 & PH,const Triangle2 & tt,int ll)
    {
-     T=nullptr;
      T2= &tt;
      PHat.x=PH.x; PHat.y=PH.y; PHat.z=0;
      R2 PP=(*T2)(PH);
@@ -782,7 +766,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
 };
 class MeshPoint : public MeshPointBase { public:
   MeshPointBase other;
-  // generic 2D mesh (Mesh2)
+  // 2D mesh (Mesh2)
   void set(const R2 &P2,const R2 & P_Hat,const  baseFElement2 & K,int ll,const R2 &NN,int iedge) {
      MeshPointBase::set(P2,P_Hat,K,ll,NN,iedge); }
   void set(const Mesh2 & aTh,const R2 &P2,const R2 & P_Hat,const  Triangle2 & aK,int ll,const R2 &NN,int iedge,int VFF=0) {
@@ -891,10 +875,10 @@ class MeshPoint : public MeshPointBase { public:
        }
 
    bool operator==(const MeshPoint & mp) const {
-      return T == mp.T && (T != nullptr || T2 == mp.T2) &&  P.x == mp.P.x && P.y == mp.P.y
+      return T == mp.T &&  P.x == mp.P.x && P.y == mp.P.y
           && P.z == mp.P.z ;}
   bool  SetAdj() {// for jump, mean , etc ...
-      if (isMesh2()) {    // 2D mesh
+      if (d==2 && T2) {    // 2D mesh
           if (!(Th2 && t >=0 && e>=0)) return false;
           if(VF==0)
           {

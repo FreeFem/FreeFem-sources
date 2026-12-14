@@ -54,11 +54,6 @@ struct AddNewFE {
   AddNewFE (const char * FEname,Fem2D::TypeOfFE2d* tfe);
 };
 
-// Other spelling of AddNewFE(FEname, tfe)
-struct AddNewFEMesh2 {
-  AddNewFEMesh2 (const char * FEname,Fem2D::TypeOfFE2d * tfe);    // alias of AddNewFE(FEname, tfe)
-};
-
 // 3d volume case
 
 class EConstantTypeOfFE3 :public E_F0

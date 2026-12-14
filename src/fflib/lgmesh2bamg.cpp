@@ -1,10 +1,8 @@
-// Mesh tools on the generic 2D mesh (mesh2) tied to the bamg mesh generator and to the interpolation
+// Mesh tools on the 2D mesh tied to the bamg mesh generator and to the interpolation
 // between meshes:
-//   - adaptmesh(Th2, ...)                 -> mesh2   (direct Mesh2 <-> bamg::Triangles, no old Fem2D::Mesh)
-//   - interpolate(Vh2, Wh2, ...)          -> matrix  (mesh2/mesh2, mesh2/mesh, mesh/mesh2, and (Vh2, xx, yy))
-// Kernel destination of each block: see the banner comment of the block.
+//   - adaptmesh(Th, ...)                  -> mesh    (Mesh2 <-> bamg::Triangles)
+//   - interpolate(Vh, Wh, ...)            -> matrix  (and interpolate(Vh, xx, yy))
 //
-// build: ff-c++ -auto Mesh2_tools_bamg.cpp
 #include <sstream>
 #include "ff++.hpp"
 #include "AFunction_ext.hpp"
@@ -24,7 +22,7 @@ using Fem2D::Mesh2;
 using Fem2D::MeshPoint;
 
 // =====================================================================================================
-//  Block 1: Mesh2 <-> bamg::Triangles                         (kernel: src/femlib/BamgFreeFem.cpp/.hpp)
+//  Block 1: Mesh2 <-> bamg::Triangles
 // =====================================================================================================
 
 namespace {
@@ -82,8 +80,8 @@ namespace {
 
 }    // namespace
 
-// Same as Mesh::renum (src/femlib/gibbs.cpp): Gibbs renumbering of the vertices.  Returns true and
-// fills r (old number -> new number) when the renumbering has to be applied (same test as the old code).
+// Gibbs renumbering of the vertices (gibbsv of src/femlib/gibbs.cpp).  Returns true and
+// fills r (old number -> new number) when the renumbering has to be applied.
 // Declared in lgmesh3.hpp: the only Gibbs renumbering of the vertices of a 2D triangle mesh (kernel and plugins).
 bool GibbsRenumbering2d(long nv, long nt, const int *tri, std::vector< long > &r) {
   long pfold = 0, pfnew = 0;
@@ -189,9 +187,9 @@ const Mesh2 *bamg2mesh2(bamg::Triangles *tTh, bool renumbering) {
   for (int i = 0; i < nv; ++i)
     if (vx[i] == badvalue) kerr++;
   if (kerr) {
-    cerr << " bamg2mesh2: Error: missing " << kerr << " vertices ???? " << endl;
+    cerr << " bamg2msh: Error: missing " << kerr << " vertices ???? " << endl;
     cerr << " I  May be: Some giving point are outside the domain ???? " << endl;
-    ExecError("Buildmesh : bamg2mesh2 missing vertices");
+    ExecError("Buildmesh : bamg2msh missing vertices");
   }
   if (nbcrakev && verbosity > 2)
     cout << "  -- Nb of craked vertices = " << nbcrakev << " Nb of created vertices " << nv - th.nbv << endl;
@@ -228,10 +226,10 @@ const Mesh2 *bamg2mesh2(bamg::Triangles *tTh, bool renumbering) {
     cout << "  --  mesh:  Nb of Triangles = " << setw(6) << nt << ", Nb of Vertices " << nv << endl;
   if (nerr) {
     cerr << "Fatal error: Number of Negative triangles " << nerr << endl;
-    ExecError("bamg2mesh2 error negative triangle ");
+    ExecError("bamg2mesh error negative triangle ");
   }
-  // Gibbs renumbering of the vertices (as Mesh::renum called by bamg2msh)
-  // (the old mesh is built, with its messages, before its renumbering: the message of the renumbering is kept
+  // Gibbs renumbering of the vertices
+  // (the message of the renumbering is kept
   //  and printed after the messages of the construction of the mesh)
   std::vector< long > r;
   std::ostringstream gibbsmessage;
@@ -357,8 +355,7 @@ bamg::Triangles *mesh2tobamg(const Mesh2 &Th, double cutoffradian, long *reqedge
 
 // =====================================================================================================
 //  Block 2: periodic numbering of the vertices and of the boundary edges of a Mesh2, for bamg
-//  (same as BuildPeriodic2(..., const Mesh &, ...) of src/fflib/lgfem.cpp; kernel: same place, the
-//   function can be made a template on the mesh type with the accessors nbe / be(i))
+//  (the same equivalence classes as the periodic fespaces)
 // =====================================================================================================
 namespace {
   template< class T, int N >
@@ -594,8 +591,7 @@ bool BuildPeriodic2(int nbcperiodic, Expression *periodic, const Mesh2 &Th, Stac
 }
 
 // =====================================================================================================
-//  Block 3: adaptmesh(Th2, ...)       (kernel: src/fflib/lgmesh.cpp, next to the class Adaptation;
-//  the two classes only differ by the mesh type: a template Adaptation<MeshT> is the natural merge)
+//  Block 3: adaptmesh(Th, ...)
 // =====================================================================================================
 class Adaptation2d : public E_F0mps {
  public:
@@ -719,7 +715,7 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
   Real8 err = arg(2, stack, 0.01);                // coef in the metric
   Real8 errg = arg(3, stack, Min(0.01, err));
   // nbvx (arg 4) is not used: the maximal number of vertices is computed from the metric (below)
-  static bool nbvxmessage = false;    // the message of the adaptmesh of the old mesh, once
+  static bool nbvxmessage = false;    // this message is printed once
   if (nargs[4] && verbosity && mpirank == 0 && !nbvxmessage) {
     nbvxmessage = true;
     cout << " -- adaptmesh: the parameter nbvx is not used any more, the number of vertices is computed "
@@ -930,8 +926,7 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
 // =====================================================================================================
 //  Block 4: interpolate(Vh, Wh, ...): interpolation matrix between two fespaces on 2D meshes,
 //  and interpolate(Vh, xx, yy)
-//  (kernel: src/fflib/lgmat.cpp: instances of MatrixInterpolation<pfes2d,...> and of
-//   buildInterpolationMatrixT; the three builders below are one template on the two sides)
+//  (the interpolation matrices with a mesh3 / meshS / meshL are in src/fflib/lgmat.cpp)
 // =====================================================================================================
 typedef double R;
 
@@ -964,8 +959,8 @@ namespace {
   };
 }    // namespace
 
-// same algorithm as buildInterpolationMatrix (old 2D, src/fflib/lgmat.cpp); op = 0: value, 1: dx, 2: dy
-// (3: dxx as in the old 2D code, no renumbering to dz)
+// the interpolation matrix between two fespaces on 2D meshes; op = 0: value, 1: dx, 2: dy
+// (3: dxx, no renumbering to dz)
 template< class FESpaceT1, class FESpaceT2 >
 MatriceMorse< R > *buildInterpolationMatrix2d(const FESpaceT1 &Uh, const FESpaceT2 &Vh, void *data) {
   typedef typename FESpaceT1::Mesh MeshU;
@@ -1080,7 +1075,7 @@ MatriceMorse< R > *buildInterpolationMatrix2d(const FESpaceT1 &Uh, const FESpace
   return m;
 }
 
-// interpolate(Vh2, xx, yy): same as buildInterpolationMatrix1 (old 2D, src/fflib/lgmat.cpp)
+// interpolate(Vh, xx, yy): the interpolation matrix at the points (xx[i], yy[i])
 MatriceMorse< R > *buildInterpolationMatrix2d1(const FESpace2 &Uh, const KN_< double > &xx, const KN_< double > &yy,
                                                int *data) {
   int op = op_id;    //  value of the function
@@ -1177,7 +1172,7 @@ basicAC_F0::name_and_type MatrixInterpolation2d< pfes1, pfes2 >::Op::name_param[
 
 namespace {
   inline const KN_< double > *noPoints( ) { return 0; }
-  // interpolate(Uh, xx, yy) only exists for Uh on a mesh2 in this file
+  // interpolate(Uh, xx, yy) only exists for Uh on a 2D mesh in this file
   template< class FESpaceT1 >
   MatriceMorse< R > *PointMatrix(const FESpaceT1 &, const KN_< double > &, const KN_< double > &, int *) {
     ffassert(0);
@@ -1261,7 +1256,6 @@ void AddInterpolate2d(bool points) {
 
 // =====================================================================================================
 static void Load_Init( ) {
-  if (verbosity > 1 && mpirank == 0) cout << " load: Mesh2_tools_bamg (adaptmesh, interpolate on mesh2)" << endl;
   Global.Add("adaptmesh", "(", new OneOperatorCode< Adaptation2d >);
   AddInterpolate2d< pfes2d, FESpace2, pfes2d, FESpace2 >(true);
 }

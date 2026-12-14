@@ -135,7 +135,7 @@ int   ReadOnePlot(FILE *fp)
         }
         magicxx[lmagic]='\0';
         if( strcmp(magicxx,magic2)==0)
-        {   //  the format of FreeFem++ 3.0 (2008): the 2d meshes serialized by the old 2d mesh class, no longer read
+        {   //  the format of FreeFem++ 3.0 (2008): another serialization of the 2d meshes, no longer read
             cerr << " ffglut: the plot streams of version 2 (" << magic2 << ") are no longer read" << endl;
             err =1;
         }

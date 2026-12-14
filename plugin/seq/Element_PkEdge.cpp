@@ -64,7 +64,7 @@ namespace Fem2D {
     }
 
     TypeOfFE_PkEdge_Mesh2(int kk, bool ddc)
-      // nbsubdivision as in the old 2D classes (-k for the continuous one, -2 for the dc one): only plot reads it
+      // nbsubdivision: -k for the continuous one, -2 for the dc one (only plot reads it)
       : GTypeOfFE< Mesh2 >(dfon = pdfon(kk + 1, ddc), 1, ddc ? -2 : -kk, 6 * (kk + 1), 3 * (kk + 1), false, true), k(kk),
         npe(kk + 1), ndf(3 * npe), dc(ddc), X(npe) {
       const QuadratureFormular1d QF(-1 + 2 * npe, npe, GaussLegendre(npe), true);
@@ -124,7 +124,7 @@ namespace Fem2D {
 
       assert(val.N( ) >= ndf);
       assert(val.M( ) == 1);
-      int ee = 0;    // the closest edge (same choice as the old element)
+      int ee = 0;    // the closest edge
       if (L[0] <= std::min(L[1], L[2])) {
         ee = 0;
       } else if (L[1] <= std::min(L[0], L[2])) {
@@ -140,7 +140,7 @@ namespace Fem2D {
       R dxe = -1.;                             // derivative of xe along E = (first vertex -> second vertex)
       if (K.EdgeOrientation(ee) < 0) {
         xe = 1. - xe;
-        dxe = 1.;    // (the old 2D element keeps -1 here: wrong sign of dx, dy on these edges)
+        dxe = 1.;    // (not -1: it would give the wrong sign of dx, dy on these edges)
       }
 
       val = 0;

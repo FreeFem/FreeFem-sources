@@ -110,7 +110,7 @@ void TypeOfFE_P1Lagrange2d::FB(const What_d whatd,const Mesh & ,const Element & 
 {
   //  const Triangle & K(FE.T);
   
-  R l[]={1.-PHat.x-PHat.y,PHat.x,PHat.y};    // same round-off as the old 2D elements
+  R l[]={1.-PHat.x-PHat.y,PHat.x,PHat.y};    // this exact expression is required for reproducible results
   
   assert(val.N() >=Element::nv);
   assert(val.M()==1 );
@@ -155,7 +155,7 @@ public:
   typedef Mesh2 Mesh;
   typedef GFElement<Mesh2> FElement;
   TypeOfFE_P2Lagrange2d(): TypeOfFE_Lagrange<Mesh2>(2) {
-    // plot: 3 subdivisions as the P2 element of the old 2D mesh (the generic default is the degree, 2)
+    // plot: 3 subdivisions (the generic default is the degree, 2)
     const_cast<int &>(this->nbsubdivision) = 3;
   }
   void FB(const What_d whatd,const Mesh & Th,const Mesh2::Element & K,const RdHat &PHat, RNMK_ & val) const;
@@ -165,7 +165,7 @@ public:
 
 
 void TypeOfFE_P2Lagrange2d::FB(const What_d whatd,const Mesh & ,const Element & K,const RdHat & PHat,RNMK_ & val) const
-{ // body of the old 2D element, verbatim: same floating-point operations (and contractions)
+{ // the order of the floating-point operations (and their contractions) is required for reproducible results
 
   R2 A(K[0]), B(K[1]),C(K[2]);
   R l0=1-PHat.x-PHat.y,l1=PHat.x,l2=PHat.y;
@@ -265,16 +265,16 @@ GTypeOfFE<Mesh2> & P2Lagrange2d(P2_2d);
 
 // discontinuous Lagrange elements and constants on edges / vertices, from the generic templates
 // (same definitions as for MeshS in P012_3dSurf.cpp)
-// P1dc with the formulas of the old 2D P1dc (TypeOfFE_P1ttdc of Element_RT.cpp), verbatim: the generic
+// P1dc with its own formulas, whose floating-point operations are required for reproducible results: the generic
 // TypeOfFE_LagrangeDC gives the same functions with other floating-point operations (1 ulp of difference)
-class TypeOfFE_P1dcOld2d : public TypeOfFE_LagrangeDC<Mesh2> {
+class TypeOfFE_P1dc2d : public TypeOfFE_LagrangeDC<Mesh2> {
 public:
     typedef GFElement<Mesh2> FElement;
-    TypeOfFE_P1dcOld2d(double ccshrink) : TypeOfFE_LagrangeDC<Mesh2>(1,ccshrink) {}
+    TypeOfFE_P1dc2d(double ccshrink) : TypeOfFE_LagrangeDC<Mesh2>(1,ccshrink) {}
     void FB(const What_d whatd,const Mesh & Th,const Element & K,const RdHat &PHat1, RNMK_ & val) const;
     virtual R operator()(const FElement & K,const  RdHat & P1Hat,const KN_<R> & u,int componante,int op) const ;
 };
-R TypeOfFE_P1dcOld2d::operator()(const FElement & K,const  RdHat & P1Hat,const KN_<R> & u,int componante,int op) const
+R TypeOfFE_P1dc2d::operator()(const FElement & K,const  RdHat & P1Hat,const KN_<R> & u,int componante,int op) const
 { 
 
   R2 PHat=Shrink1(P1Hat);  
@@ -297,7 +297,7 @@ R TypeOfFE_P1dcOld2d::operator()(const FElement & K,const  RdHat & P1Hat,const K
  //  cout << r << "\t";
    return r;
 }
-void TypeOfFE_P1dcOld2d::FB(const What_d whatd,const Mesh & ,const Element & K,const RdHat & PHat1,RNMK_ & val) const
+void TypeOfFE_P1dc2d::FB(const What_d whatd,const Mesh & ,const Element & K,const RdHat & PHat1,RNMK_ & val) const
 {
   R2 P=Shrink1(PHat1);  
    
@@ -337,15 +337,15 @@ void TypeOfFE_P1dcOld2d::FB(const What_d whatd,const Mesh & ,const Element & K,c
   }
   }
 }
-static TypeOfFE_P1dcOld2d  P1dc_2d(1e-4);    // same shrink as the old 2D P1dc
-// P2dc with the local numbering of the dof of the old 2D P2dc: the 3 vertices then the middles of the edges
+static TypeOfFE_P1dc2d  P1dc_2d(1e-4);    // shrink of the interpolation points
+// P2dc with its own local numbering of the dof: the 3 vertices then the middles of the edges
 // 0, 1, 2 (the generic TypeOfFE_LagrangeDC numbers the points in the lexicographic order of the simplex)
-class TypeOfFE_P2dcOld2d : public TypeOfFE_LagrangeDC<Mesh2> {
+class TypeOfFE_P2dc2d : public TypeOfFE_LagrangeDC<Mesh2> {
 public:
     void FB(const What_d whatd,const Mesh & Th,const Element & K,const RdHat &PHat1, RNMK_ & val) const;
-    TypeOfFE_P2dcOld2d(double ccshrink) : TypeOfFE_LagrangeDC<Mesh2>(2,ccshrink)
+    TypeOfFE_P2dc2d(double ccshrink) : TypeOfFE_LagrangeDC<Mesh2>(2,ccshrink)
     {
-        // plot: 3 subdivisions as the P2dc element of the old 2D mesh (the generic default is the degree, 2)
+        // plot: 3 subdivisions (the generic default is the degree, 2)
         const_cast<int &>(this->nbsubdivision) = 3;
         const int n=6, kk=2;
         const int perm[n]={0,3,5,4,2,1}; // new dof i = generic dof perm[i]
@@ -366,8 +366,8 @@ public:
         }
     }
 };
-// the formulas of the old 2D P2dc (TypeOfFE_P2ttdc of Element_RT.cpp), verbatim
-void TypeOfFE_P2dcOld2d::FB(const What_d whatd,const Mesh & ,const Element & K,const RdHat & PHat1,RNMK_ & val) const
+// the order of the floating-point operations below is required for reproducible results
+void TypeOfFE_P2dc2d::FB(const What_d whatd,const Mesh & ,const Element & K,const RdHat & PHat1,RNMK_ & val) const
 {
     R2 P=Shrink1(PHat1);  
    
@@ -456,18 +456,18 @@ void TypeOfFE_P2dcOld2d::FB(const What_d whatd,const Mesh & ,const Element & K,c
  }
  
 }
-static TypeOfFE_P2dcOld2d  P2dc_2d(1e-4);    // same shrink as the old 2D P2dc
+static TypeOfFE_P2dc2d  P2dc_2d(1e-4);    // shrink of the interpolation points
 static TypeOfFE_LagrangeDC<Mesh2>  P3dc_2d(3,0.001);
 static TypeOfFE_LagrangeDC<Mesh2>  P4dc_2d(4,0.001);
-// P0edge: the generic element, with the number of subdivisions for plot of the P0edge element of the old 2D mesh (3)
-class TypeOfFE_P0EdgeOld2d : public TypeOfFE_ConstDC<Mesh2> {
+// P0edge: the generic element, with 3 subdivisions for plot
+class TypeOfFE_P0Edge2d : public TypeOfFE_ConstDC<Mesh2> {
 public:
-    TypeOfFE_P0EdgeOld2d() : TypeOfFE_ConstDC<Mesh2>(1,2)
+    TypeOfFE_P0Edge2d() : TypeOfFE_ConstDC<Mesh2>(1,2)
     {
         const_cast<int &>(this->nbsubdivision) = 3;
     }
 };
-static TypeOfFE_P0EdgeOld2d  P0Edge_2d;
+static TypeOfFE_P0Edge2d  P0Edge_2d;
 static TypeOfFE_ConstDC<Mesh2>  P0Edgedc_2d(1,1);
 static TypeOfFE_ConstDC<Mesh2>  P0VF_2d(3,2);
 static TypeOfFE_ConstDC<Mesh2>  P0VFdc_2d(3,1);
@@ -481,7 +481,7 @@ GTypeOfFE<Mesh2> & G_P0VF_2d(P0VF_2d);
 GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
 
 
-// ---- P1b on the generic 2D mesh (same definition as the old 2D element) ----
+// ---- P1b on the 2D mesh ----
 
   class TypeOfFE_P1b_Mesh2 : public TypeOfFE_Lagrange< Mesh2 > {
    public:
@@ -489,12 +489,12 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
     typedef Mesh2::Element Element;
     typedef GFElement< Mesh2 > FElement;
     TypeOfFE_P1b_Mesh2( ) : TypeOfFE_Lagrange< Mesh2 >(-1) {
-      const_cast< int & >(this->nbsubdivision) = 1;    // as the old 2D element
+      const_cast< int & >(this->nbsubdivision) = 1;    // number of subdivisions for plot
     }
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const;
   };
 
-  void TypeOfFE_P1b_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K, const RdHat &PHat, RNMK_ &val) const { // body of the old 2D element, verbatim: same floating-point operations (and contractions)
+  void TypeOfFE_P1b_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K, const RdHat &PHat, RNMK_ &val) const { // the order of the floating-point operations (and their contractions) is required for reproducible results
 
   R2 A(K[0]), B(K[1]),C(K[2]);
   R l0=1-PHat.x-PHat.y, l1=PHat.x, l2=PHat.y, lb=l0*l1*l2*9.;
@@ -569,7 +569,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
 
   static TypeOfFE_P1b_Mesh2 P1b_Mesh2;
 
-// ---- P1nc on the generic 2D mesh (same definition as the old 2D element) ----
+// ---- P1nc on the 2D mesh ----
 
   class TypeOfFE_P1nc_Mesh2 : public TypeOfFE_Lagrange< Mesh2 > {
    public:
@@ -578,12 +578,12 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
     typedef GFElement< Mesh2 > FElement;
     // (-1,2): one dof per edge, interpolation at the middle of the edges
     TypeOfFE_P1nc_Mesh2( ) : TypeOfFE_Lagrange< Mesh2 >(-1, 2) {
-      const_cast< int & >(this->nbsubdivision) = 1;    // as the old 2D element
+      const_cast< int & >(this->nbsubdivision) = 1;    // number of subdivisions for plot
     }
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const;
   };
 
-  void TypeOfFE_P1nc_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K, const RdHat &PHat, RNMK_ &val) const { // body of the old 2D element, verbatim: same floating-point operations (and contractions)
+  void TypeOfFE_P1nc_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K, const RdHat &PHat, RNMK_ &val) const { // the order of the floating-point operations (and their contractions) is required for reproducible results
 
   //  const Triangle & K(FE.T);
   R2 A(K[0]), B(K[1]),C(K[2]);
@@ -624,7 +624,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
 
   static TypeOfFE_P1nc_Mesh2 P1nc_Mesh2;
 
-// ---- P2b on the generic 2D mesh (same definition as the old 2D element) ----
+// ---- P2b on the 2D mesh ----
 
   class TypeOfFE_P2b_Mesh2 : public TypeOfFE_Lagrange< Mesh2 > {
    public:
@@ -632,12 +632,12 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
     typedef Mesh2::Element Element;
     typedef GFElement< Mesh2 > FElement;
     TypeOfFE_P2b_Mesh2( ) : TypeOfFE_Lagrange< Mesh2 >(-2) {
-      const_cast< int & >(this->nbsubdivision) = 3;    // as the old 2D element
+      const_cast< int & >(this->nbsubdivision) = 3;    // number of subdivisions for plot
     }
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const;
   };
 
-  void TypeOfFE_P2b_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K, const RdHat &PHat, RNMK_ &val) const { // body of the old 2D element, verbatim: same floating-point operations (and contractions)
+  void TypeOfFE_P2b_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K, const RdHat &PHat, RNMK_ &val) const { // the order of the floating-point operations (and their contractions) is required for reproducible results
 
   R2 A(K[0]), B(K[1]),C(K[2]);
   R l0=1-PHat.x-PHat.y,l1=PHat.x,l2=PHat.y,lb=l0*l1*l2*3.;
@@ -742,7 +742,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
 
   static TypeOfFE_P2b_Mesh2 P2b_Mesh2;
 
-// ---- P2h on the generic 2D mesh (same definition as the old 2D element) ----
+// ---- P2h on the 2D mesh ----
 
   class TypeOfFE_P2h_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
@@ -751,7 +751,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
     typedef GFElement< Mesh2 > FElement;
     static int dfon[];
 
-    // 1 component, 4 subdivisions for the plot (as the old 2D element), invariant interpolation, continuous
+    // 1 component, 4 subdivisions for the plot, invariant interpolation, continuous
     TypeOfFE_P2h_Mesh2( ) : GTypeOfFE< Mesh2 >(dfon, 1, 4, true, false) {
       const R2 Pt[] = {R2(0.5, 0.5), R2(0.0, 0.5), R2(0.5, 0.0)};    // middle of the edges
       for (int i = 0; i < 3; ++i) {
@@ -767,7 +767,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
 
   int TypeOfFE_P2h_Mesh2::dfon[] = {0, 1, 0, 0};    // dof per vertex, edge, face, volume
 
-  void TypeOfFE_P2h_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K, const RdHat &PHat, RNMK_ &val) const { // body of the old 2D element, verbatim: same floating-point operations (and contractions)
+  void TypeOfFE_P2h_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K, const RdHat &PHat, RNMK_ &val) const { // the order of the floating-point operations (and their contractions) is required for reproducible results
 
   R2 A(K[0]), B(K[1]),C(K[2]);
   R l0=1-PHat.x-PHat.y,l1=PHat.x,l2=PHat.y; 
@@ -836,7 +836,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
 
   static TypeOfFE_P2h_Mesh2 P2h_Mesh2;
 
-// ---- RT0 on the generic 2D mesh (same definition as the old 2D element) ----
+// ---- RT0 on the 2D mesh ----
 
   class TypeOfFE_RT0_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
@@ -877,7 +877,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
     }
   }
 
-  void TypeOfFE_RT0_Mesh2::FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const { // body of the old 2D element, verbatim: same floating-point operations (and contractions)
+  void TypeOfFE_RT0_Mesh2::FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const { // the order of the floating-point operations (and their contractions) is required for reproducible results
  //  
 //  const Triangle & K(FE.T);
   R2 P(K(PHat));
@@ -932,7 +932,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
 
   static TypeOfFE_RT0_Mesh2 RT0_Mesh2;
 
-// ---- RT0Ortho on the generic 2D mesh (same definition as the old 2D element) ----
+// ---- RT0Ortho on the 2D mesh ----
 
   class TypeOfFE_RT0Ortho_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
@@ -973,7 +973,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
     }
   }
 
-  void TypeOfFE_RT0Ortho_Mesh2::FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const { // body of the old 2D element, verbatim: same floating-point operations (and contractions)
+  void TypeOfFE_RT0Ortho_Mesh2::FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const { // the order of the floating-point operations (and their contractions) is required for reproducible results
  //  
 //  const Triangle & K(FE.T);
   R2 P(K(PHat));
@@ -1024,7 +1024,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
 
   static TypeOfFE_RT0Ortho_Mesh2 RT0Ortho_Mesh2;
 
-// ---- RTmodif on the generic 2D mesh (same definition as the old 2D element) ----
+// ---- RTmodif on the 2D mesh ----
 
   class TypeOfFE_RTmodif_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
@@ -1065,7 +1065,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
     }
   }
 
-  void TypeOfFE_RTmodif_Mesh2::FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const { // body of the old 2D element, verbatim: same floating-point operations (and contractions)
+  void TypeOfFE_RTmodif_Mesh2::FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const { // the order of the floating-point operations (and their contractions) is required for reproducible results
  //  
 //  const Triangle & K(FE.T);
   R2 P(K(PHat));

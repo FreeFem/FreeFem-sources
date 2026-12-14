@@ -4325,7 +4325,7 @@ class cubeMesh : public OneOperator {
 };
 
 // the internal square of cube and square3 (src/fflib/lgmesh2tools.cpp, declared in lgmesh.hpp)
-extern Mesh2 *Carre2_(int nx, int ny, Expression fx, Expression fy, Stack stack, int flags,
+extern Mesh2 *Carre_(int nx, int ny, Expression fx, Expression fy, Stack stack, int flags,
                       KN_< long > lab, long reg, bool rmdup);
 
 AnyType cubeMesh_Op::operator( )(Stack stack) const {
@@ -4342,7 +4342,7 @@ AnyType cubeMesh_Op::operator( )(Stack stack) const {
   KN< long > l3 = arg(1, stack, l3_);
   ffassert(l3.N( ) == 6);
   long region = arg(0, stack, 0L);
-  Mesh2 *pTh = Carre2_(n1, n2, 0, 0, stack, flags, label2,
+  Mesh2 *pTh = Carre_(n1, n2, 0, 0, stack, flags, label2,
                        0L, false);    // WARNING no clean of teh stack in this case (durdur)
   double cpu1 = ((double) clock())/CLOCKS_PER_SEC;
   ffassert(pTh && nlayer > 0);
@@ -8219,7 +8219,7 @@ AnyType Square_Op::operator( )(Stack stack) const {
   bool rebuildboundary=false;//(arg(7, stack, false));
   double precis_mesh(arg(6, stack, 1e-7));
       
-  Mesh2 *pTh = Carre2_(nx, ny, 0, 0, stack, region, label, 0L, false);
+  Mesh2 *pTh = Carre_(nx, ny, 0, 0, stack, region, label, 0L, false);
   Mesh2 &Th = *pTh;
 
   KN< int > takemesh(Th.nv);

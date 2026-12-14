@@ -498,7 +498,7 @@ namespace Fem2D {
    public:
     TypeOfFE_P1dc1_Mesh2( ) : TypeOfFE_Pkdc1_Mesh2(3, 1, Pt_P2dc1) {}
 
-    // point evaluation as the old element (its own formula, not the generic sum over the basis functions)
+    // point evaluation with its own formula, not the generic sum over the basis functions (reproducible results)
     R operator( )(const FElement &K, const RdHat &P1Hat, const KN_< R > &u, int componante, int op) const {
 
     R2 PHat = Shrink1(P1Hat);
@@ -513,7 +513,7 @@ namespace Fem2D {
       R2 D0 = T.H(0) * cshrink1, D1 = T.H(1) * cshrink1, D2 = T.H(2) * cshrink1;
       if (op == 1) {
         r = D0.x * u0 + D1.x * u1 + D2.x * u2;
-      } else if (op == 2) {    // (the old element gives dy for every other operator: here 0 for the second derivatives)
+      } else if (op == 2) {    // (0 for the second derivatives)
         r = D0.y * u0 + D1.y * u1 + D2.y * u2;
       }
     }
@@ -523,7 +523,7 @@ namespace Fem2D {
 
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
             RNMK_ &val) const {
-      // body of the element of the old 2D mesh, verbatim (same floating-point operations)
+      // the order of the floating-point operations below is required for reproducible results
 
     R2 P = Shrink1(PHat);
 
@@ -572,7 +572,7 @@ namespace Fem2D {
 
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
             RNMK_ &val) const {
-      // body of the element of the old 2D mesh, verbatim (same floating-point operations)
+      // the order of the floating-point operations below is required for reproducible results
 
     R2 P = Shrink1(PHat);
 

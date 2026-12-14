@@ -29,8 +29,8 @@
  */
 
   // The producers of a 2D mesh (Fem2D::Mesh2) (src/fflib/lgmesh2tools.cpp)
-  Fem2D::Mesh2 * Carre2_(int nx,int ny,Expression fx,Expression fy,Stack stack,int flags,KN_<long> lab,long reg=0,bool rmdup=false);
-  Fem2D::Mesh2 * Carre2(int nx,int ny,Expression fx,Expression fy,Stack stack,int flags,KN_<long> lab,long reg=0,bool rmdup=false);
+  Fem2D::Mesh2 * Carre_(int nx,int ny,Expression fx,Expression fy,Stack stack,int flags,KN_<long> lab,long reg=0,bool rmdup=false);
+  Fem2D::Mesh2 * Carre(int nx,int ny,Expression fx,Expression fy,Stack stack,int flags,KN_<long> lab,long reg=0,bool rmdup=false);
   const Fem2D::Mesh2 * ReadTriangulate2(string * const & s);
   const Fem2D::Mesh2 * Triangulate2(const KN_<double> & xx,const KN_<double> & yy);
   const Fem2D::Mesh2 * BuildMeshArray2(long nv,long nt,long nbe,const KNM_<double> & xyl,const KNM_<long> & nut,const KNM_<long> & nube);

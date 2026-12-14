@@ -55,7 +55,7 @@ namespace Fem2D {
   //     where lambda^e_0, lambda^e_1 are the barycentric coordinates on the oriented edge,
   //   3 dof on the triangle: int_K lambda_0 v , int_K lambda_1 v , int_K lambda_2 v   (reference area 1).
   // Polynomial space: P3 + span( bk lambda_0 , bk lambda_1 ),  bk = (l0-l1)(l1-l2)(l2-l0).
-  // The second derivatives are implemented (the element of the old 2D mesh returned 0).
+  // The second derivatives are implemented.
   class TypeOfFE_P3pnc_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
     typedef Mesh2 Mesh;
@@ -177,7 +177,7 @@ namespace Fem2D {
 
   void TypeOfFE_P3pnc_Mesh2::FB(const What_d whatd, const Mesh &Th, const Element &K,
                                 const RdHat &PHat, RNMK_ &val) const {
-    // body of the element of the old 2D mesh, verbatim (same floating-point operations)
+    // the order of the floating-point operations below is required for reproducible results
 
     R2 A(K[0]), B(K[1]), C(K[2]);
     R l0 = 1 - PHat.x - PHat.y, l1 = PHat.x, l2 = PHat.y;
@@ -311,7 +311,7 @@ namespace Fem2D {
         }
       }
     }
-      if (whatd & Fop_D2) FBjet(whatd & Fop_D2, Th, K, PHat, val);    // the old element has no second derivatives
+      if (whatd & Fop_D2) FBjet(whatd & Fop_D2, Th, K, PHat, val);    // second derivatives
   }
 
 }    // namespace Fem2D

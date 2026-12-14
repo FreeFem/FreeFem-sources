@@ -39,27 +39,10 @@ using Fem2D::MeshPoint;
 extern bool NoWait;
 
 
-// The producers of a 2D mesh (buildmesh, square, ...) are templates on MMesh, the mesh they build (Fem2D::Mesh2).
-// MeshProducer<MMesh>: the builders of the mesh.
-template<class MMesh> struct MeshProducer;
-template<> struct MeshProducer<Fem2D::Mesh2> {
-  template<class TP>
-  static const Mesh2 * Build(Stack stack,const TP * borders,long nbvx,bool requireborder,KNM<double> * p,double alea,bool split)
-  { return BuildMesh2(stack,borders,false,nbvx,requireborder,p,alea,split);}
-  static const Mesh2 * BuildFile(string * filename,long nbvx) { return buildmeshbamg2(filename,nbvx);}
-  static const Mesh2 * BuildArray(long nv,long nt,long nbe,const KNM_<double> & xyl,const KNM_<long> & nut,const KNM_<long> & nube)
-  { return BuildMeshArray2(nv,nt,nbe,xyl,nut,nube);}
-  static const Mesh2 * Square(int nx,int ny,Stack stack,int flags,KN_<long> lab,long reg)
-  { return Carre2(nx,ny,0,0,stack,flags,lab,reg,false);}
-  static const Mesh2 * Square(int nx,int ny,Expression fx,Expression fy,Stack stack,int flags,KN_<long> lab,long reg,bool rmdup)
-  { return Carre2(nx,ny,fx,fy,stack,flags,lab,reg,rmdup);}
-};
-
-
-template<class TP,class MMesh>
+template<class TP>
 class classBuildMesh :  public E_F0mps { public:
 
-   typedef const MMesh *  Result;
+   typedef pmesh2 Result;
 
    static basicAC_F0::name_and_type name_param[] ;
    static const int n_name_param =6;
@@ -86,10 +69,9 @@ class classBuildMesh :  public E_F0mps { public:
 
 };
 
-template<class MMesh>
 class classBuildMeshArray :  public E_F0mps { public:
 
-    typedef const MMesh *  Result;
+    typedef pmesh2 Result;
 
     //static basicAC_F0::name_and_type name_param[] ;
     static const int n_name_param =0;
@@ -129,14 +111,14 @@ class classBuildMeshArray :  public E_F0mps { public:
 	KNM_<double> xyl( GetAny<KNM_<double> >((*ev)(s)));
 	KNM_<long> nut(	GetAny<KNM_<long> >((*et)(s)));
 	KNM_<long> nube( GetAny<KNM_<long> >((*ebe)(s)));
-	return SetAny<Result>(Add2StackOfPtr2FreeRC(s,MeshProducer<MMesh>::BuildArray(nv,nt,nbe,xyl,nut,nube)));//  07/2008 FH
+	return SetAny<Result>(Add2StackOfPtr2FreeRC(s,BuildMeshArray2(nv,nt,nbe,xyl,nut,nube)));//  07/2008 FH
     }
     operator aType () const { return atype<Result>();}
 
 };
 
-template<class TP,class MMesh>
-basicAC_F0::name_and_type  classBuildMesh<TP,MMesh>::name_param[]= {
+template<class TP>
+basicAC_F0::name_and_type  classBuildMesh<TP>::name_param[]= {
     {  "nbvx", &typeid(long)} ,
     {"fixeborder", &typeid(bool)},// obsolete
     {"points", &typeid(KNM<double>*)},
@@ -145,10 +127,9 @@ basicAC_F0::name_and_type  classBuildMesh<TP,MMesh>::name_param[]= {
     {"splitpbedge", &typeid(bool)} // add april 20 FH
 };
 // modif aout 2007
-template<class MMesh>
 class BuildMeshFile :  public E_F0mps { public:
 
-    typedef const MMesh *  Result;
+    typedef pmesh2 Result;
 
     static basicAC_F0::name_and_type name_param[] ;
     static const int n_name_param =1;
@@ -172,14 +153,13 @@ class BuildMeshFile :  public E_F0mps { public:
 
 };
 
-template<class MMesh>
-basicAC_F0::name_and_type  BuildMeshFile<MMesh>::name_param[]= {
+basicAC_F0::name_and_type  BuildMeshFile::name_param[]= {
     {  "nbvx", &typeid(long) }
 };
 // fin modif 2007
 
-template<class TP,class MMesh>
-AnyType classBuildMesh<TP,MMesh>::operator()(Stack stack)  const {
+template<class TP>
+AnyType classBuildMesh<TP>::operator()(Stack stack)  const {
     const TP * borders = GetAny<const TP *>((*getborders)(stack));
    long  nbvx         = arg(0,stack,0L);
    int defrb = is_same<MeshL, TP>::value ;
@@ -189,27 +169,25 @@ AnyType classBuildMesh<TP,MMesh>::operator()(Stack stack)  const {
     bool SplitEdgeWith2Boundary=arg(5,stack,false);
    ffassert(   nbvx >= 0);
    return SetAny<Result>(Add2StackOfPtr2FreeRC(stack,
-                MeshProducer<MMesh>::Build(stack,borders,nbvx,requireborder,p,alea,SplitEdgeWith2Boundary)));
+                BuildMesh2(stack,borders,false,nbvx,requireborder,p,alea,SplitEdgeWith2Boundary)));
 
 }
 
-template<class MMesh>
-AnyType BuildMeshFile<MMesh>::operator()(Stack stack)  const {
+AnyType BuildMeshFile::operator()(Stack stack)  const {
      string*  filename = GetAny<string* >((*getfilename)(stack));
     long  nbvx         = arg(0,stack,0);
     ffassert(   nbvx >= 0);
-    Result pmsh=MeshProducer<MMesh>::BuildFile( filename,nbvx);
+    Result pmsh=buildmeshbamg2( filename,nbvx);
     Add2StackOfPtr2FreeRC(stack,pmsh);//  07/2008 FH
     return SetAny<Result>(pmsh);
 
 }
-/// <<MeshCarre2>> Creates a square mesh by calling the [[Carre]] function at script evaluation time. Uses class E_F0mps
+/// <<MeshCarre2>> Creates a square mesh by calling the Carre function at script evaluation time. Uses class E_F0mps
 /// [[file:AFunction.hpp::E_F0mps]] to connect to the FF language.
 
-template<class MMesh>
 class MeshCarre2 :   public E_F0mps {
 public:
-  typedef const MMesh *  Result;
+  typedef pmesh2 Result;
   Expression nx,ny;
   static basicAC_F0::name_and_type name_param[] ;
   static const int n_name_param =1+2;
@@ -243,7 +221,7 @@ public:
 
     /// calls [[Carre]]
 
-    return SetAny<Result>(MeshProducer<MMesh>::Square( GetAny<long>( (*nx)(s)) , GetAny<long>( (*ny)(s)),s,flags,label,region ));
+    return SetAny<Result>(Carre( GetAny<long>( (*nx)(s)) , GetAny<long>( (*ny)(s)),0,0,s,flags,label,region,false ));
   }
 
   operator aType () const { return atype<Result>();}
@@ -251,10 +229,9 @@ public:
 
 /// <<MeshCarre2f>> Creates a square mesh by calling the [[Carre]] function at script evaluation time
 
-template<class MMesh>
 class MeshCarre2f :   public E_F0mps {
 public:
-  typedef const MMesh *  Result;
+  typedef pmesh2 Result;
   Expression nx,ny;
   Expression fx,fy;
   static basicAC_F0::name_and_type name_param[] ;
@@ -290,20 +267,18 @@ public:
     KN<long> label=arg(1,s,zz);
     long region=arg(2,s,0L);
 
-    return SetAny<Result>(MeshProducer<MMesh>::Square( GetAny<long>( (*nx)(s)) , GetAny<long>( (*ny)(s)), fx,fy,s , flags,label,region,rmdup));}
+    return SetAny<Result>(Carre( GetAny<long>( (*nx)(s)) , GetAny<long>( (*ny)(s)), fx,fy,s , flags,label,region,rmdup));}
 
   operator aType () const { return atype<Result>();}
 };
 
-template<class MMesh>
-basicAC_F0::name_and_type  MeshCarre2<MMesh>::name_param[]= {
+basicAC_F0::name_and_type  MeshCarre2::name_param[]= {
 	{  "flags", &typeid(long) },
 	{  "label", &typeid(KN_<long> ) },
 	{  "region", &typeid(long) }
 
 };
-template<class MMesh>
-basicAC_F0::name_and_type  MeshCarre2f<MMesh>::name_param[]= {
+basicAC_F0::name_and_type  MeshCarre2f::name_param[]= {
 	{  "flags", &typeid(long) },
 	{  "label", &typeid(KN_<long> )},
 	{  "region", &typeid(long)},
@@ -326,16 +301,16 @@ void init_lgmesh() {
   if(verbosity&&(mpirank==0) )  cout <<"lg_mesh ";
   bamg::MeshIstreamErrorHandler = MeshErrorIO;
   // the producers of a 2D mesh (the other mesh tools are in lgmesh2tools.cpp and lgmesh2bamg.cpp)
-  Global.Add("buildmesh","(",new OneOperatorCode<classBuildMesh<E_BorderN,Mesh2> >);
-  Global.Add("buildmesh","(",new OneOperatorCode<classBuildMesh<MeshL,Mesh2> >);
-  Global.Add("buildmesh","(",new OneOperatorCode<classBuildMeshArray<Mesh2> >);
-  Global.Add("buildmesh","(",new OneOperatorCode<BuildMeshFile<Mesh2> >);
+  Global.Add("buildmesh","(",new OneOperatorCode<classBuildMesh<E_BorderN> >);
+  Global.Add("buildmesh","(",new OneOperatorCode<classBuildMesh<MeshL> >);
+  Global.Add("buildmesh","(",new OneOperatorCode<classBuildMeshArray>);
+  Global.Add("buildmesh","(",new OneOperatorCode<BuildMeshFile>);
 
   Global.Add("buildmeshborder","(",new OneOperator1s_<pmesh2,const E_BorderN *>(BuildMeshBorder2s));
 
   /// <<square_keyword>> see [[file:AFunction.hpp::OneOperatorCode]]
-  Global.Add("square","(",new OneOperatorCode<MeshCarre2<Mesh2> >);
-  Global.Add("square","(",new OneOperatorCode<MeshCarre2f<Mesh2> >);
+  Global.Add("square","(",new OneOperatorCode<MeshCarre2>);
+  Global.Add("square","(",new OneOperatorCode<MeshCarre2f>);
 
   Global.Add("readmesh","(",new OneOperator1_<pmesh2,string*, E_F_F0_Add2RC<pmesh2,string*> >(ReadMesh2));
   Global.Add("triangulate","(",new OneOperator1_<pmesh2,string*, E_F_F0_Add2RC<pmesh2,string*> >(ReadTriangulate2));

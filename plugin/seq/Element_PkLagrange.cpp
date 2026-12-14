@@ -666,7 +666,7 @@ GTypeOfFE< Mesh3 > &Elm_PKL11_3d(PKLagrangeP11);
     TypeOfFE_PkLagrange_Mesh2(int k)
       : GTypeOfFE< Mesh2 >(A4(k), 1, k, false, false), kp(k), ndf((k + 2) * (k + 1) / 2) {
       ffassert(this->NbDoF == ndf);
-      // nodes, in the order of the old 2D element: (i1, i2) = kp * (lambda_1, lambda_2) = kp * (xhat, yhat)
+      // nodes, in this order (it fixes the dof numbers): (i1, i2) = kp * (lambda_1, lambda_2) = kp * (xhat, yhat)
       std::vector< int > i1, i2;
       i1.push_back(0), i2.push_back(0);
       i1.push_back(k), i2.push_back(0);

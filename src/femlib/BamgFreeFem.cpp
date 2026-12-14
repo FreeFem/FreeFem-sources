@@ -69,17 +69,11 @@ double NormalDistrib(double sigma)
     return  sigma*sqrt(-2.0*log(rand))*cos(TWOPI*rand);
 }    // (stack,b,true,0,true); bool Requiredboundary=true, KNM<double> *pintern=0, double alea=0)
 
-// The result of bamg as a 2D mesh (Fem2D::Mesh2, bamg2mesh2); MMesh is the class of the mesh built by the functions
-// BuildMeshOf below
+// The result of bamg as a 2D mesh
 const Fem2D::Mesh2 *bamg2mesh2(bamg::Triangles *tTh, bool renumbering);    // src/fflib/lgmesh2bamg.cpp
-template<class MMesh> struct BamgResult;
-template<> struct BamgResult<Fem2D::Mesh2> {
-  static const Fem2D::Mesh2 *Of(bamg::Triangles *tTh, bool renumbering) { return bamg2mesh2(tTh, renumbering); }
-  static const Fem2D::Mesh2 *Of(const bamg::Geometry &Gh) { return bamg2mesh2(Gh); }
-};
 
-template<class MMesh>
-const MMesh *  BuildMeshOf(Stack stack,const  Fem2D::MeshL **ppmshL , int nbmshL, bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
+// buildmesh from the curves ppmshL[0..nbmshL-1]
+static const Fem2D::Mesh2 *  BuildMesh2(Stack stack,const  Fem2D::MeshL **ppmshL , int nbmshL, bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
 {
     if(alea) Requiredboundary=1;
     int nbvinter=0;
@@ -431,9 +425,9 @@ const MMesh *  BuildMeshOf(Stack stack,const  Fem2D::MeshL **ppmshL , int nbmshL
     }
   Gh->NbEquiEdges=0;
   Gh->NbCrackedEdges=0;
-  const MMesh * m=0;
+  const Fem2D::Mesh2 * m=0;
   if (justboundary)
-    m=BamgResult<MMesh>::Of(*Gh);
+    m=bamg2mesh2(*Gh);
   else
   {
       Gh->AfterRead();
@@ -474,7 +468,7 @@ const MMesh *  BuildMeshOf(Stack stack,const  Fem2D::MeshL **ppmshL , int nbmshL
 
           }
 
-          m=BamgResult<MMesh>::Of(Th,true);
+          m=bamg2mesh2(Th,true);
 
       }
       catch(...)
@@ -500,10 +494,9 @@ const MMesh *  BuildMeshOf(Stack stack,const  Fem2D::MeshL **ppmshL , int nbmshL
 }
 const Fem2D::Mesh2 *  BuildMesh2(Stack stack,const  Fem2D::MeshL *pmshL ,  bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
 {
-    return BuildMeshOf<Fem2D::Mesh2>(stack,&pmshL,1,justboundary,nbvmax,Requiredboundary,pintern,alea, SplitEdgeWith2Boundary);
+    return BuildMesh2(stack,&pmshL,1,justboundary,nbvmax,Requiredboundary,pintern,alea, SplitEdgeWith2Boundary);
 }
-template<class MMesh>
-const MMesh *  BuildMeshOf(Stack stack, E_BorderN const * const & b,bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
+const Fem2D::Mesh2 *  BuildMesh2(Stack stack, E_BorderN const * const & b,bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
 {
     if(alea) Requiredboundary=1;
     int nbvinter=0;
@@ -788,9 +781,9 @@ const MMesh *  BuildMeshOf(Stack stack, E_BorderN const * const & b,bool justbou
     }
   Gh->NbEquiEdges=0;
   Gh->NbCrackedEdges=0;
-  const MMesh * m=0;
+  const Fem2D::Mesh2 * m=0;
   if (justboundary)
-    m=BamgResult<MMesh>::Of(*Gh);
+    m=bamg2mesh2(*Gh);
   else
   {
       Gh->AfterRead();
@@ -827,7 +820,7 @@ const MMesh *  BuildMeshOf(Stack stack, E_BorderN const * const & b,bool justbou
 
           }
 
-          m=BamgResult<MMesh>::Of(Th,true);
+          m=bamg2mesh2(Th,true);
 
       }
       catch(...)
@@ -999,17 +992,13 @@ void E_BorderN::SavePlot(Stack stack,PlotStream & plot ) const
     mp=mps;
 }
 
-const Fem2D::Mesh2 *  BuildMesh2(Stack stack, E_BorderN const * const & b,bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
-{
-  return BuildMeshOf<Fem2D::Mesh2>(stack,b,justboundary,nbvmax,Requiredboundary,pintern,alea,SplitEdgeWith2Boundary);
-}
 const Fem2D::Mesh2 *  BuildMeshBorder2(Stack stack, E_BorderN const * const & b)
 {
   return BuildMesh2(stack,b,true,0,true);
 }
 
 
-// the same with the generic 2D mesh as result
+// the same with the 2D mesh as result
 const Fem2D::Mesh2 *  buildmeshbamg2( string * const & s, int nbvxin) {
 
   using bamg::Triangles;

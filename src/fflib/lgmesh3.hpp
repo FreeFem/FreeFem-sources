@@ -37,7 +37,7 @@ typedef FEbaseArray<Complex,v_fesL> * pfLcbasearray ;
 typedef pair<pfLcbase,int> pfLc ;
 typedef pair<pfLcbasearray,int> pfLcarray ;
 
-// generic 2D mesh (language type mesh2)
+// 2D mesh (language type mesh)
 typedef FEbase<double,v_fes2d> * pf2rbase ;
 typedef FEbaseArray<double,v_fes2d> * pf2rbasearray ;
 typedef pair<pf2rbase,int> pf2r ;
@@ -79,7 +79,7 @@ inline void Check(bool  v,const char * mess)
  
 
 // ---- language types of a vertex Th(i), an element Th[k] and a boundary element Th.be(e) of a generic mesh
-//      (used by lgmesh3.cpp and by the tools on the generic 2D mesh, lgmesh2tools.cpp)
+//      (used by lgmesh3.cpp and by the tools on the 2D mesh, lgmesh2tools.cpp)
 template<class Mesh> 
 class GlgVertex {
 public:
@@ -188,7 +188,7 @@ class GlgBoundaryElement { public:
 
 };
 
-// ---- kernel tools on the generic 2D mesh shared with the plugins ------------------------------------------
+// ---- kernel tools on the 2D mesh shared with the plugins ------------------------------------------
 // Gibbs renumbering kernel of src/femlib/gibbs.cpp
 int gibbsa_(long *n, long *ptvois, long *vois, long *r, long *m, long *nv, long *nx, long *ny, long *nn,
             long *w1, long *w2, long *pfold, long *pfnew, long *impre, long *nfout);

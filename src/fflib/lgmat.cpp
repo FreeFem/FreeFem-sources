@@ -817,14 +817,8 @@ MatriceMorse<R> * buildInterpolationMatrixT(const FESpaceT1 & Uh,const FESpaceT2
 }
 
 
-// the array of flags of the operators asked to FB: an array of bool for the old 2D finite elements,
-// a set of bits (What_d) for the generic finite elements (mesh2, mesh3, meshS, meshL)
+// the flags of the operators asked to FB: a set of bits (What_d)
 template<class FESpaceV> struct WhatdOfFB {
-  bool w[last_operatortype];
-  WhatdOfFB(int op) { for (int i=0;i<last_operatortype;i++) w[i]=false; w[op]=true; }
-  const bool * operator()() const { return w; }
-};
-template<class MeshV> struct WhatdOfFB< GFESpace<MeshV> > {
   What_d w;
   WhatdOfFB(int op) : w(1 << op) {}
   What_d operator()() const { return w; }
@@ -940,7 +934,7 @@ MatriceMorse<R> * funcBuildInterpolationMatrixT2(const FESpaceT & Uh,const FESpa
             R3 P1(TU(ipmat.P[i]));
             R2 P12(P1.p2());
             if(is_same< Mesh2, Fem2D::Mesh2 >::value) {
-                // bug B7 (segfault when the curve / surface is not in the plane z=0) fixed for the generic 2D mesh only:
+                // 2D mesh, curve / surface not in the plane z=0:
                 // always a valid element (ts=0 gives a wild index in ThV[itV[p]] below), the point is just outside
                 ts=ThV.Find(P12,PV[i],outside,ts0);
                 if(abs(P1.z)>epsP) outside=true;
@@ -1283,8 +1277,8 @@ MatriceMorse<R> *  buildInterpolationMatrixT1(const FESpaceT & Uh,const KN_<doub
 }
 
 
-// generic 2D mesh (mesh2): interpolate(Uh2, xx, yy) is in lgmesh2bamg.cpp (buildInterpolationMatrix2d1); this
-// instance is only needed to compile SetMatrixInterpolationT1 with rows on a mesh2 (interpolate(Uh2, VhL), ...),
+// 2D mesh: interpolate(Uh2, xx, yy) is in lgmesh2bamg.cpp (buildInterpolationMatrix2d1); this
+// instance is only needed to compile SetMatrixInterpolationT1 with rows on a 2D mesh (interpolate(Uh2, VhL), ...),
 // which never takes the branch of the points
 template<>
 MatriceMorse<R> *  buildInterpolationMatrixT1<FESpace2>(const FESpace2 & Uh,const KN_<double> & xx,const KN_<double> & yy ,const KN_<double> & zz,int *data)
@@ -1387,11 +1381,11 @@ AnyType SetMatrixInterpolationLS(Stack stack,Expression emat,Expression einter)
 template<int init>
 AnyType SetMatrixInterpolationSL(Stack stack,Expression emat,Expression einter)
 { return SetMatrixInterpolationT1<pfesS,FESpaceS,pfesL,FESpaceL>(stack,emat,einter,init);}
-// generic 2D mesh (mesh2) with meshL, meshS, mesh3
+// 2D mesh with meshL, meshS, mesh3
 template<class pfesT1,class FESpaceT1,class pfesT2,class FESpaceT2,int init>
 AnyType SetMatrixInterpolationM2(Stack stack,Expression emat,Expression einter)
 { return SetMatrixInterpolationT1<pfesT1,FESpaceT1,pfesT2,FESpaceT2>(stack,emat,einter,init);}
-// interpolate(Uh, Vh) between a fespace on a mesh2 and a fespace on a meshL, meshS or mesh3
+// interpolate(Uh, Vh) between a fespace on a 2D mesh and a fespace on a meshL, meshS or mesh3
 template<class pfesT1,class FESpaceT1,class pfesT2,class FESpaceT2>
 void AddInterpolateMesh2Mixed()
 {

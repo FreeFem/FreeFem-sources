@@ -1065,7 +1065,7 @@ AnyType EigenValueC::E_EV::operator () (Stack stack) const {
   return (long)nconv;
 }
 
-// mesh2: the casts of the arrays of FE functions on a mesh2 (pf2rarray, pf2carray and their base arrays) to the
+// 2D mesh: the casts of the arrays of FE functions (pf2rarray, pf2carray and their base arrays) to the
 // generic FEbaseArrayKn<K>* taken by vector= are registered by the kernel (lgfem.cpp), as for the other meshes
 
 #ifndef DYNM_LOAD

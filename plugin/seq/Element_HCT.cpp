@@ -78,8 +78,7 @@ namespace Fem2D {
   // It is declared with 3 components (u, u_x, u_y) so that the interpolation can use the
   // gradient:  Vh [u, ux, uy] = [f, dx f, dy f];  the components 1 and 2 of the basis functions are the
   // derivatives of the component 0.
-  // The second derivatives of the components 1 and 2 (third derivatives of u) are computed (the element of the
-  // old 2D mesh returned NaN).
+  // The second derivatives of the components 1 and 2 (third derivatives of u) are computed.
   class TypeOfFE_HCT_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
     typedef Mesh2 Mesh;
@@ -89,7 +88,7 @@ namespace Fem2D {
 
     TypeOfFE_HCT_Mesh2( );
     void FBjet(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
-               RNMK_ &val) const;    // the jets, for what the old element does not compute
+               RNMK_ &val) const;    // the jets, for the other derivatives
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
             RNMK_ &val) const;
     void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
@@ -253,12 +252,12 @@ namespace Fem2D {
 
   void TypeOfFE_HCT_Mesh2::FB(const What_d whatdn, const Mesh &Th, const Element &K,
                               const RdHat &P, RNMK_ &val) const {
-    // body of the element of the old 2D mesh, verbatim (same floating-point operations)
-    bool whatd[last_operatortype];    // the operators asked, as the array of the old 2D elements
+    // the order of the floating-point operations below is required for reproducible results
+    bool whatd[last_operatortype];    // the operators asked
     for (int i = 0; i < last_operatortype; ++i) whatd[i] = (whatdn & (1 << i)) != 0;
     val = 0;
-    // second derivatives of the components 1 and 2 (third derivatives of the function), not in the old element;
-    // the ones of the component 0 are overwritten below by the formulas of the old element
+    // second derivatives of the components 1 and 2 (third derivatives of the function);
+    // the ones of the component 0 are overwritten below by their own formulas
     if (whatdn & Fop_D2) FBjet(whatdn & Fop_D2, Th, K, P, val);
 
     typedef double R;
@@ -442,7 +441,7 @@ namespace Fem2D {
       }
     }
 
-    // (the old element puts NAN in the second derivatives of the components 1 and 2: here they come from FBjet)
+    // (the second derivatives of the components 1 and 2 come from FBjet)
     }
 
 

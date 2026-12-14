@@ -26,6 +26,10 @@
  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
+// Drawing tools of the native plot (the window of FreeFem++ without ffglut, and the postscript file ps=):
+// the colour tables (NewSetColorTable), the default iso values (SetDefaultIsoValue), the iso lines and the
+// filled iso bands of a P1 function on a triangle (DrawIsoT, DrawIsoTfill), the legend (PlotValue),
+// DrawCommentaire and DrawMark.
 #include <cmath>
 #include "error.hpp"
 #include <cstdio>

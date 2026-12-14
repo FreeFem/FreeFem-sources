@@ -44,7 +44,7 @@ class vect_generic_v_fes;  // J. Morice : Added in 06/22
 class v_fes3;
 class v_fesS;
 class v_fesL;
-class v_fes2d;    // generic 2D mesh
+class v_fes2d;    // 2D mesh
 
 typedef generic_v_fes *pgenericfes;           // J. Morice : Added in 06/22
 typedef vect_generic_v_fes *pvectgenericfes;  // J. Morice : Added in 06/22
@@ -65,7 +65,7 @@ using Fem2D::Mesh3;
 using Fem2D::MeshL;
 using Fem2D::MeshS;
 
-typedef const Mesh2 *pmesh2;    // generic 2D mesh (language type mesh2)
+typedef const Mesh2 *pmesh2;    // 2D mesh (language type mesh)
 typedef const Mesh3 *pmesh3;
 typedef const MeshS *pmeshS;
 typedef const MeshL *pmeshL;
@@ -233,7 +233,7 @@ class v_fesL : public generic_v_fes {
   int getN(){ return N;}                // Morice : get the number of item of the FESpace
 };
 
-// generic 2D mesh (language type mesh2)
+// 2D mesh (language type mesh)
 class v_fes2d : public generic_v_fes {
  public:
   typedef pfes2d pfes;
@@ -417,7 +417,7 @@ class pfesL_tefk : public v_fesL {
   }
 };
 
-// generic 2D mesh
+// 2D mesh
 class pfes2d_tef : public v_fes2d {
  public:
   const TypeOfFE2d *tef;
@@ -533,7 +533,7 @@ class vect_generic_v_fes {  //: public RefCounter{
           //vect[i] = args[i].RightValue();
           typeFE[i] = args[i].TYPEOFID();
         }
-        else if( atype< pfes2d * >() == args[i].left( ) ){    // fespace on a generic 2D mesh (mesh2): type 8
+        else if( atype< pfes2d * >() == args[i].left( ) ){    // fespace on a 2D mesh: type 2
           pfes2d *tmp = GetAny< pfes2d* > ( args[i].eval(stack)) ;
           vect[i] = *tmp;
           typeFE[i] = args[i].TYPEOFID();
@@ -591,7 +591,7 @@ class vect_generic_v_fes {  //: public RefCounter{
         FESpaceL * pVh =  (FESpaceL*) vect[i]->getpVh();
         if (!pVh || *ppTh != &pVh->Th) pFES->pVh = CountPointer< FESpaceL >(pFES->update( ), true);
       }
-      else if(tt == 8){    // generic 2D mesh (mesh2)
+      else if(tt == 2){    // 2D mesh
         pmesh2* ppTh = (pmesh2 *) vect[i]->getppTh();
         const pfes2d pFES = dynamic_cast<const pfes2d>( vect[i] );
         ffassert(pFES);
@@ -637,7 +637,7 @@ class vect_generic_v_fes {  //: public RefCounter{
         const FESpaceL * PUh =  (FESpaceL*) vect[i]->getpVh();
         result[i] = PUh->NbOfDF;
       }
-      else if(tt == 8){    // generic 2D mesh (mesh2)
+      else if(tt == 2){    // 2D mesh
         const FESpace2 * PUh =  (FESpace2*) vect[i]->getpVh();
         result[i] = PUh->NbOfDF;
       }

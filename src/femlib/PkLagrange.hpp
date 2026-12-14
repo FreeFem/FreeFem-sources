@@ -424,8 +424,8 @@ public:
         for(int i=0; i<this->NbDoF;++i)
           f0[i] =0.;
         if (whatd & Fop_D0) {
-            if(k==1 && d==2 && dHat==2) // edge, generic 2D mesh
-            {   // as the old 2D P0edge (TypeOfFE_ConsEdge): every edge i with l[i] <= the two other l
+            if(k==1 && d==2 && dHat==2) // edge, 2D mesh
+            {   // P0edge in 2D: every edge i with l[i] <= the two other l
                 // (a point on two edges, a vertex, takes the two edges)
                 f0[0] =  double(l[0] <= min(l[1],l[2]) );
                 f0[1] =  double(l[1] <= min(l[0],l[2]) );

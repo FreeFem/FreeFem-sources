@@ -696,7 +696,7 @@ GTypeOfFE< MeshL > &Elm_P3H_L(P3H_L);
     typedef Mesh::RdHat RdHat;
     typedef Mesh::Rd Rd;
 
-    static const int kp = 3;                             // degree (4 subdivisions for the plot, as the old element)
+    static const int kp = 3;                             // degree (4 subdivisions for the plot)
     static const int ndf = (kp + 2) * (kp + 1) / 2;      // 10
     static const int nn[ndf][kp];
     static const int aa[ndf][kp];

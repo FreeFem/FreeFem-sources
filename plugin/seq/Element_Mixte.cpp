@@ -310,7 +310,7 @@ namespace Fem2D {
         }
       }
 
-      // second derivatives (missing in the element of the old 2D mesh): lambda and phi are affine
+      // second derivatives: lambda and phi are affine
       if (whatd & Fop_dxx) {
         for (int df = 0; df < 8; ++df) {
           R2 fd(0., 0.);
@@ -358,7 +358,7 @@ namespace Fem2D {
   static AddNewFE Reg_RT1Ortho("RT1Ortho", &RT1Ortho_Mesh2);    // the name RT1Ortho and its 2D element
 
   // RT2 and RT2Ortho on a 2D mesh (triangles)
-  // The second derivatives (missing in the element of the old 2D mesh) are computed.
+  // The second derivatives are computed.
   // quadrature formulas, built before the GTypeOfFE base class
   struct InitRT2Mesh2 {
     const QuadratureFormular1d QFE;            // on an edge: 3 Gauss points
@@ -487,7 +487,7 @@ namespace Fem2D {
     }
 
     void FBjet(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
-               RNMK_ &val) const;    // the jets, for what the old element does not compute
+               RNMK_ &val) const;    // the jets, for the other derivatives
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const;
   };
 
@@ -625,8 +625,8 @@ namespace Fem2D {
 
   void TypeOfFE_RT2_Mesh2::FB(const What_d whatdn, const Mesh &Th, const Element &K, const RdHat &Phat,
                               RNMK_ &val) const {
-    // body of the element of the old 2D mesh, verbatim (same floating-point operations)
-    bool whatd[last_operatortype];    // the operators asked, as the array of the old 2D elements
+    // the order of the floating-point operations below is required for reproducible results
+    bool whatd[last_operatortype];    // the operators asked
     for (int i = 0; i < last_operatortype; ++i) whatd[i] = (whatdn & (1 << i)) != 0;
 
     R2 X = K(Phat);
@@ -775,7 +775,7 @@ namespace Fem2D {
       }
 
       if (whatd[op_dxx] || whatd[op_dyy] || whatd[op_dxy]) {
-        FBjet(whatdn & Fop_D2, Th, K, Phat, val);    // not in the old element
+        FBjet(whatdn & Fop_D2, Th, K, Phat, val);    // second derivatives
       }
     }
     }
@@ -925,7 +925,7 @@ namespace Fem2D {
   static AddNewFE Reg_BDM1Ortho("BDM1Ortho", &BDM1Ortho_Mesh2);    // the name BDM1Ortho and its 2D element
 
   // BDM2 and BDM2Ortho on a 2D mesh (triangles)
-  // The second derivatives (missing in the element of the old 2D mesh: ffassert(0)) are computed.
+  // The second derivatives are computed.
   class TypeOfFE_BDM2_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
     typedef Mesh2 Mesh;
@@ -1026,7 +1026,7 @@ namespace Fem2D {
     }
 
     void FBjet(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
-               RNMK_ &val) const;    // the jets, for what the old element does not compute
+               RNMK_ &val) const;    // the jets, for the other derivatives
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const;
   };
 
@@ -1133,8 +1133,8 @@ namespace Fem2D {
 
   void TypeOfFE_BDM2_Mesh2::FB(const What_d whatdn, const Mesh &Th, const Element &K, const RdHat &PHat,
                                RNMK_ &val) const {
-    // body of the element of the old 2D mesh, verbatim (same floating-point operations)
-    bool whatd[last_operatortype];    // the operators asked, as the array of the old 2D elements
+    // the order of the floating-point operations below is required for reproducible results
+    bool whatd[last_operatortype];    // the operators asked
     for (int i = 0; i < last_operatortype; ++i) whatd[i] = (whatdn & (1 << i)) != 0;
 
   R2 X = K(PHat);
@@ -1243,7 +1243,7 @@ namespace Fem2D {
     }
     if ( whatd[op_dxx] || whatd[op_dyy] || whatd[op_dxy]) {
           R2 fbxx[12],fbyy[12],fbxy[12];// Dx, Dy of f
-          { FBjet(whatdn & Fop_D2, Th, K, PHat, val); return; }    // not in the old element
+          { FBjet(whatdn & Fop_D2, Th, K, PHat, val); return; }    // second derivatives
           if (whatd[op_dyy]) {
               for( int df =0; df <12; ++df)
               {
@@ -1524,8 +1524,8 @@ namespace Fem2D {
 
   void TypeOfFE_TDNNS1_Mesh2::FB(const What_d whatdn, const Mesh &Th, const Element &K, const RdHat &PHat,
                                  RNMK_ &val) const {
-    // body of the element of the old 2D mesh, verbatim (same floating-point operations)
-    bool whatd[last_operatortype];    // the operators asked, as the array of the old 2D elements
+    // the order of the floating-point operations below is required for reproducible results
+    bool whatd[last_operatortype];    // the operators asked
     for (int i = 0; i < last_operatortype; ++i) whatd[i] = (whatdn & (1 << i)) != 0;
 
     typedef double R;

@@ -126,7 +126,7 @@ namespace Fem2D {
       return d;
     }
 
-    // 1 subdivision for the plot as the old 2D element; the interpolation does not depend on the triangle
+    // 1 subdivision for the plot; the interpolation does not depend on the triangle
     TypeOfFE_P1bl_Mesh2( ) : GTypeOfFE< Mesh2 >(dfon( ), 1, 1, true, false) {
       const R2 Pt[] = {R2(0, 0), R2(1, 0), R2(0, 1), R2(1. / 3., 1. / 3.)};
       ffassert(this->NbDoF == 4);
