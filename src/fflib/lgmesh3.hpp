@@ -115,7 +115,7 @@ typedef typename Mesh::Element Element;
 	    long kk=pTh->ElementAdj(ko=(*pTh)(k),ee=e);
            // cout << "Adj ::: "<< kk << " " << ee <<endl;
             if(! (ee>=0 && kk >= 0 )) return  GlgElement<Mesh>(pTh,ko);// return same ..
-	    else { e=ee; // the number of the face in the adjacent element is returned in e (as for the 2D mesh)
+	    else { if(std::is_same<Mesh,Mesh2>::value) e=ee; // 2D mesh only: the edge in the adjacent triangle is returned in e
 	      return  GlgElement<Mesh>(pTh,kk);}}
     }; 
     

@@ -490,16 +490,22 @@ Mesh2::FindData::FindData(const Mesh2 & TTh)
     Px.x = Max(Px.x, Q.x);
     Px.y = Max(Px.y, Q.y);
   }
+  // only the vertices of a triangle: a vertex of no triangle (allowed in a Mesh2) gives no starting triangle
+  bool allused = true;
+  for (int i = 0; i < nv; i++)
+    if (contening[i] < 0) allused = false;
   std::map<const Mesh2 *, FindBox>::const_iterator ib = FindBoxes().find(&Th);
   if (ib == FindBoxes().end())
-    quadtree = new FQuadTree(v, Pn, Px, nv);
+    quadtree = new FQuadTree(v, Pn, Px, allused ? nv : 0);
   else {    // the box given by the tool which built the mesh
     quadtree = new FQuadTree();
     quadtree->cMin = ib->second.cMin;
     quadtree->cMax = ib->second.cMax;
     quadtree->coef = ib->second.coef;
-    for (int i = 0; i < nv; i++) quadtree->Add(v[i]);
   }
+  if (ib != FindBoxes().end() || !allused)
+    for (int i = 0; i < nv; i++)
+      if (contening[i] >= 0) quadtree->Add(v[i]);
 }
 
 Mesh2::FindData::~FindData()
@@ -631,6 +637,10 @@ Mesh2::~Mesh2()
 
 const Mesh2::Element * Mesh2::Find(R2 P, R2 & Phat, bool & outside, const Element * tstart) const
 {
+  if (nt == 0) {    // no triangle: the point is outside
+    outside = true;
+    return 0;
+  }
   if (!finddata) finddata = new FindData(*this);
   FindData & fd = *finddata;
   const Element *triangles = elements;

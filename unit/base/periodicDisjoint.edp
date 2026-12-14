@@ -1,0 +1,14 @@
+// periodic conditions between disjoint boundaries sharing an abscissa
+include "test.idp"
+
+cout << functionDEFINITION << "periodic on disjoint boundaries" << endl;
+
+mesh A = square(2, 2);
+mesh B = square(2, 2, [x + 2, y + 1]);
+mesh Th = A + B;
+fespace Vh(Th, P1, periodic=[[2, y], [4, y]]);
+test(Vh.ndof == 12);
+verbosity = 51; // the messages of the matching
+fespace Wh(A, P1, periodic=[[2, y], [4, y]]);
+verbosity = 0;
+test(Wh.ndof == 6);

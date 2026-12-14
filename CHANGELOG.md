@@ -66,6 +66,11 @@ All notable changes to this project will be documented in this file.
   curve or surface out of the plane z=0 (B7); `vtkload*(…, fields=)` on binary files (B38); `gmshload*` on MSH 4
   files ends with a message (B54); `plot`: `aspectratio=` in file outputs (B73), `varrow=` no longer changes the
   number of isovalues (B74), heap overflows with empty `viso=`/`varrow=`, `nbiso=0`, `nbarrow=0` (B75)
+- `solve` / `problem` with several unknowns in the same space (`[u, v]` in `Vh`): the product space keeps the periodic
+  conditions of the space and the right number of dof per node for a discontinuous space (singular matrix with
+  `P1dc`); also in 3D
+- `uniqueBE`: 1 on the boundary and on one side only of the internal edges / faces, for all the mesh types (it was 0
+  on the boundary and 1 on both sides in 3D, on surfaces and on curves)
 
 ## [4.17]
 

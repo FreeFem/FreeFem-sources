@@ -714,14 +714,9 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
 
   Real8 err = arg(2, stack, 0.01);                // coef in the metric
   Real8 errg = arg(3, stack, Min(0.01, err));
-  // nbvx (arg 4) is not used: the maximal number of vertices is computed from the metric (below)
-  static bool nbvxmessage = false;    // this message is printed once
-  if (nargs[4] && verbosity && mpirank == 0 && !nbvxmessage) {
-    nbvxmessage = true;
-    cout << " -- adaptmesh: the parameter nbvx is not used any more, the number of vertices is computed "
-            "automatically from the metric" << endl;
-  }
-  long nbsx = 9000L;
+  // nbvx (arg 4): the maximal number of vertices if given; else it is computed from the metric (below)
+  const long nbvxgiven = nargs[4] ? Max(100L, arg(4, stack, 9000L)) : 0L;
+  long nbsx = nbvxgiven ? nbvxgiven : 9000L;
   long nbsmooth = arg(5, stack, 3L);
   long nbjacobi = arg(6, stack, 0L);    // if increased will be more smooth
   const Real8 raison = arg(7, stack, 1.8);
@@ -860,7 +855,9 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
   Triangles *nTh = 0;
 
   if (!nomeshgeneration) {
-    {
+    if (nbvxgiven)
+      nTh = new Triangles(nbsx, Th, KeepBackVertices);    // Adaption is here, at most nbvx vertices
+    else {
       // the maximal number of vertices from the metric (no nbvx), as in the kernel adaptmesh
       double areaM = 0., lenM = 0.;
       for (Int4 it = 0; it < Th.nbt; it++)
@@ -880,7 +877,7 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
       if (verbosity > 2)
         cout << "  -- adaptmesh: the metric asks about " << (long)nvM << " vertices, nbvx = " << nbsx << endl;
     }
-    for (int iter = 0;; iter++) {
+    for (int iter = 0; !nbvxgiven; iter++) {
       try {
         nTh = new Triangles(nbsx, Th, KeepBackVertices);    // Adaption is here
       } catch (ErrorMesh &e) {

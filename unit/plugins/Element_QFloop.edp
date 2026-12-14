@@ -1,0 +1,13 @@
+// FiniteElement2d declared many times: one element by quadrature formula
+load "Element_QF"
+include "test.idp"
+
+cout << functionDEFINITION << "FiniteElement2d in a loop" << endl;
+
+mesh Th = square(4, 4);
+for (int i = 0; i < 100; ++i) {
+  FiniteElement2d R(qf5pT);
+  fespace Vh(Th, R);
+  Vh u = 1;
+  test(abs(int2d(Th)(u) - 1) < HWERROR);
+}

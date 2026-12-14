@@ -420,9 +420,8 @@ public:
         double l[d+1];
         PHat.toBary(l);
         // l = 0 en i/k , 1 en ii/k  => monome : ( k*l - i )/( ii-i) ok..
+        val = 0.; // the derivatives of a piecewise constant function are 0
         RN_ f0(val('.',0,op_id));
-        for(int i=0; i<this->NbDoF;++i)
-          f0[i] =0.;
         if (whatd & Fop_D0) {
             if(k==1 && d==2 && dHat==2) // edge, 2D mesh
             {   // P0edge in 2D: every edge i with l[i] <= the two other l

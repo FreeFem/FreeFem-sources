@@ -849,9 +849,9 @@ KN< long > *CloseTo(Stack stack, double const &eps, Mesh2 const *const &pTh, KNM
     cout << " CloseTo (border): Th.nv " << Th.nv << " " << nv<< " "<< b.sum()  << "/ " << Pmin << " " << Pmax << endl;
   }
 
-  Tools::QuadTree *quadtree = Tools::newQuadTree(Th, Pmin, Pmax, nv);    // put all the old vertices in the quadtree
+  Tools::QuadTree *quadtree = Tools::newQuadTree(Th, Pmin, Pmax, 0);    // empty quadtree on the box of the mesh
 
-  // copy of the old vertices
+  // the vertices of the boundary only
   for (int i = 0; i < Th.nv; i++) {
     if (b[i]) {
       cout << i << " " << Th.vertices[i] << endl;
@@ -863,10 +863,9 @@ KN< long > *CloseTo(Stack stack, double const &eps, Mesh2 const *const &pTh, KNM
   int kk=0;
   for (int j = 0; j < np; ++j) {
     R2 P(Q(j, 0), Q(j, 1));
-    Tools::V *pV = quadtree->ToClose(P, eps);
+    Tools::V *pV = quadtree->ToClose(P, eps, true);    // the nearest vertex at a distance < eps
     if (pV) {
       kk++;
-      pV = Tools::nearest(*quadtree, P);
       long k = Th(pV);
       if (inv) {
         (*pr)[k] = j;

@@ -1797,13 +1797,13 @@ Mesh2 *VTK_Load(const string &filename, bool bigEndian, KN<KN<double> >* pfields
   fclose(fp);
 
   // 2D Versions
-  Tools::T *tff;
+  Tools::T *tff = nullptr;    // no array without triangles or line cells (the mesh deletes the arrays)
   if (nt > 0) {
     tff = new Tools::T[nt];
   }
 
   Tools::T *ttff = tff;
-  Tools::B *bff;
+  Tools::B *bff = nullptr;
   if (nbe > 0) {
     bff = new Tools::B[nbe];
   }

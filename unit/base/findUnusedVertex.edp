@@ -1,0 +1,10 @@
+// point location in a mesh with a vertex of no triangle
+include "test.idp"
+
+cout << functionDEFINITION << "Find with an unused vertex" << endl;
+
+real[int, int] X = [[0., 0., 1.], [1., 0., 1.], [0., 1., 1.], [.33, .33, 0.]];
+int[int, int] T = [[0, 1, 2, 2]], B = [[0, 1, 1], [1, 2, 2], [2, 0, 3]];
+mesh Th = buildmesh(4, 1, 3, X, T, B);
+test(Th(.33, .33).region == 2);
+test(Th(.1, .1).region == 2);

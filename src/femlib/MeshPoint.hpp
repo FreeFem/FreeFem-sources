@@ -116,7 +116,7 @@ class MeshPointBase { public:
      t=(*Th2)(T2);
      throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
      N.x=NN.x; N.y=NN.y; N.z=0;
-     Nt=R3(0.,0.,1.);
+     Nt=R3(0.,0.,-1.);
      VF=0;
      d=2;
      dHat=2;
@@ -134,7 +134,7 @@ class MeshPointBase { public:
      t=(*Th2)(T2);
      throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
      N.x=NN.x; N.y=NN.y; N.z=0;
-     Nt=R3(0.,0.,1.);
+     Nt=R3(0.,0.,-1.);
      VF=VFF;
      d=2;
      dHat=2;
@@ -150,7 +150,7 @@ class MeshPointBase { public:
      t=(*Th2)(T2);
      v=f=e=-1;
      N=R3();
-     Nt=R3(0.,0.,1.);
+     Nt=R3(0.,0.,-1.);
      VF=0;
      d=2;
      dHat=2;
@@ -163,7 +163,7 @@ class MeshPointBase { public:
      Th2=&K.Vh.Th;
      region = T2->lab;
      v=f=e=-1;
-     Nt=R3(0.,0.,1.);
+     Nt=R3(0.,0.,-1.);
      N=R3();
      VF=0;
      t=(*Th2)(T2);
@@ -200,7 +200,7 @@ class MeshPointBase { public:
      VF=0;
      d=2;
      dHat=2;
-     Nt=R3(0.,0.,1.);
+     Nt=R3(0.,0.,-1.);
      N=R3();
    }
   void setP(const Mesh2 * pTh,int tt,int ss)

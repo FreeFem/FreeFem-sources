@@ -1,0 +1,22 @@
+// uniqueBE: 1 on the boundary, and on one side only of the internal edges / faces
+load "msh3"
+include "test.idp"
+
+cout << functionDEFINITION << "uniqueBE" << endl;
+
+{ // 2D: perimeter 4, one diagonal sqrt(2)
+  mesh Th = square(1, 1);
+  test(abs(int1d(Th)(uniqueBE) - 4) < HWERROR);
+  test(abs(intalledges(Th)(uniqueBE) - (4 + sqrt(2.))) < HWERROR);
+}
+{ // surface mesh
+  meshS Th = square3(1, 1);
+  test(abs(int1d(Th)(uniqueBE) - 4) < HWERROR);
+  test(abs(intalledges(Th)(uniqueBE) - (4 + sqrt(2.))) < HWERROR);
+}
+{ // 3D: each face counted once
+  mesh3 Th = cube(1, 1, 1);
+  real all = intallfaces(Th)(1.), bnd = int2d(Th)(1.);
+  test(abs(int2d(Th)(uniqueBE) - 6) < HWERROR);
+  test(abs(intallfaces(Th)(uniqueBE) - (bnd + (all - bnd)/2)) < HWERROR);
+}

@@ -618,16 +618,17 @@ public:
         return n;
     }
     double uniqueBE(int k,int j) const // add to have  unique BE
-    { int kk0=nea*k+j,kk= TheAdjacencesLink[kk0],kkm=kk0;
+    { // 1 on a boundary item, and on the shared items for one of the elements only (the smallest k*nea+j)
+      int kk0=nea*k+j,kk= TheAdjacencesLink[kk0],kkm=kk0;
           int n =1;
           // add case of no manifold Juin 2021 FH..  value >2
           while ( kk!=kk0 && kk >=0)
-          {   kk = TheAdjacencesLink[kk];
-              kkm = min(kk,kkm);
+          {   kkm = min(kk,kkm);
+              kk = TheAdjacencesLink[kk];
               n++;
               ffassert(n<1000); // remove loop !!!!
           }
-          return kk0==kk;
+          return kk0==kkm;
       }
 
   int ElementAdj(int k,int &j) const  {

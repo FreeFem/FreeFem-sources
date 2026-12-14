@@ -166,7 +166,8 @@ bool BuildPeriodic3(
 	      int indfe=0;
 	      for (int ip=0, k=0;ip<n;ip++,k+=dhat2)
 		{
-		    map<pair<int,int>,int> m;
+		    map<pair<int,int>,int> m; // abscissa -> index in cand
+		    vector<vector<int> > cand; // the vertices of label1 at one abscissa (several for disjoint boundaries)
 		    const int kkx1=1,kky1=2,kkx2=dhat1+1,kky2=dhat1+2;
 		    int label1=lab1[ip],label2=lab2[ip];
 		    int n1=nlk1[ip],n2=nlk2[ip];
@@ -264,12 +265,17 @@ bool BuildPeriodic3(
 				  {
 				      if (verbosity >50)
 					  cout << kv << " " << xx << " " << yy << " ->   " << ij << " :: " << ie << endl;
-				      im=m.insert(pair<pair<int,int>,int>(ij,kv)).first;
+				      im=m.insert(pair<pair<int,int>,int>(ij,(int) cand.size())).first;
+				      cand.push_back(vector<int>(1,kv));
 				  }
 				else {
-				    if(im->second != kv)
-					cout << kv << " ==  " << im->second << " " << xx << " " << yy << " ->   " << ij << " == " << im->first << endl;
-				    ffassert( im->second == kv);
+				    vector<int> & c=cand[im->second];
+				    if(std::find(c.begin(),c.end(),kv)==c.end())
+				      { // another vertex at the same abscissa: the border element is found by all its vertices
+					  if (verbosity >50)
+					      cout << kv << " ==  " << c[0] << " " << xx << " " << yy << " ->   " << ij << " == " << im->first << endl;
+					  c.push_back(kv);
+				      }
 				}
 				
 			    }                                
@@ -283,11 +289,15 @@ bool BuildPeriodic3(
 			  assert (e.lab==label2);
 			{
 			    if (verbosity >50)
-				cout << ie2 << " : " <<Th(e[0]) << " " << Th(e[1]) << " " << Th(e[2]) << ":: ";
+			      {
+				cout << ie2 << " :";
+				for(int ee=0;ee<BE::nv;++ee) cout << " " << Th(e[ee]);
+				cout << ":: ";
+			      }
 			    R2 P[BE::nv];
 			    pair<int,int> I[BE::nv];
 			    map<pair<int,int>,int>::iterator im;
-			    int i2to1[BE::nv];
+			    int i2to1[BE::nv], ic[BE::nv];
 			    if(mesh2d && verbosity > 5)
 			      { // message printed before the search of the two vertices
 				  double ss[2]={0.,0.};
@@ -318,13 +328,25 @@ bool BuildPeriodic3(
 					cout << " vertex : " << Th(e[ee]) << " " <<e[ee]<< "  Abscisses: s = "<< P[ee]   << "  " <<  I[ee] << endl; 
 					ExecError("periodic: Sorry one vertex of face is losted "); 
 				    }
-				  i2to1[ee] = im->second;
+				  ic[ee] = im->second;
 				  
 			      }
 			    
-			    //int ie1=-1;
+			    // the border element of label1 with one vertex of each abscissa (one choice if the
+			    // abscissas are not shared by several vertices)
+			    HTiterator ht=0;
+			    int sel[BE::nv];
+			    for(int ee=0;ee<BE::nv;++ee) sel[ee]=0;
+			    while(1)
+			      {
+				  for(int ee=0;ee<BE::nv;++ee) i2to1[ee]=cand[ic[ee]][sel[ee]];
+				  ht=table1.find(SortArray<int,BE::nv>(i2to1));
+				  if(ht) break;
+				  int ee=0; // next choice
+				  while(ee<BE::nv && ++sel[ee]==(int) cand[ic[ee]].size()) sel[ee++]=0;
+				  if(ee==BE::nv) break;
+			      }
 			    SortArray<int,BE::nv> sf(i2to1);
-			    HTiterator ht=table1.find(sf);
 			    if( ! ht ) {
 				err++;
 				cerr << " missing Border element : " << ie2 << " " << sf <<  endl;

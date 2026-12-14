@@ -1,0 +1,10 @@
+// adaptmesh: nbvx is the maximal number of vertices
+include "test.idp"
+
+cout << functionDEFINITION << "adaptmesh nbvx" << endl;
+
+mesh Th = square(5, 5);
+mesh Ta = adaptmesh(Th, 0.04, IsMetric=1, nbvx=200);
+test(Ta.nv <= 200);
+mesh Tb = adaptmesh(Th, 0.04, IsMetric=1);
+test(Tb.nv > 200);

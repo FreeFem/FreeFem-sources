@@ -35,6 +35,13 @@ struct RawMesh2 {
 
 static Mesh2 *BuildMesh2(const RawMesh2 &M) {
   int nv = M.v.size( ), nt = M.t.size( ), nbe = M.b.size( );
+  for (int k = 0; k < nt; ++k) {    // a script error (not an abort) for a triangle with a negative area
+    const RawVertex2 &A = M.v[M.t[k].v[0]], &B = M.v[M.t[k].v[1]], &C = M.v[M.t[k].v[2]];
+    if ((B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x) <= 0) {
+      cerr << " triangle " << k << ": " << M.t[k].v[0] << " " << M.t[k].v[1] << " " << M.t[k].v[2] << endl;
+      ExecError("mesh: a triangle has a negative or zero area (clockwise vertices)");
+    }
+  }
   Vertex2 *v = new Vertex2[nv];
   Triangle2 *t = new Triangle2[nt];
   BoundaryEdge2 *b = new BoundaryEdge2[nbe];
@@ -612,10 +619,11 @@ basicAC_F0::name_and_type Op_trunc_mesh2d::Op::name_param[Op_trunc_mesh2d::Op::n
 
 // the labels of the boundary edges (flab) and the regions (freg) of the mesh M (= BuildMesh2(R)) are computed as the
 // trunc of the 2D mesh does (the expressions are evaluated at the middle of the edge / at the barycentre, on the
-// new mesh) and stored in R and in the mesh; mape / mapt are the changes of labels / regions seen by the expressions
+// new mesh) and stored in R and in the mesh; mape / mapt are the changes of labels / regions seen by the expressions,
+// and the new labels / regions without expression
 static bool SetLabelsByExpr(Stack stack, RawMesh2 &R, Mesh2 &Th, const map< int, int > &mape, const map< int, int > &mapt,
                             Expression flab, Expression freg) {
-  if (!flab && !freg) return false;
+  if (!flab && !freg && mape.empty( ) && mapt.empty( )) return false;
   MeshPoint *mp = MeshPointStack(stack), mps = *mp;
   R2 PtHat(1. / 3, 1. / 3.);
   for (int i = 0; i < Th.nt; i++) {
@@ -623,7 +631,8 @@ static bool SetLabelsByExpr(Stack stack, RawMesh2 &R, Mesh2 &Th, const map< int,
     if (freg) {
       mp->set(Th, Th[i](PtHat), PtHat, Th[i], lab);
       R.t[i].lab = Th.t(i).lab = GetAny< long >((*freg)(stack));
-    }
+    } else
+      R.t[i].lab = Th.t(i).lab = lab;
   }
   for (int i = 0; i < Th.nbe; i++) {
     int ke, k = Th.BoundaryElement(i, ke);
@@ -637,7 +646,8 @@ static bool SetLabelsByExpr(Stack stack, RawMesh2 &R, Mesh2 &Th, const map< int,
       R2 Pt(PA * sa + PB * sb);
       mp->set(Th, K(Pt), Pt, K, l1, R2(E.y, -E.x) / le, ke);
       R.b[i].lab = Th.borderelements[i].lab = GetAny< long >((*flab)(stack));
-    }
+    } else
+      R.b[i].lab = Th.borderelements[i].lab = l1;
   }
   *mp = mps;
   return true;
@@ -697,7 +707,7 @@ AnyType Op_trunc_mesh2d::Op::operator( )(Stack stack) const {
   bool renumbered = renum && R.v.size( ) && RenumMesh2(R);
   Mesh2 *pmsh = BuildMesh2(R);
   if (!renumbered) SetFindBoxOfSplit(*pmsh, Th);    // after a renumbering the quadtree is on the new mesh
-  if ((flab || freg) && pmsh->nt) {
+  if ((flab || freg || nre.N( ) || nrt.N( )) && pmsh->nt) {
     ffassert(nre.N( ) % 2 == 0 && nrt.N( ) % 2 == 0);
     map< int, int > mape, mapt;
     for (int i = 0; i < nre.N( ); i += 2) mape[nre[i]] = nre[i + 1];
@@ -1830,6 +1840,25 @@ const Mesh2 *BuildMeshArray2(long nv, long nt, long nbe, const KNM_< double > &x
   ffassert(xyl.N( ) >= nv && xyl.M( ) >= 3);
   ffassert(nut.N( ) >= nt && nut.M( ) >= 4);
   ffassert(nube.N( ) >= nbe && nube.M( ) >= 3);
+  if (nt == 0) {    // no triangle: the Delaunay triangulation of the vertices inside the boundary
+    RawMesh2 M;
+    M.v.resize(nv);
+    M.b.resize(nbe);
+    for (int i = 0; i < nv; ++i) {
+      M.v[i].x = xyl(i, 0);
+      M.v[i].y = xyl(i, 1);
+      M.v[i].lab = xyl(i, 2);
+    }
+    for (int i = 0; i < nbe; ++i) {
+      M.b[i].v[0] = nube(i, 0);
+      M.b[i].v[1] = nube(i, 1);
+      M.b[i].lab = nube(i, 2);
+    }
+    BuildEmptyTriangles(M, true);
+    Mesh2 *pth = BuildMesh2(M);
+    if (verbosity) cout << "  -- BuildMesh " << pth << " " << nv << " " << pth->nt << " " << nbe << endl;
+    return pth;
+  }
   Vertex2 *v = new Vertex2[nv];
   Triangle2 *t = new Triangle2[nt];
   BoundaryEdge2 *b = new BoundaryEdge2[nbe];

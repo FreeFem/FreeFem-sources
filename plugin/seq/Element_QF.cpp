@@ -265,12 +265,34 @@ namespace Fem2D {
     }
   };
 }    // namespace Fem2D
-// FiniteElement2d fe(qf);   an element of the 2D mesh built at run time (never deleted: a fespace can still
-// use it after the end of the FiniteElement2d variable)
+// FiniteElement2d fe(qf);   an element of the 2D mesh built at run time: one element by quadrature formula (same
+// points and weights), shared by the FiniteElement2d variables and kept until the end (a fespace can still use it
+// after the end of the variable), then deleted
+typedef std::map< std::vector< double >, Fem2D::TypeOfFE2d * > QFElements2d;
+static QFElements2d &TheQFElements2d( ) {
+  static QFElements2d m;
+  return m;
+}
+static void FreeQFElements2d( ) {
+  QFElements2d &m = TheQFElements2d( );
+  for (QFElements2d::iterator i = m.begin( ); i != m.end( ); ++i) delete i->second;
+  m.clear( );
+}
 Fem2D::TypeOfFE2d **EFQF2(Fem2D::TypeOfFE2d **ppef, const GQuadratureFormular< R2 > *qf) {
-  Fem2D::TypeOfFE2d *FEqf = new Fem2D::TypeOfFE_QF_Mesh2(*qf);
-
-  *ppef = FEqf;
+  std::vector< double > key;
+  key.push_back(qf->n);
+  for (int i = 0; i < qf->n; ++i) {
+    key.push_back((*qf)[i].x);
+    key.push_back((*qf)[i].y);
+    key.push_back((*qf)[i].a);
+  }
+  QFElements2d &m = TheQFElements2d( );
+  QFElements2d::iterator i = m.find(key);
+  if (i == m.end( )) {
+    if (m.empty( )) ff_atend(FreeQFElements2d);
+    i = m.insert(std::make_pair(key, (Fem2D::TypeOfFE2d *)new Fem2D::TypeOfFE_QF_Mesh2(*qf))).first;
+  }
+  *ppef = i->second;
   return ppef;
 }
 

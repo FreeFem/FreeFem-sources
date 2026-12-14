@@ -1,0 +1,11 @@
+// ClosePoints(eps, Th, Q): the nearest boundary vertex at a distance < eps
+load "ClosePoints"
+include "test.idp"
+
+cout << functionDEFINITION << "ClosePoints nearest" << endl;
+
+mesh Th = square(2, 2);
+real[int, int] Q = [[0.84, 0.39]];
+int[int] I = ClosePoints(0.2, Th, Q);
+test(abs(Th(I[0]).x - 1) < HWERROR);
+test(abs(Th(I[0]).y - 0.5) < HWERROR);

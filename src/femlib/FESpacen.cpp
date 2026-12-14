@@ -796,22 +796,48 @@ DataFENodeDF BuildDFNumberingFE(const Mesh2 & Th,const GTypeOfFE<Mesh2> & tfe,in
     return BuildDFNumberingMesh2(Th,ndfon,nbequibe,equibe,gibbs);
 }
 
+// The numbering of the product of kk copies of a space: the nodes of the space (its numbering, with its periodic
+// classes and its renumbering), with kk times the dof of each node.
+static DataFENodeDF ProductDFNumbering(const DataFENodeDF & Vh,int kk)
+{
+    int ndfon[NbTypeItemElement];
+    for(int i=0;i<NbTypeItemElement;++i) ndfon[i]=kk*Vh.ndfon[i];
+    const int nbne=Vh.MaxNbNodePerElement, nn=Vh.NbOfNodes;
+    int *p=nullptr, *pp=nullptr;
+    if(Vh.NodesOfElement)
+    {
+        const int lne=Vh.NbOfElements*nbne;
+        p=new int[lne];
+        for(int j=0;j<lne;++j) p[j]=Vh.NodesOfElement[j];
+    }
+    if(Vh.FirstDfOfNodeData)
+    {
+        pp=new int[nn+1];
+        for(int j=0;j<=nn;++j) pp[j]=kk*Vh.FirstDfOfNodeData[j];
+    }
+    ffassert(!Vh.FirstNodeOfElement); // not used by the generic spaces
+    return DataFENodeDF(ndfon,Vh.NbOfElements,nn,kk*Vh.NbOfDF,p,pp,nbne,kk*Vh.MaxNbDFPerElement);
+}
+
 template<class MMesh> 
      GFESpace<MMesh>::GFESpace(const GFESpace & Vh,int kk,int nbequibe,int *equibe)
      :
      GFESpacePtrTFE<MMesh>(new GTypeOfFESum<MMesh>(Vh,kk)),
-     DataFENodeDF(BuildDFNumberingFE(Vh.Th,*this->ptrTFE,nbequibe,equibe,true)),
+     DataFENodeDF(ProductDFNumbering(Vh,kk)),
      Th(Vh.Th),
      TFE(1,0,this->ptrTFE), 
      cmesh(Th),
      N(TFE[0]->N),
-     Nproduit(kk),
+     Nproduit(FirstDfOfNodeData ? 1 : MaxNbDFPerNode),
      nb_sub_fem(TFE[0]->nb_sub_fem),
      dim_which_sub_fem(TFE[0]->dim_which_sub_fem),
      maxNbPtforInterpolation(TFE[0]->NbPtforInterpolation),
      maxNbcoefforInterpolation(TFE[0]->NbcoefforInterpolation)
      
      {
+         // the periodic classes are those of Vh (nbequibe, equibe are not used)
+         ffassert(this->ptrTFE->ndfonVertex==ndfon[0] && this->ptrTFE->ndfonEdge==ndfon[1]
+                  && this->ptrTFE->ndfonFace==ndfon[2] && this->ptrTFE->ndfonVolume==ndfon[3]);
      }
     
 template<class MMesh> 
