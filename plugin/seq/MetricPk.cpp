@@ -39,6 +39,7 @@ using namespace Fem2D;
 #include "TensorK.hpp"
 // the main class
 
+template< class MMesh2 >
 class MetricPk : public E_F0mps {
  public:
   static basicAC_F0::name_and_type name_param[];
@@ -51,7 +52,7 @@ class MetricPk : public E_F0mps {
 
   MetricPk(const basicAC_F0 &args) {
     args.SetNameParam(n_name_param, name_param, nargs);    // les arguments nommes
-    expTh = to< pmesh >(args[0]);                          // a the expression to get the mesh
+    expTh = to< const MMesh2 * >(args[0]);                          // a the expression to get the mesh
     expu = to< double >(args[1]);                          // a the expression to get the mesh
   }
 
@@ -74,16 +75,17 @@ class MetricPk : public E_F0mps {
   ~MetricPk( ) {}
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< pmesh >( ), atype< double >( ));
+    return ArrayOfaType(atype< const MMesh2 * >( ), atype< double >( ));
     ;
   }
 
-  static E_F0 *f(const basicAC_F0 &args) { return new MetricPk(args); }
+  static E_F0 *f(const basicAC_F0 &args) { return new MetricPk< MMesh2 >(args); }
 
   AnyType operator( )(Stack s) const;    // la vraie fonction qui fait faire le boulot
 };
 
-basicAC_F0::name_and_type MetricPk::name_param[MetricPk::n_name_param] = {
+template< class MMesh2 >
+basicAC_F0::name_and_type MetricPk< MMesh2 >::name_param[MetricPk::n_name_param] = {
   {"kDeg", &typeid(long)},
   {"rDeg", &typeid(long)},
   {"iterJacobiDeriv", &typeid(long)},
@@ -94,7 +96,8 @@ basicAC_F0::name_and_type MetricPk::name_param[MetricPk::n_name_param] = {
   {"TriangulationType", &typeid(long)},
   {"MetricType", &typeid(long)},
   {"pExp", &typeid(double)}};
-AnyType MetricPk::operator( )(Stack stack) const {
+template< class MMesh2 >
+AnyType MetricPk< MMesh2 >::operator( )(Stack stack) const {
   /************* r�cup�ration des arguments ****************/
 
   const long k_deg =
@@ -128,9 +131,9 @@ AnyType MetricPk::operator( )(Stack stack) const {
     << "; Graded=0, Quasi_Acute(refined)=1, Quasi_Acute_Unrefined=2, Quasi_Acute_Proved(refined)=3"
     << endl;
 
-  const Mesh *pTh = GetAny< pmesh >((*expTh)(stack));
+  const MMesh2 *pTh = GetAny< const MMesh2 * >((*expTh)(stack));
   ffassert(pTh);
-  const Mesh &Th = *pTh;
+  const MMesh2 &Th = *pTh;
 
   /************ initialisations ***************/
 
@@ -188,7 +191,7 @@ AnyType MetricPk::operator( )(Stack stack) const {
 
   /********* estimation des d�riv�es ***********/
   for (int i = 0; i < Th.nt; ++i) {
-    const Triangle &K = Th[i];
+    const typename MMesh2::Element &K = Th[i];
     const R2 sommets[3] = {K(R2(0, 0)), K(R2(1, 0)), K(R2(0, 1))};
     const R aire = det(sommets[0], sommets[1], sommets[2]) / 2;
     const R2 invHauteur[3] = {perp(sommets[1] - sommets[2]) / (2 * aire),
@@ -534,7 +537,7 @@ AnyType MetricPk::operator( )(Stack stack) const {
   /* //example by F.Hecht
    * for( int k=0;k<Th.nt; ++k)
    * {
-   *  const Triangle &K=Th[k];
+   *  const typename MMesh2::Element &K=Th[k];
    *  for (int i=0;i<6;++i)
    *  {
    *      R2 Pi=K(Q2[i]);
@@ -555,7 +558,8 @@ AnyType MetricPk::operator( )(Stack stack) const {
 
 static void Load_Init( ) {
   cout << "\n  -- lood: init MetricPk\n";
-  Global.Add("MetricPk", "(", new OneOperatorCode< MetricPk >( ));
+  Global.Add("MetricPk", "(", new OneOperatorCode< MetricPk< Mesh > >( ));
+  Global.Add("MetricPk", "(", new OneOperatorCode< MetricPk< Mesh2 > >( ));    // generic 2D mesh (mesh2)
 }
 
 LOADFUNC(Load_Init)

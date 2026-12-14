@@ -41,6 +41,8 @@ using namespace std;
 #include "rgraph.hpp"
 #include "RNM.hpp"
 #include <fem.hpp>
+#include "ff++.hpp"    // Mesh2
+#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
 #include <cmath>
 
 using namespace Fem2D;
@@ -73,7 +75,40 @@ R2 incircleCenter(R2 A, R2 B, R2 C)
     return G;
  }
 
-Mesh const *SplitMesh6New(Stack stack, Fem2D::Mesh const *const &pTh,int flags) {
+// MMesh2: the mesh to split and the result, the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2).
+// The new mesh is first built as plain arrays; the old mesh is then renumbered by Mesh::renum( ) as before, and
+// the generic one by the same Gibbs renumbering on the arrays (GibbsRenumbering2d of mesh2d_generic.hpp): the
+// two meshes have the same numbering.
+static Fem2D::Mesh *SplitMesh6Build(const Fem2D::Mesh *, const std::vector< double > &xy, const std::vector< int > &vlab,
+                                    const std::vector< int > &tri, const std::vector< int > &tlab,
+                                    const std::vector< int > &edge, const std::vector< int > &elab) {
+  using namespace Fem2D;
+  int nv = vlab.size( ), nt = tlab.size( ), neb = elab.size( );
+  Vertex *v = new Vertex[nv];
+  Triangle *t = new Triangle[nt];
+  BoundaryEdge *b = new BoundaryEdge[neb];
+  for (int i = 0; i < nv; i++) {
+    v[i].x = xy[2 * i];
+    v[i].y = xy[2 * i + 1];
+    v[i].lab = vlab[i];
+  }
+  for (int k = 0; k < nt; k++) t[k].set(v, tri[3 * k], tri[3 * k + 1], tri[3 * k + 2], tlab[k]);
+  for (int e = 0; e < neb; e++) b[e] = BoundaryEdge(v, edge[2 * e], edge[2 * e + 1], elab[e]);
+  Mesh *m = new Mesh(nv, nt, neb, v, t, b);
+  m->renum( );
+  R2 Pn, Px;
+  m->BoundingBox(Pn, Px);
+  m->quadtree = new Fem2D::FQuadTree(m, Pn, Px, m->nv);
+  return m;
+}
+static Fem2D::Mesh2 *SplitMesh6Build(const Fem2D::Mesh2 *, const std::vector< double > &xy, const std::vector< int > &vlab,
+                                     const std::vector< int > &tri, const std::vector< int > &tlab,
+                                     const std::vector< int > &edge, const std::vector< int > &elab) {
+  return BuildMesh2d< Fem2D::Mesh2 >(xy, vlab, tri, tlab, edge, elab, true);
+}
+
+template< class MMesh2 >
+MMesh2 const *SplitMesh6New(Stack stack, MMesh2 const *const &pTh,int flags) {
   //  flags == 0 basis
     //  flags == 1  Powell-Sabin refinend
     
@@ -81,85 +116,83 @@ Mesh const *SplitMesh6New(Stack stack, Fem2D::Mesh const *const &pTh,int flags) 
     bool PowellSabin = flags ==1;
     if(verbosity>1)
          cout << "SplitMesh6New "<<flags <<endl;
-  const Mesh &Th(*pTh);    // le maillage d'origne a decoupe
-  using Fem2D::BoundaryEdge;
-  using Fem2D::Mesh;
+  const MMesh2 &Th(*pTh);    // le maillage d'origne a decoupe
+  typedef Mesh2dTools< MMesh2 > Tools;
   using Fem2D::R2;
-  using Fem2D::Triangle;
-  using Fem2D::Vertex;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
-  int neb = Th.neb;    // nombre d'aretes fontiere
+  int neb = Tools::nbe(Th);    // nombre d'aretes fontiere
   // allocation des nouveaux items du maillage
   int nbe = 0;
 
   for (int k = 0; k < nbt; ++k) {
     for (int e = 0; e < 3; ++e) {
       int ee = e;
-      int kk = Th.ElementAdj(k, ee);
+      int kk = Tools::adj(Th, k, ee);    // k itself on the boundary
       if (kk <= k) {
         nbe++;
       }
     }
   }
 
-  Vertex *v = new Vertex[nbv + nbt + nbe];
-  Triangle *t = new Triangle[nbt * 6];
-  BoundaryEdge *b = new BoundaryEdge[neb * 2];
-  // generation des nouveaus sommets
-  Vertex *vv = v;
+  // the new mesh as plain arrays
+  std::vector< double > xy;    // coordinates of the vertices
+  std::vector< int > vlab, tri, tlab, edge, elab;
+  xy.reserve(2 * (nbv + nbt + nbe));
+  vlab.reserve(nbv + nbt + nbe);
+  tri.reserve(3 * nbt * 6);
+  tlab.reserve(nbt * 6);
+  edge.reserve(2 * neb * 2);
+  elab.reserve(neb * 2);
   KN< int > mm(3 * nbt);
 
-  // copie des anciens sommets (remarque il n'y a pas operateur de copy des sommets)
+  // copie des anciens sommets
   for (int i = 0; i < nbv; i++) {
-    Vertex &V = Th(i);
-    vv->x = V.x;
-    vv->y = V.y;
-    vv->lab = V.lab;
-    vv++;
+    const typename Tools::V &V = Th(i);
+    xy.push_back(V.x);
+    xy.push_back(V.y);
+    vlab.push_back(V.lab);
   }
 
   // generation des points barycentre de trianngles o c
   for (int k = 0; k < nbt; k++) {
-    Triangle &K = Th[k];
+    const typename Tools::T &K = Th[k];
       R2 G;
       if(PowellSabin)
           G = incircleCenter(K[0] ,K[1] ,K[2] );
       else
           G = ((R2)K[0] + K[1] + K[2]) / 3.;
-    vv->x = G.x;
-    vv->y = G.y;
-    vv->lab = 0;
-    vv++;
+    xy.push_back(G.x);
+    xy.push_back(G.y);
+    vlab.push_back(0);
   }
 
   // generation des milieux des cote
+  BoundaryEdgeMap< MMesh2 > bem(Th);    // the boundary edge of two vertices
   int nn = 0;
 
   for (int k = 0; k < nbt; ++k) {
     for (int e = 0; e < 3; ++e) {
       int ee = e;
-      int kk = Th.ElementAdj(k, ee);
+      int kk = Tools::adj(Th, k, ee);    // k itself on the boundary
       if ((kk >= k) || (kk < 0)) {
         int v0 = Th(k, EdgesVertexTriangle[e][0]);
         int v1 = Th(k, EdgesVertexTriangle[e][1]);
           R2 M;
         if(PowellSabin && kk >0 && k !=kk)
-            M = Intersection(Th(v0),Th(v1),v[nbv+k],v[nbv+kk]);
+            M = Intersection(Th(v0),Th(v1),R2(xy[2*(nbv+k)],xy[2*(nbv+k)+1]),R2(xy[2*(nbv+kk)],xy[2*(nbv+kk)+1]));
         else
           M = ((R2)Th(v0) + Th(v1)) / 2.;
         int lab = 0;
-        BoundaryEdge *be = Th.TheBoundaryEdge(v0, v1);
+        const typename Tools::B *be = bem(v0, v1);
         if (be) {
           lab = be->lab;
         }
 
-        vv->x = M.x;
-        vv->y = M.y;
-        vv->lab = lab;
-
-        mm[k * 3 + e] = vv - v;    // numero du sommet
-        vv++;
+        mm[k * 3 + e] = vlab.size( );    // numero du sommet
+        xy.push_back(M.x);
+        xy.push_back(M.y);
+        vlab.push_back(lab);
         nn++;
       } else {
         mm[k * 3 + e] = mm[kk * 3 + ee];
@@ -171,56 +204,46 @@ Mesh const *SplitMesh6New(Stack stack, Fem2D::Mesh const *const &pTh,int flags) 
   ffassert(nbe == nn);
 
   // generation des triangles
-  Triangle *tt = t;
-  int nberr = 0;
-
+#define SPLIT6_TRIANGLE_(a, b, c) (tri.push_back(a), tri.push_back(b), tri.push_back(c), tlab.push_back(Th[i].lab))
   for (int i = 0; i < nbt; i++) {
     int i0 = Th(i, 0), i1 = Th(i, 1), i2 = Th(i, 2);
     int j0 = mm[i * 3], j1 = mm[i * 3 + 1], j2 = mm[i * 3 + 2];
     int ii = nbv + i;    // numero du
     // les 3 triangles par triangles origines
-    (*tt++).set(v, ii, i1, j0, Th[i].lab);
-    (*tt++).set(v, ii, j0, i2, Th[i].lab);
-    (*tt++).set(v, i0, ii, j1, Th[i].lab);
-    (*tt++).set(v, j1, ii, i2, Th[i].lab);
-    (*tt++).set(v, i0, j2, ii, Th[i].lab);
-    (*tt++).set(v, j2, i1, ii, Th[i].lab);
+    SPLIT6_TRIANGLE_(ii, i1, j0);
+    SPLIT6_TRIANGLE_(ii, j0, i2);
+    SPLIT6_TRIANGLE_(i0, ii, j1);
+    SPLIT6_TRIANGLE_(j1, ii, i2);
+    SPLIT6_TRIANGLE_(i0, j2, ii);
+    SPLIT6_TRIANGLE_(j2, i1, ii);
   }
+#undef SPLIT6_TRIANGLE_
 
-  // les arete frontieres qui n'ont pas change
-  BoundaryEdge *bb = b;
-
+  // les arete frontieres
   for (int i = 0; i < neb; i++) {
     int ki;
     int k = Th.BoundaryElement(i, ki);
-    int i1 = Th(Th.bedges[i][0]);
-    int i2 = Th(Th.bedges[i][1]);
+    int i1 = Th(Th.be(i)[0]);
+    int i2 = Th(Th.be(i)[1]);
     int ii = mm[3 * k + ki];
-    int lab = Th.bedges[i].lab;
-    *bb++ = BoundaryEdge(v, i1, ii, lab);
-    *bb++ = BoundaryEdge(v, ii, i2, lab);
+    int lab = Th.be(i).lab;
+    edge.push_back(i1);
+    edge.push_back(ii);
+    elab.push_back(lab);
+    edge.push_back(ii);
+    edge.push_back(i2);
+    elab.push_back(lab);
   }
 
-  // generation de la class Mesh a partir des 3 tableaux : v,t,b
-  {
-    Mesh *m = new Mesh(nbv + nbt + nbe, nbt * 6, neb * 2, v, t, b);
-    m->renum(); 
-    R2 Pn, Px;
-    m->BoundingBox(Pn, Px);
-    m->quadtree = new Fem2D::FQuadTree(m, Pn, Px, m->nv);
-    // m->decrement();
-    Add2StackOfPtr2FreeRC(stack, m);
-    return m;
-  }
+  // generation du maillage a partir des tableaux, renumerote (Gibbs)
+  MMesh2 *m = SplitMesh6Build(pTh, xy, vlab, tri, tlab, edge, elab);
+  Add2StackOfPtr2FreeRC(stack, m);
+  return m;
 }
-Mesh const *SplitMesh6(Stack stack, Fem2D::Mesh const *const &pTh) 
-{
-    return SplitMesh6New(stack,pTh,0);
-}
-Mesh const *SplitPowellSabin(Stack stack, Fem2D::Mesh const *const &pTh)
-{
-    return SplitMesh6New(stack,pTh,1);
-}
+template< class MMesh2 >
+MMesh2 const *SplitMesh6(Stack stack, MMesh2 const *const &pTh) { return SplitMesh6New(stack, pTh, 0); }
+template< class MMesh2 >
+MMesh2 const *SplitPowellSabin(Stack stack, MMesh2 const *const &pTh) { return SplitMesh6New(stack, pTh, 1); }
 
 // truc pour que la fonction
 // static void Load_Init() soit appele a moment du chargement dynamique
@@ -232,8 +255,10 @@ static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitme
     cout << " load: splitmesh6  " << endl;
   }
 
-    Global.Add("splitmesh6", "(", new OneOperator1s_< Mesh const *, Mesh const * >(SplitMesh6));
-    Global.Add("splitmesh6PowellSabin", "(", new OneOperator1s_< Mesh const *, Mesh const * >(SplitPowellSabin));
+    Global.Add("splitmesh6", "(", new OneOperator1s_< Mesh const *, Mesh const * >(SplitMesh6< Mesh >));
+    Global.Add("splitmesh6PowellSabin", "(", new OneOperator1s_< Mesh const *, Mesh const * >(SplitPowellSabin< Mesh >));
+    Global.Add("splitmesh6", "(", new OneOperator1s_< Mesh2 const *, Mesh2 const * >(SplitMesh6< Mesh2 >));    // generic 2D mesh (mesh2)
+    Global.Add("splitmesh6PowellSabin", "(", new OneOperator1s_< Mesh2 const *, Mesh2 const * >(SplitPowellSabin< Mesh2 >));
    
      // utilisation
   // mesh Th,Th3;

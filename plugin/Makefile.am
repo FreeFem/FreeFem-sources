@@ -36,7 +36,7 @@ seq/Element_P2pnc.cpp \
 seq/Element_P3.cpp \
 seq/Element_P3.hpp \
 seq/Element_P3dc.cpp \
-seq/Element_P3dc.hpp \
+seq/Mesh2_jet.hpp seq/mesh2d_generic.hpp seq/Element_P3dc.hpp \
 seq/Element_P4.cpp \
 seq/Element_P4.hpp \
 seq/Element_P4dc.cpp \

@@ -40,6 +40,7 @@
 //
 
 #include "ff++.hpp"
+#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
 #include "msh3.hpp"
 #define TETLIBRARY
 #include "tetgen.h"
@@ -95,6 +96,8 @@ Mesh3 *ReconstructionRefine_tetgen(char *switch_tetgen, const Mesh3 &Th3, const 
                                    const double *tabregion, const int &nbfacecl,
                                    const double *tabfacecl, const double *tsizevol);
 
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
 class Build2D3D_Op : public E_F0mps {
  public:
   Expression eTh;
@@ -158,7 +161,8 @@ class Build2D3D_Op : public E_F0mps {
   AnyType operator( )(Stack stack) const;
 };
 
-basicAC_F0::name_and_type Build2D3D_Op::name_param[] = {
+template< class MMesh2 >
+basicAC_F0::name_and_type Build2D3D_Op< MMesh2 >::name_param[] = {
   {"transfo", &typeid(E_Array)},    // 0
   {"switch", &typeid(string *)},
   {"reftet", &typeid(long)},            // 2
@@ -178,23 +182,24 @@ basicAC_F0::name_and_type Build2D3D_Op::name_param[] = {
   {"label", &typeid(KN_< long >)}    // 14
 };
 
+template< class MMesh2 >
 class Build2D3D : public OneOperator {
  public:
-  Build2D3D( ) : OneOperator(atype< pmesh3 >( ), atype< pmesh >( )) {}
+  Build2D3D( ) : OneOperator(atype< pmesh3 >( ), atype< const MMesh2 * >( )) {}
 
-  E_F0 *code(const basicAC_F0 &args) const { return new Build2D3D_Op(args, t[0]->CastTo(args[0])); }
+  E_F0 *code(const basicAC_F0 &args) const { return new Build2D3D_Op< MMesh2 >(args, t[0]->CastTo(args[0])); }
 };
 
-AnyType Build2D3D_Op::operator( )(Stack stack) const {
+template< class MMesh2 >
+AnyType Build2D3D_Op< MMesh2 >::operator( )(Stack stack) const {
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  Mesh *pTh = GetAny< Mesh * >((*eTh)(stack));
+  const MMesh2 *pTh = GetAny< const MMesh2 * >((*eTh)(stack));
 
   ffassert(pTh);
-  Mesh &Th = *pTh;
-  Mesh *m = pTh;       // question a quoi sert *m ??
+  const MMesh2 &Th = *pTh;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
-  int neb = Th.neb;    // nombre d'aretes fontiere
+  int neb = NbBE2d(Th);    // nombre d'aretes fontiere
   if (verbosity) {
     cout << " Vertex Triangle Border " << nbv << "  " << nbt << " " << neb << endl;
   }
@@ -300,7 +305,6 @@ AnyType Build2D3D_Op::operator( )(Stack stack) const {
     takemesh[ii] = 0;
   }
 
-  Mesh &rTh = Th;
 
   for (int it = 0; it < nbt; ++it) {
     for (int iv = 0; iv < 3; ++iv) {
@@ -2439,7 +2443,8 @@ static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitme
 
   Global.Add("tetgconvexhull", "(", new ConvexHull3D_tetg_file);
   Global.Add("tetgconvexhull", "(", new ConvexHull3D_tetg_file(1));
-  Global.Add("tetgtransfo", "(", new Build2D3D);
+  Global.Add("tetgtransfo", "(", new Build2D3D< Mesh >);
+  Global.Add("tetgtransfo", "(", new Build2D3D< Mesh2 >);    // generic 2D mesh (mesh2)
   Global.Add("tetg", "(", new Remplissage);    // input a meshS to build a mesh3
   // Global.Add("tetg", "(", new RemplissageAddPoint); // not use
   Global.Add("tetgreconstruction", "(", new ReconstructionRefine);

@@ -451,6 +451,7 @@ R Min(const R a, const R b) { return a < b ? a : b; }
 R Max(const R a, const R b) { return a > b ? a : b; }
 
 // metrixkuate(Th,np,o,err,[m11,m12,m22]);
+template< class MMesh2 >
 class MetricKuate : public E_F0mps {
  public:
   typedef bool Result;
@@ -464,7 +465,7 @@ class MetricKuate : public E_F0mps {
 
   MetricKuate(const basicAC_F0 &args) {
     args.SetNameParam( );
-    expTh = to< pmesh >(args[0]);       // a the expression to get the mesh
+    expTh = to< const MMesh2 * >(args[0]);       // a the expression to get the mesh
     expnp = to< long >(args[1]);        // a the expression to get the mesh
     exphmin = to< double >(args[2]);    // a the expression to get the mesh
     exphmax = to< double >(args[3]);    // a the expression to get the mesh
@@ -490,19 +491,20 @@ class MetricKuate : public E_F0mps {
   ~MetricKuate( ) {}
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< pmesh >( ), atype< long >( ), atype< double >( ), atype< double >( ),
+    return ArrayOfaType(atype< const MMesh2 * >( ), atype< long >( ), atype< double >( ), atype< double >( ),
                         atype< double >( ), atype< E_Array >( ), atype< E_Array >( ));
   }
 
-  static E_F0 *f(const basicAC_F0 &args) { return new MetricKuate(args); }
+  static E_F0 *f(const basicAC_F0 &args) { return new MetricKuate< MMesh2 >(args); }
 
   AnyType operator( )(Stack s) const;
 };
 
 // the evaluation routine
-AnyType MetricKuate::operator( )(Stack stack) const {
+template< class MMesh2 >
+AnyType MetricKuate< MMesh2 >::operator( )(Stack stack) const {
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  const Mesh *pTh = GetAny< pmesh >((*expTh)(stack));
+  const MMesh2 *pTh = GetAny< const MMesh2 * >((*expTh)(stack));
   long np = GetAny< long >((*expnp)(stack));
   double hmin = GetAny< double >((*exphmin)(stack));
   double hmax = GetAny< double >((*exphmax)(stack));
@@ -516,7 +518,7 @@ AnyType MetricKuate::operator( )(Stack stack) const {
   pyy = GetAny< double * >((*py)(stack));
   ffassert(pTh);
   KN< R2 > Pt(np);
-  const Mesh &Th(*pTh);
+  const MMesh2 &Th(*pTh);
   cout << " MetricKuate " << np << " hmin = " << hmin << " hmax = " << hmax << " nv = " << Th.nv
        << endl;
 
@@ -569,7 +571,8 @@ AnyType MetricKuate::operator( )(Stack stack) const {
 
 static void Load_Init( ) {
   cout << "\n  -- lood: init MetricKuate\n";
-  Global.Add("MetricKuate", "(", new OneOperatorCode< MetricKuate >( ));
+  Global.Add("MetricKuate", "(", new OneOperatorCode< MetricKuate< Mesh > >( ));
+  Global.Add("MetricKuate", "(", new OneOperatorCode< MetricKuate< Mesh2 > >( ));    // generic 2D mesh (mesh2)
 }
 
 LOADFUNC(Load_Init)

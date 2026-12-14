@@ -10,9 +10,17 @@
    - int[int]  doflabs  (resize array)               (out)  
    - int orient : orientation of the border direct (1) or in direct -1 (in)
 */
+IFMACRO(!meshN2d)
+  IFMACRO(FFMESH2)
+    NewMacro meshN2d()mesh2 EndMacro /* generic 2D mesh: scripts defining FFMESH2 before the include */
+  ENDIFMACRO
+  IFMACRO(!FFMESH2)
+    NewMacro meshN2d()mesh EndMacro  /* old 2D mesh (default) */
+  ENDIFMACRO
+ENDIFMACRO
 macro ExtractDofsonBorder(labs,Wh,doflabs,orient)
 {
-mesh Th=Wh.Th;
+meshN2d Th=Wh.Th;
 fespace VhExtractDofsonBorder(Th,P1);
 VhExtractDofsonBorder abslabs,onlon,atest;
 real lenborder = int1d(Th,labs,qfe=qf1pElump)(1.);

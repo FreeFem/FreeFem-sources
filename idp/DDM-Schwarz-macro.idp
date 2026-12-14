@@ -18,6 +18,21 @@ func real  maxM(matrix & A)
   }
   
 /******************************************************************/   
+IFMACRO(!meshN2d)
+  IFMACRO(FFMESH2)
+    NewMacro meshN2d()mesh2 EndMacro /* generic 2D mesh: scripts defining FFMESH2 before the include */
+  ENDIFMACRO
+  IFMACRO(!FFMESH2)
+    NewMacro meshN2d()mesh EndMacro  /* old 2D mesh (default) */
+  ENDIFMACRO
+ENDIFMACRO
+IFMACRO(!meshFFMESHT)
+  NewMacro meshFFMESHT()meshN2d EndMacro   /* argument `mesh`: the 2D mesh type of the script */
+  NewMacro mesh2FFMESHT()mesh2 EndMacro
+  NewMacro mesh3FFMESHT()mesh3 EndMacro
+  NewMacro meshSFFMESHT()meshS EndMacro
+  NewMacro meshLFFMESHT()meshL EndMacro
+ENDIFMACRO
 macro  InitU(n,Vh,Th,aTh,U)
 Vh[int] U(n);
 for(int j=0;j<n;++j)
@@ -112,8 +127,8 @@ macro BuildPartitioning(sizeoverlaps,mesh,Thg,Thi,aThij,RAS,pii,jpart,comm,vdebu
 /**********************************************************/
 
 int[int] jpart(mpiSize(comm)); /*  list of jpart */
-mesh[int] aThij(1); 
-mesh Thi,Thii;
+mesh#FFMESHT[int] aThij(1); 
+mesh#FFMESHT Thi,Thii;
 Thi=Thg;
 Thii=Thg;
 fespace Vhi(Thi,P1); /**/
@@ -129,11 +144,12 @@ Vhi pii;
     /* a good trick : int#mesh =  */
   func  intmesh= int2d;
   func  intmesh3=int3d;
+  func  intmesh2= int2d; /* generic 2D mesh (mesh2) */
   /* end trick */ 
 int dplot1 =0;
 int vdebug1 = vdebug;
 Phg  part;
-mesh Thin;
+mesh#FFMESHT Thin;
 /* build the partitioning ...  */
 {    
  part=0; 
@@ -329,7 +345,7 @@ jpart[j]: the j th Sub Domain intersecting Thi
 
 matrix[int] sMj(jpart.n), rMj(jpart.n); /* M of send to j  */
 fespace Whi(Thi,Pk);
-mesh Thij=Thi;
+mesh#FFMESHT Thij=Thi;
 fespace Whij(Thij,Pk);/*  */
  matrix Pii; 
 {
@@ -378,8 +394,8 @@ macro PLOTMPIALLU(mesh,Pk,defPk, Th, u, uplot, plotparm)
   {
   if(mpirank==0)
     {
-      mesh Thi=Th;
-      mesh[int] ath(mpisize);
+      mesh#FFMESHT Thi=Th;
+      mesh#FFMESHT[int] ath(mpisize);
       fespace Xh(Thi,Pk);
       Xh[int] defPk(allu,)(mpisize);
       allu[0][]=u;

@@ -838,6 +838,199 @@ GTypeOfFE< Mesh3 > &Elm_PKL10_3d(PKLagrangeP10);
 static TypeOfFE_PKLagrange_3d PKLagrangeP11(11);
 GTypeOfFE< Mesh3 > &Elm_PKL11_3d(PKLagrangeP11);
 
+// ---- generic 2D mesh (Mesh2) version ----
+// Pk Lagrange finite elements of high degree (P5, ..., P11) on the generic 2D mesh (mesh2)
+// port of TypeOfFE_PkLagrange (plugin/seq/Element_PkLagrange.cpp, old 2D kernel) to GTypeOfFE<Mesh2>
+// same local numbering: 3 vertices, k-1 dof per edge (edge i opposite to vertex i, nodes from the first to
+// the second vertex of the edge), (k-1)(k-2)/2 interior dof; the dof of an edge are mirrored when
+// EdgeOrientation < 0, as in the old element.
+// Self-contained: the nodes and the basis functions are built here (no include of utils_PKLagrange.hpp).
+  class TypeOfFE_PkLagrange_Mesh2 : public GTypeOfFE< Mesh2 > {
+   public:
+    typedef Mesh2 Mesh;
+    typedef Mesh2::Element Element;
+    typedef GFElement< Mesh2 > FElement;
+    typedef Mesh::RdHat RdHat;
+    typedef Mesh::Rd Rd;
+
+    const int kp;     // degree
+    const int ndf;    // number of dof
+    // node i: barycentric coordinates times kp
+    std::vector< int > bary;    // [3 * ndf]
+    // basis function of the node df: (1 / ff[df]) * prod_{i < kp} (kp * lambda_{nn[df * kp + i]} - aa[df * kp + i])
+    std::vector< int > nn, aa;
+    std::vector< double > ff;
+
+    struct A4 {
+      int dfon[4];
+      A4(int k) {
+        dfon[0] = 1;                        // 1 dof per vertex
+        dfon[1] = k - 1;                    // k - 1 dof per edge
+        dfon[2] = (k - 1) * (k - 2) / 2;    // interior dof
+        dfon[3] = 0;
+      }
+      operator const int *( ) const { return dfon; }
+    };
+
+    TypeOfFE_PkLagrange_Mesh2(int k)
+      : GTypeOfFE< Mesh2 >(A4(k), 1, k, false, false), kp(k), ndf((k + 2) * (k + 1) / 2) {
+      ffassert(this->NbDoF == ndf);
+      // nodes, in the order of the old 2D element: (i1, i2) = kp * (lambda_1, lambda_2) = kp * (xhat, yhat)
+      std::vector< int > i1, i2;
+      i1.push_back(0), i2.push_back(0);
+      i1.push_back(k), i2.push_back(0);
+      i1.push_back(0), i2.push_back(k);
+      for (int i = 0; i < k - 1; i++) {    // edge 0: from vertex 1 to vertex 2
+        i1.push_back(k - i - 1), i2.push_back(i + 1);
+      }
+      for (int i = 0; i < k - 1; i++) {    // edge 1: from vertex 2 to vertex 0
+        i1.push_back(0), i2.push_back(k - i - 1);
+      }
+      for (int i = 0; i < k - 1; i++) {    // edge 2: from vertex 0 to vertex 1
+        i1.push_back(i + 1), i2.push_back(0);
+      }
+      for (int i = k - 2; i >= 1; i--) {    // interior nodes, row by row from the top
+        for (int j = 1; j <= k - 1 - i; j++) {
+          i1.push_back(k - i - j), i2.push_back(i);
+        }
+      }
+      ffassert((int)i1.size( ) == ndf);
+
+      bary.resize(3 * ndf);
+      nn.resize(ndf * kp);
+      aa.resize(ndf * kp);
+      ff.resize(ndf);
+      RdHat *Pt = this->PtInterpolation;
+      for (int df = 0; df < ndf; ++df) {
+        int b[3] = {k - i1[df] - i2[df], i1[df], i2[df]};
+        int m = 0;
+        double f = 1.;
+        for (int l = 0; l < 3; ++l) {
+          bary[3 * df + l] = b[l];
+          for (int a = 0; a < b[l]; ++a) {
+            nn[df * kp + m] = l;
+            aa[df * kp + m] = a;
+            f *= (b[l] - a);
+            ++m;
+          }
+        }
+        ffassert(m == kp);
+        ff[df] = f;
+        Pt[df] = RdHat(double(i1[df]) / k, double(i2[df]) / k);
+        this->pInterpolation[df] = df;
+        this->cInterpolation[df] = 0;
+        this->dofInterpolation[df] = df;
+        this->coefInterpolation[df] = 1.;
+      }
+    }
+
+    // local permutation of the dof: the kp - 1 dof of an edge are mirrored when the edge is not in the
+    // positive orientation
+    void perm(const Element &K, int *p) const {
+      for (int i = 0; i < ndf; ++i) {
+        p[i] = i;
+      }
+      const int nbpe = kp - 1;
+      int kk = 3;
+      for (int e = 0; e < 3; ++e) {
+        if (K.EdgeOrientation(e) < 0) {
+          for (int j = 0; j < nbpe / 2; ++j) {
+            Exchange(p[kk + j], p[kk + nbpe - 1 - j]);
+          }
+        }
+        kk += nbpe;
+      }
+    }
+
+    // the interpolation point of the dof of an edge depends on the orientation of the edge
+    void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
+             int *nump) const {
+      int *p = M.p;
+      const int nbpe = kp - 1;
+      int kk = 3;
+      for (int e = 0; e < 3; ++e) {
+        bool rev = K.EdgeOrientation(e) < 0;
+        for (int j = 0; j < nbpe; ++j) {
+          int q = kk + (rev ? nbpe - 1 - j : j);
+          p[ocoef + kk + j] = nump ? nump[q] : q;
+        }
+        kk += nbpe;
+      }
+    }
+
+    void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
+            RNMK_ &val) const;
+  };
+
+  void TypeOfFE_PkLagrange_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K,
+                                     const RdHat &PHat, RNMK_ &val) const {
+    R L[3] = {(1. - PHat.x - PHat.y) * kp, PHat.x * kp, PHat.y * kp};
+
+    throwassert(val.N( ) >= ndf);
+    throwassert(val.M( ) == 1);
+    const int ndfmax = 78;    // P11
+    int p[ndfmax];
+    ffassert(ndf <= ndfmax);
+    perm(K, p);
+
+    val = 0;
+
+    if (whatd & Fop_D0) {
+      RN_ f0(val('.', 0, op_id));
+      for (int df = 0; df < ndf; df++) {
+        const int *n = &nn[df * kp], *a = &aa[df * kp];
+        R f = 1. / ff[df];
+        for (int i = 0; i < kp; ++i) {
+          f *= L[n[i]] - a[i];
+        }
+        f0[p[df]] = f;
+      }
+    }
+
+    if (whatd & (Fop_D1 | Fop_D2)) {
+      R2 D[3];
+      K.Gradlambda(D);
+      D[0] *= kp;
+      D[1] *= kp;
+      D[2] *= kp;
+      for (int df = 0; df < ndf; df++) {
+        const int *nd = &nn[df * kp], *a = &aa[df * kp];
+        int pdf = p[df];
+        R fx = 0., fy = 0., f = 1. / ff[df];
+        R fxx = 0., fyy = 0., fxy = 0.;
+
+        for (int i = 0; i < kp; ++i) {
+          int n = nd[i];
+          R Ln = L[n] - a[i];
+          fxx = fxx * Ln + 2. * fx * D[n].x;
+          fyy = fyy * Ln + 2. * fy * D[n].y;
+          fxy = fxy * Ln + fx * D[n].y + fy * D[n].x;
+          fx = fx * Ln + f * D[n].x;
+          fy = fy * Ln + f * D[n].y;
+          f = f * Ln;
+        }
+
+        if (whatd & Fop_dx) {
+          val(pdf, 0, op_dx) = fx;
+        }
+        if (whatd & Fop_dy) {
+          val(pdf, 0, op_dy) = fy;
+        }
+        if (whatd & Fop_dxx) {
+          val(pdf, 0, op_dxx) = fxx;
+        }
+        if (whatd & Fop_dyy) {
+          val(pdf, 0, op_dyy) = fyy;
+        }
+        if (whatd & Fop_dxy) {
+          val(pdf, 0, op_dxy) = fxy;
+        }
+      }
+    }
+  }
+
+  static TypeOfFE_PkLagrange_Mesh2 P5_Mesh2(5), P6_Mesh2(6), P7_Mesh2(7), P8_Mesh2(8), P9_Mesh2(9),
+    P10_Mesh2(10), P11_Mesh2(11);
 static void init() {
 
     AddNewFE("P5", &PKLagrange5);
@@ -883,6 +1076,14 @@ static void init() {
     AddNewFE3("P93d",  &Elm_PKL9_3d,  "P9");
     AddNewFE3("P103d", &Elm_PKL10_3d, "P10");
     AddNewFE3("P113d", &Elm_PKL11_3d, "P11");
+    // generic 2D mesh: fespace Vh(Th2, P5) ... fespace Vh(Th2, P11) on a mesh2
+    AddNewFEMesh2(&PKLagrange5, &P5_Mesh2);
+    AddNewFEMesh2(&PKLagrange6, &P6_Mesh2);
+    AddNewFEMesh2(&PKLagrange7, &P7_Mesh2);
+    AddNewFEMesh2(&PKLagrange8, &P8_Mesh2);
+    AddNewFEMesh2(&PKLagrange9, &P9_Mesh2);
+    AddNewFEMesh2(&PKLagrange10, &P10_Mesh2);
+    AddNewFEMesh2(&PKLagrange11, &P11_Mesh2);
 }
 
 } // namespace Fem2D

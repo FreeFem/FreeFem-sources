@@ -289,12 +289,148 @@ namespace Fem2D {
       val(kqf, 0, op_id) = 1;
     }
   }
+
+  // ---- generic 2D mesh (Mesh2) version ----
+  // Port of TypeOfFE_QF2d: one degree of freedom per quadrature point, all inside the triangle; the basis
+  // function of a point is the indicator of the set of the points of the reference triangle which are the
+  // closest to it (through the same m x m table of the unit square as the 2D element, so that u(x,y) is the
+  // same everywhere).
+  class TypeOfFE_QF_Mesh2 : public GTypeOfFE< Mesh2 > {
+   public:
+    typedef Mesh2 Mesh;
+    typedef Mesh2::Element Element;
+    typedef GFElement< Mesh2 > FElement;
+    typedef GQuadratureFormular< R2 > QF;
+    int np, *dfon, m;
+    KN< int > w;    // w(i*m+j): dof of the cell (i,j) of the m x m grid of the unit square
+
+    static int *pdfon(int n) {
+      int *p = new int[4];
+      p[0] = p[1] = p[3] = 0;
+      p[2] = n;    // all the dof on the triangle
+      return p;
+    }
+
+    TypeOfFE_QF_Mesh2(const QF &qf)
+      : GTypeOfFE< Mesh2 >(dfon = pdfon(qf.n), 1, 1, qf.n, qf.n, true, true), np(qf.n), m(2), w(m * m) {
+      for (int i = 0; i < np; ++i) {
+        this->PtInterpolation[i] = qf[i];
+        this->pInterpolation[i] = i;
+        this->cInterpolation[i] = 0;
+        this->dofInterpolation[i] = i;
+        this->coefInterpolation[i] = 1.;
+      }
+
+      // same search table as the old 2D element: increase m until each quadrature point finds itself
+      int err = 0, iter = 0;
+
+      while (1) {
+        if (iter++ > 100) {
+          break;
+        }
+
+        double dx = 1. / m, dy = 1. / m;
+
+        for (int i = 0; i < m; ++i) {
+          for (int j = 0; j < m; ++j) {
+            R2 P(dx * i + dx / 2, dy * j + dy / 2);
+            int k = i * m + j;
+            double dd = 100000;
+
+            for (int l = 0; l < np; ++l) {
+              R2 PQ(P, this->PtInterpolation[l]);
+              double dPQ = (PQ, PQ);
+              if (dd > dPQ) {
+                dd = dPQ;
+                w[k] = l;
+              }
+            }
+          }
+        }
+
+        err = 0;
+
+        for (int l = 0; l < np; ++l) {
+          if (ijP(this->PtInterpolation[l]) != l) {
+            err++;
+          }
+        }
+
+        if (err) {
+          m++;
+          w.resize(m * m);
+          w = 0;
+        } else {
+          break;
+        }
+      }
+
+      if (err) {
+        ErrorExec("TypeOfFE_QF_Mesh2: a quadrature point is lost in the search table", 0);
+      }
+
+      if (verbosity > 9) {
+        cout << "  search TypeOfFE_QF_Mesh2   NbDoF=" << np << " m = " << m << endl;
+      }
+    }
+
+    ~TypeOfFE_QF_Mesh2( ) { delete[] dfon; }
+
+    int ijP(const R2 &P) const {
+      int i = P.x * m;
+      int j = P.y * m;
+
+      i = std::max(0, std::min(i, m - 1));
+      j = std::max(0, std::min(j, m - 1));
+      return w(i * m + j);
+    }
+
+    void FB(const What_d whatd, const Mesh &, const Element &, const RdHat &PHat, RNMK_ &val) const {
+      assert(val.N( ) >= np);
+      assert(val.M( ) == 1);
+      val = 0;    // piecewise constant: all the derivatives are zero
+      if (whatd & Fop_D0) {
+        val(ijP(PHat), 0, op_id) = 1;
+      }
+    }
+  };
 }    // namespace Fem2D
+// generic 2D mesh (mesh2): the mesh2 versions of the elements built at run time (FiniteElement2d fe(qf);)
+static map< Fem2D::TypeOfFE *, Fem2D::GTypeOfFE< Fem2D::Mesh2 > * > &RunTimeQF_Mesh2( ) {
+  static map< Fem2D::TypeOfFE *, Fem2D::GTypeOfFE< Fem2D::Mesh2 > * > m;
+  return m;
+}
+
 Fem2D::TypeOfFE **EFQF2(Fem2D::TypeOfFE **ppef, const GQuadratureFormular< R2 > *qf) {
   Fem2D::TypeOfFE_QF2d *FEqf = new Fem2D::TypeOfFE_QF2d(qf);
 
   *ppef = FEqf;
+  // generic 2D mesh (mesh2): the mesh2 version of the new element, registered with the pointer of the 2D
+  // element (never deleted: a fespace on a mesh2 can still use it after the end of the FiniteElement2d variable)
+  Fem2D::GTypeOfFE< Fem2D::Mesh2 > *FEqf2 = new Fem2D::TypeOfFE_QF_Mesh2(*qf);
+  AddNewFEMesh2(FEqf, FEqf2);
+  RunTimeQF_Mesh2( )[FEqf] = FEqf2;
   return ppef;
+}
+
+// cast of a FiniteElement2d variable to the element of the generic 2D mesh:  fespace Vh2(Th2, fe);
+// (the language does not chain the two casts FiniteElement2d -> 2D element -> mesh2 element)
+static AnyType FiniteElement2dtoMesh2(Stack, const AnyType &b) {
+  Fem2D::TypeOfFE **ppef = GetAny< Fem2D::TypeOfFE ** >(b);
+  Fem2D::GTypeOfFE< Fem2D::Mesh2 > *tfe2 = 0;
+
+  if (ppef && *ppef) {
+    map< Fem2D::TypeOfFE *, Fem2D::GTypeOfFE< Fem2D::Mesh2 > * >::const_iterator i = RunTimeQF_Mesh2( ).find(*ppef);
+    if (i != RunTimeQF_Mesh2( ).end( )) {
+      tfe2 = i->second;
+    }
+  }
+
+  if (tfe2 == 0) {
+    ExecError(" FiniteElement2d: the finite element is not set, no cast to the generic 2D mesh (mesh2) ");
+  }
+
+  return tfe2;
 }
 
 Fem2D::TypeOfFE3 **EFQF3(Fem2D::TypeOfFE3 **const ppef, const GQuadratureFormular< R3 > *qf) {
@@ -328,6 +464,17 @@ static void finit( ) {    // equivalent2d  3d EFQF
   static AddNewFE3 AddNewFE_QF3d2("FEQF23d", &TypeOfFE_QF3d2);
   static AddNewFE3 AddNewFE_QF3d5("FEQF53d", &TypeOfFE_QF3d5);
   static AddNewFE3 AddNewFE_QF3ddef("FEQF3d", &TypeOfFE_QF3d5);
+  // ---- generic 2D mesh (Mesh2) version ---- (FEQF is FEQF5: same 2D element, so one registration)
+  static TypeOfFE_QF_Mesh2 TypeOfFE_QF_Mesh2_1(QuadratureFormular_T_1);
+  static TypeOfFE_QF_Mesh2 TypeOfFE_QF_Mesh2_2(QuadratureFormular_T_2);
+  static TypeOfFE_QF_Mesh2 TypeOfFE_QF_Mesh2_5(QuadratureFormular_T_5);
+  static TypeOfFE_QF_Mesh2 TypeOfFE_QF_Mesh2_7(QuadratureFormular_T_7);
+  static TypeOfFE_QF_Mesh2 TypeOfFE_QF_Mesh2_9(QuadratureFormular_T_9);
+  static AddNewFEMesh2 AddNewFE_QF_Mesh2_1(&TypeOfFE_QF2d1, &TypeOfFE_QF_Mesh2_1);
+  static AddNewFEMesh2 AddNewFE_QF_Mesh2_2(&TypeOfFE_QF2d2, &TypeOfFE_QF_Mesh2_2);
+  static AddNewFEMesh2 AddNewFE_QF_Mesh2_5(&TypeOfFE_QF2d5, &TypeOfFE_QF_Mesh2_5);
+  static AddNewFEMesh2 AddNewFE_QF_Mesh2_7(&TypeOfFE_QF2d7, &TypeOfFE_QF_Mesh2_7);
+  static AddNewFEMesh2 AddNewFE_QF_Mesh2_9(&TypeOfFE_QF2d9, &TypeOfFE_QF_Mesh2_9);
 
 
   Dcl_Type< pEF2d * >(::InitializePtr< pEF2d >, ::DeletePtr< pEF2d >);
@@ -339,6 +486,9 @@ static void finit( ) {    // equivalent2d  3d EFQF
   map_type[typeid(pEF2d).name( )]->AddCast(new E_F1_funcT< pEF2d, pEF2d * >(UnRef< pEF2d >));
   TheOperators->Add("<-",
                     new OneOperator2< pEF2d *, pEF2d *, const GQuadratureFormular< R2 > * >(EFQF2));
+  // generic 2D mesh (mesh2): fespace Vh2(Th2, fe); with a FiniteElement2d variable
+  typedef Fem2D::GTypeOfFE< Fem2D::Mesh2 > *pEF2dMesh2;
+  map_type[typeid(pEF2dMesh2).name( )]->AddCast(new E_F1_funcT< pEF2dMesh2, pEF2d * >(FiniteElement2dtoMesh2));
 
   Dcl_Type< pEF3d * >(::InitializePtr< pEF3d >, ::DeletePtr< pEF3d >);
   if (verbosity > 9) {

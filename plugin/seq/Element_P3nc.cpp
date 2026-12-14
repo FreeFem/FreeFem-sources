@@ -38,6 +38,7 @@
  */
 #include "ff++.hpp"
 #include "AddNewFE.h"
+#include "Mesh2_jet.hpp"    // Jet2: derivatives for the Mesh2 version
 
 // Attention probleme de numerotation des inconnues
 // -------------------------------------------------
@@ -260,9 +261,248 @@ namespace Fem2D {
       }
     }
   }
+
+  // ---- generic 2D mesh (Mesh2) version ----
+  // Version of P3nc for the generic 2D mesh (mesh2):
+  // Same degrees of freedom, same local numbering:
+  //   3 dof per edge e (edge i opposite to vertex i):
+  //     int_e lambda^e_0 v , int_e lambda^e_1 v , int_e lambda^e_0 lambda^e_1 v   (reference length 1)
+  //     where lambda^e_0, lambda^e_1 are the barycentric coordinates on the oriented edge,
+  //   1 dof on the triangle: int_K v (reference area 1).
+  // Polynomial space: P3.
+  // Difference with the old element: the second derivatives are implemented (the old one returns 0).
+  class TypeOfFE_P3nc_Mesh2 : public GTypeOfFE< Mesh2 > {
+   public:
+    typedef Mesh2 Mesh;
+    typedef Mesh2::Element Element;
+    typedef GFElement< Mesh2 > FElement;
+    static int dfon[];
+    static const QuadratureFormular1d &QFE;
+    static const GQuadratureFormular< R2 > &QFK;
+
+    TypeOfFE_P3nc_Mesh2( );
+    void FBjet(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
+               RNMK_ &val) const;    // the jets: only for the second derivatives
+    void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
+            RNMK_ &val) const;
+    void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
+             int *nump) const;
+  };
+
+  int TypeOfFE_P3nc_Mesh2::dfon[] = {0, 3, 1, 0};    // dof per vertex, edge, triangle, volume
+  const QuadratureFormular1d &TypeOfFE_P3nc_Mesh2::QFE = QF_GaussLegendre4;
+  const GQuadratureFormular< R2 > &TypeOfFE_P3nc_Mesh2::QFK = QuadratureFormular_T_5;
+
+  TypeOfFE_P3nc_Mesh2::TypeOfFE_P3nc_Mesh2( )
+    : GTypeOfFE< Mesh2 >(dfon, 1, 4, 3 * 3 * QFE.n + QFK.n, 3 * QFE.n + QFK.n, false, true) {
+    int p = 0, k = 0;
+    const R2 Ph[] = {R2(0, 0), R2(1, 0), R2(0, 1)};
+
+    for (int i = 0; i < 3; i++) {
+      R2 A = Ph[(i + 1) % 3], B = Ph[(i + 2) % 3];
+      for (int j = 0; j < QFE.n; j++) {
+        R l0 = QFE[j].x, l1 = 1 - l0;
+        for (int m = 0; m < 3; ++m, ++k) {
+          this->pInterpolation[k] = p;
+          this->cInterpolation[k] = 0;
+          this->dofInterpolation[k] = 3 * i + m;
+          this->coefInterpolation[k] = 0.;    // filled by set (depends on the edge orientation)
+        }
+        this->PtInterpolation[p++] = A * l0 + B * l1;
+      }
+    }
+
+    for (int i = 0; i < QFK.n; i++, ++k) {
+      this->pInterpolation[k] = p;
+      this->cInterpolation[k] = 0;
+      this->dofInterpolation[k] = 9;
+      this->coefInterpolation[k] = QFK[i].a;
+      this->PtInterpolation[p++] = QFK[i];
+    }
+
+    ffassert(k == this->NbcoefforInterpolation);
+    ffassert(p == this->NbPtforInterpolation);
+  }
+
+  void TypeOfFE_P3nc_Mesh2::set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M,
+                                int ocoef, int odf, int *nump) const {
+    int k = ocoef;
+    for (int i = 0; i < 3; i++) {
+      int oe = K.EdgeOrientation(i);
+      for (int p = 0; p < QFE.n; ++p) {
+        R L0 = QFE[p].x, L1 = 1 - QFE[p].x, L2 = L0 * L1;
+        if (oe < 0) swap(L0, L1);    // L2 is symmetric
+        M.coef[k++] = L0 * QFE[p].a;
+        M.coef[k++] = L1 * QFE[p].a;
+        M.coef[k++] = L2 * QFE[p].a;
+      }
+    }
+    for (int p = 0; p < QFK.n; ++p) M.coef[k++] = QFK[p].a;
+    ffassert(k == ocoef + this->NbcoefforInterpolation);
+  }
+
+  void TypeOfFE_P3nc_Mesh2::FBjet(const What_d whatd, const Mesh &, const Element &K,
+                               const RdHat &PHat, RNMK_ &val) const {
+    static const double C1[10][10] = {
+      {-6, -6, 30, 6, 6, -30, 6, 6, -30, 0},          {6, 6, -30, -6, -6, 30, 6, 6, -30, 0},
+      {6, 6, -30, 6, 6, -30, -6, -6, 30, 0},          {54, 54, -270, -54, -54, 270, 18, -42, 90, 0},
+      {54, 54, -270, -42, 18, 90, -54, -54, 270, 0},  {-54, -54, 270, 54, 54, -270, -42, 18, 90, 0},
+      {18, -42, 90, 54, 54, -270, -54, -54, 270, 0},  {-54, -54, 270, 18, -42, 90, 54, 54, -270, 0},
+      {-42, 18, 90, -54, -54, 270, 54, 54, -270, 0},  {12, 12, -180, 12, 12, -180, 12, 12, -180, 60}};
+    assert(val.N( ) >= 10);
+    assert(val.M( ) == 1);
+    // (val is set by FB)
+
+    Jet2 l[3];
+    BaryJets(K, PHat, l);
+    const Jet2 &l0 = l[0], &l1 = l[1], &l2 = l[2];
+    Jet2 mo[] = {l0 * l0 * l0, l1 * l1 * l1, l2 * l2 * l2, l0 * l0 * l1, l0 * l0 * l2,
+                 l1 * l1 * l0, l1 * l1 * l2, l2 * l2 * l0, l2 * l2 * l1, l0 * l1 * l2};    // 10 monomials
+
+    int p[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};    // dof 2, 5, 8 do not depend on the edge orientation
+    if (K.EdgeOrientation(0) < 0) swap(p[0], p[1]);
+    if (K.EdgeOrientation(1) < 0) swap(p[3], p[4]);
+    if (K.EdgeOrientation(2) < 0) swap(p[6], p[7]);
+
+    for (int i = 0; i < 10; ++i) {
+      Jet2 f;
+      for (int j = 0; j < 10; ++j) f += C1[j][i] * mo[j];
+      PutJet(whatd, val, p[i], 0, f);
+    }
+  }
+
+  void TypeOfFE_P3nc_Mesh2::FB(const What_d whatd, const Mesh &Th, const Element &K,
+                               const RdHat &PHat, RNMK_ &val) const {
+    // body of the element of the old 2D mesh, verbatim (same floating-point operations)
+
+    R2 A(K[0]), B(K[1]), C(K[2]);
+    R l0 = 1 - PHat.x - PHat.y, l1 = PHat.x, l2 = PHat.y;
+    R oe[3] = {(R)K.EdgeOrientation(0), (R)K.EdgeOrientation(1), (R)K.EdgeOrientation(2)};
+    R l12[] = {
+      l0 * l0 * l0, l1 * l1 * l1, l2 * l2 * l2,                                            //3
+      l0 * l0 * l1, l0 * l0 * l2, l1 * l1 * l0, l1 * l1 * l2, l2 * l2 * l0, l2 * l2 * l1,  //6
+      l0 * l1 * l2                                                                     //2
+              
+     };    // 10 monome
+
+ /*
+      -6  -6  30   6   6 -30   6   6 -30   0
+       6   6 -30  -6  -6  30   6   6 -30   0
+       6   6 -30   6   6 -30  -6  -6  30   0
+      54  54 -270 -54 -54 270  18 -42  90   0
+      54  54 -270 -42  18  90 -54 -54 270   0
+     -54 -54 270  54  54 -270 -42  18  90   0
+      18 -42  90  54  54 -270 -54 -54 270   0
+     -54 -54 270  18 -42  90  54  54 -270   0
+     -42  18  90 -54 -54 270  54  54 -270   0
+      12  12 -180  12  12 -180  12  12 -180  60
+*/
+      double C1[10][10] ={{-6,-6,30,6,6,-30,6,6,-30,0},
+          {6,6,-30,-6,-6,30,6,6,-30,0},
+          {6,6,-30,6,6,-30,-6,-6,30,0},
+          {54,54,-270,-54,-54,270,18,-42,90,0},
+          {54,54,-270,-42,18,90,-54,-54,270,0},
+          {-54,-54,270,54,54,-270,-42,18,90,0},
+          {18,-42,90,54,54,-270,-54,-54,270,0},
+          {-54,-54,270,18,-42,90,54,54,-270,0},
+          {-42,18,90,-54,-54,270,54,54,-270,0},
+          {12,12,-180,12,12,-180,12,12,-180,60}}
+;
+
+
+    //  C1 = C^1
+    //  C(i,j) = dof(i,mom_j)
+    //  dof(k,sum_j C1(j,i)*mom_j) = delta_ik
+    //  sum_j C1(j,i)*dof(k,mom_j) = Id
+   //  sum_j C_kj C1(j,i)  = Id
+   //  sum_j dof(k,mom_j) C1(j,i) = Id
+   //  C_kj= dof(k,mom_j)
+
+   // formule magic :
+   //  sur un simplex en dim d , l_0, , .. l_d coord barycentric
+    //  int_K (\Prod_i=0^d l_i^n_i) = |K| ( d! \Prod_i n_i! / (d+ sum_i n_i)!)
+    // n_i == 0 ,
+      // n_i = delta_ik => int_K l_k = |K|/(d+1)
+      //  int_K l_k l_j = |K|(1+delta_kj) /((d+1)((d+2))
+      //
+
+    if (val.N( ) < 10) {
+      ffassert(val.N( ) >= 10);
+    }
+
+    ffassert(val.M( ) == 1);
+
+    val = 0;
+    RN_ f0(val('.', 0, op_id));
+    int p[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9 }; //no need to swap 2, 5, 8 since symmetric
+
+
+    if (oe[0] < 0) {
+      swap(p[0], p[1]);
+    }
+
+    if (oe[1] < 0) {
+      swap(p[3], p[4]);
+    }
+
+    if (oe[2] < 0) {
+      swap(p[6], p[7]);
+    }
+
+ //No need to swap elemet 2, 5 and 8 since they are symmetric = do not depends on edge orientation
+
+    if ((whatd & Fop_id)) {
+      for (int i = 0; i < 10; ++i) {
+        for (int j = 0; j < 10; ++j) {
+          f0[p[i]] += C1[j][i] * l12[j];
+        }
+      }
+    }
+
+    if ((whatd & Fop_dx) || (whatd & Fop_dy)) {
+      R2 D0 = K.H(0), D1 = K.H(1), D2 = K.H(2);
+      R2 D12[] = {
+                 D0 * (l0 * l0*3.),
+                 D1 * (l1 * l1*3.),
+                 D2 * (l2 * l2*3.),
+                 D0 * (l0 * l1 *2.) + D1 * (l0 * l0),
+                 D0 * (l0 * l2 *2.) + D2 * (l0 * l0),
+                 D1 * (l1 * l0 *2.) + D0 * (l1 * l1),
+                 D1 * (l1 * l2 *2.) + D2 * (l1 * l1),
+                 D2 * (l2 * l0 *2.) + D0 * (l2 * l2),
+                 D2 * (l2 * l1 *2.) + D1 * (l2 * l2),
+                 D0 * (l1 * l2)  + D1* (l0 * l2) + D2* (l0 * l1) ,
+                };
+
+      if ((whatd & Fop_dx)) {
+        RN_ f0x(val('.', 0, op_dx));
+
+        for (int i = 0; i < 10; ++i) {
+          for (int j = 0; j < 10; ++j) {
+            f0x[p[i]] += C1[j][i] * D12[j].x;
+          }
+        }
+      }
+
+      if ((whatd & Fop_dy)) {
+        RN_ f0y(val('.', 0, op_dy));
+
+        for (int i = 0; i < 10; ++i) {
+          for (int j = 0; j < 10; ++j) {
+            f0y[p[i]] += C1[j][i] * D12[j].y;
+          }
+        }
+      }
+    }
+      if (whatd & Fop_D2) FBjet(whatd & Fop_D2, Th, K, PHat, val);    // the old element has no second derivatives
+  }
+
 }    // namespace Fem2D
 static TypeOfFE_P3nc VTypeOfFE_P3nc;
 static AddNewFE P1dcLagrange("P3nc", &VTypeOfFE_P3nc);
+// P3nc on the generic 2D mesh (mesh2): fespace Vh(Th2, P3nc) with a mesh2 Th2
+static Fem2D::TypeOfFE_P3nc_Mesh2 P3nc_Mesh2;
+static AddNewFEMesh2 Reg_P3nc_Mesh2(&VTypeOfFE_P3nc, &P3nc_Mesh2);
 
 static void finit( ) {
   // link with FreeFem++

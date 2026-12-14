@@ -159,6 +159,8 @@ static void Init_Scotch( ) {
   Global.Add("scotch", "(", new SCOTCH< const Mesh3, pmesh3, double >);
   Global.Add("scotch", "(", new SCOTCH< const MeshS, pmeshS, double >);
   Global.Add("scotch", "(", new SCOTCH< const MeshL, pmeshL, double >);
+  Global.Add("scotch", "(", new SCOTCH< const Mesh2, pmesh2, long >);      // generic 2D mesh (mesh2)
+  Global.Add("scotch", "(", new SCOTCH< const Mesh2, pmesh2, double >);
 }
 
 LOADFUNC(Init_Scotch)

@@ -1,6 +1,14 @@
 IFMACRO(!macroDDMidp)
 macro macroDDMidp()1// EOM
 include "getARGV.idp"
+IFMACRO(!meshN2d)
+  IFMACRO(FFMESH2)
+    NewMacro meshN2d()mesh2 EndMacro /* generic 2D mesh: scripts defining FFMESH2 before the include */
+  ENDIFMACRO
+  IFMACRO(!FFMESH2)
+    NewMacro meshN2d()mesh EndMacro  /* old 2D mesh (default) */
+  ENDIFMACRO
+ENDIFMACRO
 IFMACRO(!partitioner)
 macro partitioner()metis// EOM
 ENDIFMACRO
@@ -24,7 +32,7 @@ cout << "The macro 'partitioner' must be set to 'metis', 'scotch', or 'parmetis'
 exit(1);
 ENDIFMACRO
 IFMACRO(dimension,2)
-macro meshN()mesh// EOM             // two-dimensional problem
+macro meshN()meshN2d// EOM             // two-dimensional problem
 macro intN()int2d// EOM             // two-dimensional integral
 macro intN1()int1d// EOM            // one-dimensional integral
 macro readmeshN()readmesh// EOM     // two-dimensional problem
@@ -89,7 +97,7 @@ NewMacro defPlt#Th(vPrivate)vPrivate EndMacro
 macro plotMPI(Th, uPrivate, Pk, def, K, params)
 if(!NoGraphicWindow || usedARGV("-fglut") != -1) {
 IFMACRO(!meshN)
-    NewMacro meshN()mesh EndMacro
+    NewMacro meshN()meshN2d EndMacro
 ENDIFMACRO
 IFMACRO(!def)
     NewMacro def(i)i EndMacro
@@ -855,7 +863,7 @@ NewMacro intN()int1d EndMacro      /* one-dimensional integral              */
 ENDIFMACRO
 ENDIFMACRO
 IFMACRO(!meshN)
-NewMacro meshN()mesh EndMacro      /* two-dimensional problem               */
+NewMacro meshN()meshN2d EndMacro      /* two-dimensional problem               */
 NewMacro intN()int2d EndMacro      /* two-dimensional integral              */
 ENDIFMACRO
 ENDIFMACRO
@@ -968,7 +976,7 @@ if(ThName#Comm) {
 IFMACRO(!dimension)
     NewMacro dimension()2 EndMacro
 IFMACRO(!meshN)
-    NewMacro meshN()mesh EndMacro
+    NewMacro meshN()meshN2d EndMacro
     NewMacro intN()int2d EndMacro
 ENDIFMACRO
 ENDIFMACRO
@@ -1183,7 +1191,7 @@ NewMacro intN()int1d EndMacro      /* one-dimensional integral              */
 ENDIFMACRO
 ENDIFMACRO
 IFMACRO(!meshN)
-NewMacro meshN()mesh EndMacro      /* two-dimensional problem               */
+NewMacro meshN()meshN2d EndMacro      /* two-dimensional problem               */
 NewMacro intN()int2d EndMacro      /* two-dimensional integral              */
 ENDIFMACRO
 ENDIFMACRO
@@ -1293,7 +1301,7 @@ IFMACRO(meshtype,L)
 ENDIFMACRO
 ENDIFMACRO
 IFMACRO(!meshN)
-    NewMacro meshN()mesh EndMacro      /* two-dimensional problem               */
+    NewMacro meshN()meshN2d EndMacro      /* two-dimensional problem               */
     NewMacro intN()int2d EndMacro      /* two-dimensional integral              */
 ENDIFMACRO
 ENDIFMACRO
@@ -2029,7 +2037,7 @@ IFMACRO(!dimension)
 NewMacro dimension()2 EndMacro
 ENDIFMACRO
 IFMACRO(!meshN)
-NewMacro meshN()mesh EndMacro
+NewMacro meshN()meshN2d EndMacro
 ENDIFMACRO
 IFMACRO(!ThName#NestedIn#ThNew)
     real[int] bb(4 * dimension);
@@ -2281,7 +2289,7 @@ IFMACRO(!ThGatherName#Comm)
 NewMacro ThGatherName#Comm()mpiCommWorld EndMacro
 ENDIFMACRO
 IFMACRO(!meshN)
-NewMacro meshN()mesh EndMacro
+NewMacro meshN()meshN2d EndMacro
 ENDIFMACRO
     if(verbosity > 0 && ThName#Comm)
         mpiBarrier(ThName#Comm);
@@ -2332,7 +2340,7 @@ IFMACRO(!ThScatterName#Comm)
 NewMacro ThScatterName#Comm()mpiCommWorld EndMacro
 ENDIFMACRO
 IFMACRO(!meshN)
-NewMacro meshN()mesh EndMacro
+NewMacro meshN()meshN2d EndMacro
 ENDIFMACRO
     if(verbosity > 0 && ThScatterName#Comm)
         mpiBarrier(ThScatterName#Comm);
@@ -2392,7 +2400,7 @@ IFMACRO(!ThGatherName#Comm)
 NewMacro ThGatherName#Comm()mpiCommWorld EndMacro
 ENDIFMACRO
 IFMACRO(!meshN)
-NewMacro meshN()mesh EndMacro
+NewMacro meshN()meshN2d EndMacro
 ENDIFMACRO
 IFMACRO(!intN)
 NewMacro intN()int2d EndMacro
@@ -2508,7 +2516,7 @@ IFMACRO(!ThScatterName#Comm)
 NewMacro ThScatterName#Comm()mpiCommWorld EndMacro
 ENDIFMACRO
 IFMACRO(!meshN)
-NewMacro meshN()mesh EndMacro
+NewMacro meshN()meshN2d EndMacro
 ENDIFMACRO
     if(verbosity > 0 && ThScatterName#Comm)
         mpiBarrier(ThScatterName#Comm);

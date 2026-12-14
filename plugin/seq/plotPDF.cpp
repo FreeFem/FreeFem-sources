@@ -169,6 +169,7 @@
 #ifndef WITH_NO_INIT
 #include "ff++.hpp"
 #include "AFunction_ext.hpp"
+#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
 #endif
 
 #include <set>
@@ -909,7 +910,9 @@ void addComment( std::stringstream &Content,
     return;
 }
 
-void overlayMesh( std::stringstream &Content, const Fem2D::Mesh &Th,
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+void overlayMesh( std::stringstream &Content, const MMesh2 &Th,
 		  const double withmesh,
 		  const double scale, const double ar, const double x0, const double y0,
 		  const double marginl, const double marginb )
@@ -941,13 +944,15 @@ void overlayMesh( std::stringstream &Content, const Fem2D::Mesh &Th,
     return;
 }
 
-void drawBoundary( std::stringstream &Content, const Fem2D::Mesh &Th,
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+void drawBoundary( std::stringstream &Content, const MMesh2 &Th,
 		   const double scale, const double ar, const double x0, const double y0,
 		   const double marginl, const double marginb )
 {
     std::stringstream &st = Content;
 
-    const int &nEdges = Th.neb;
+    const int &nEdges = NbBE2d(Th);
 
     st << "q\n";
     st << PLOTPDFVAR::EDGE_WIDTH << " w\n"; // setlinewidth
@@ -956,8 +961,8 @@ void drawBoundary( std::stringstream &Content, const Fem2D::Mesh &Th,
 
     for(int k = 0; k < nEdges; k++){
 
-	const int &v0 = Th( Th.bedges[k][0] );
-	const int &v1 = Th( Th.bedges[k][1] );
+	const int &v0 = Th( Th.be(k)[0] );
+	const int &v1 = Th( Th.be(k)[1] );
 
 	// S : stroke, without closepath, s : closepath and stroke
 	st << scale*ar*(Th(v0).x-x0) << ' ' << scale*(Th(v0).y-y0) << " m "
@@ -1137,7 +1142,9 @@ void drawLegend_fill( std::stringstream &Content, const int nbfill, const double
 
 //----------------------------------------------------------------------
 
-void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+void plot_mesh( std::stringstream &Content, const MMesh2 &Th,
 		const double scale, const double ar, const double x0, const double y0,
 		const int marginl, const int marginb,
 		const double textfontsize, const bool monochrome,
@@ -1152,7 +1159,7 @@ void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
 
     const int nVertices = Th.nv;
     const int nElements = Th.nt;
-    const int nEdges    = Th.neb;
+    const int nEdges    = NbBE2d(Th);
     const double &r     = scale;
 
     std::stringstream &st = Content;
@@ -1228,8 +1235,8 @@ void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
 
 	for(int n = 0; n < nElements; n++){
 
-	    const Fem2D::Triangle &t = Th[n];
-	    const Fem2D::R2 g = ( t[0] + t[1] + t[2] ) / 3;
+	    const typename MMesh2::Element &t = Th[n];
+	    const Fem2D::R2 g = ( (Fem2D::R2)t[0] + (Fem2D::R2)t[1] + (Fem2D::R2)t[2] ) / 3;
 	    
 	    st << "1 0 0 1 " << r*ar*(g.x-x0) << ' ' << r*(g.y-y0) << " Tm "
 	       << "(" << id << ") Tj\n"; // show
@@ -1253,8 +1260,8 @@ void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
 
     for(int n = 0; n < nEdges; n++){
 
-	const int &v0 = Th( Th.bedges[n][0] );
-	const int &v1 = Th( Th.bedges[n][1] );
+	const int &v0 = Th( Th.be(n)[0] );
+	const int &v1 = Th( Th.be(n)[1] );
 
 	st << r*ar*(Th(v0).x-x0) << ' ' << r*(Th(v0).y-y0) << " m "
 	   << r*ar*(Th(v1).x-x0) << ' ' << r*(Th(v1).y-y0) << " l S\n";
@@ -1276,8 +1283,8 @@ void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
 
 	for(int n = 0; n < nEdges; n++){
 
-	    const int &v0 = Th( Th.bedges[n][0] );
-	    const int &v1 = Th( Th.bedges[n][1] );
+	    const int &v0 = Th( Th.be(n)[0] );
+	    const int &v1 = Th( Th.be(n)[1] );
 
 	    const double mx = ( Th(v0).x + Th(v1).x ) / 2;
 	    const double my = ( Th(v0).y + Th(v1).y ) / 2;
@@ -1290,7 +1297,7 @@ void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
 	    } else if(mode == MODE_BELABEL){
 
 		st << "1 0 0 1 " << r*ar*(mx-x0) << " " << r*(my-y0) << " Tm "
-		   << "(" << Th.be(n) << ") Tj\n"; // same as Th.bedges[n]
+		   << "(" << Th.be(n) << ") Tj\n"; // same as Th.be(n)
 	    }
 	    id++;
 	}
@@ -1359,7 +1366,9 @@ void trackP1isoline( std::vector<double> &px, std::vector<double> &py,
     return;
 }
 
-void plot_P1_isoline_body( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P1,
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+void plot_P1_isoline_body( std::stringstream &Content, const MMesh2 &Th, const KN<double> &f_P1,
 			   const std::vector<double> &isoline_val, const double cmin, const double cmax,
 			   const KNM<double> &palette, const double scale, const double ar,
 			   const double x0, const double y0,
@@ -1420,7 +1429,9 @@ void plot_P1_isoline_body( std::stringstream &Content, const Fem2D::Mesh &Th, co
     return;
 }
 
-void plot_P1_isoline( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P1,
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+void plot_P1_isoline( std::stringstream &Content, const MMesh2 &Th, const KN<double> &f_P1,
 		      const KNM<double> &palette,
 		      const int sizex, const int sizey, const double scale, const double ar,
 		      const double x0, const double y0, const double y1,
@@ -1472,7 +1483,9 @@ void plot_P1_isoline( std::stringstream &Content, const Fem2D::Mesh &Th, const K
 
 //----------------------------------------------------------------------
 
-void plot_P1_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P1_,
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+void plot_P1_fill( std::stringstream &Content, const MMesh2 &Th, const KN<double> &f_P1_,
 		   const KNM<double> &palette,
 		   const int sizex, const int sizey, const double scale, const double ar,
 		   const double x0, const double y0, const double y1,
@@ -1484,7 +1497,7 @@ void plot_P1_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<d
 {
     const int &nVertices  = Th.nv;
     const int &nTriangles = Th.nt;
-    const int &nEdges     = Th.neb;
+    const int &nEdges     = NbBE2d(Th);
     const double &r       = scale;
 
     const double fmax = (frange)? (*frange)[1]: f_P1_.max();
@@ -1668,7 +1681,9 @@ void plot_P1_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<d
 // P0 Finite Element
 //----------------------------------------------------------------------
 
-void plot_P0_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P0,
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+void plot_P0_fill( std::stringstream &Content, const MMesh2 &Th, const KN<double> &f_P0,
 		   const KNM<double> &palette,
 		   const int sizex, const int sizey, const double scale, const double ar,
 		   const double x0, const double y0, const double y1,
@@ -1680,7 +1695,7 @@ void plot_P0_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<d
 {
     const int &nVertices  = Th.nv;
     const int &nTriangles = Th.nt;
-    const int &nEdges     = Th.neb;
+    const int &nEdges     = NbBE2d(Th);
     const double &r       = scale;
 
     const double fmax = (frange)? (*frange)[1]: f_P0.max();
@@ -2526,7 +2541,9 @@ void trackHyperbola( std::vector< std::vector<double> > &Cx, std::vector< std::v
     return;
 }
 
-void plot_P2_isoline_body( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P2_,
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+void plot_P2_isoline_body( std::stringstream &Content, const MMesh2 &Th, const KN<double> &f_P2_,
 			   const std::vector<double> &isoline_val, const double cmin, const double cmax,
 			   const KNM<double> &palette, const double scale, const double ar,
 			   const double x0, const double y0,
@@ -2699,7 +2716,9 @@ void plot_P2_isoline_body( std::stringstream &Content, const Fem2D::Mesh &Th, co
     return;
 }
 
-void plot_P2_isoline( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P2_,
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+void plot_P2_isoline( std::stringstream &Content, const MMesh2 &Th, const KN<double> &f_P2_,
 		      const KNM<double> &palette,
 		      const int sizex, const int sizey, const double scale, const double ar,
 		      const double x0, const double y0, const double y1,
@@ -2940,8 +2959,10 @@ double findFillValue( const std::vector<double> &cx, const std::vector<double> &
     return sum / npoints;
 }
 
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
 void P2_fill_linear( std::stringstream &Content,
-		     const Fem2D::Mesh &Th, const int triangle_id,
+		     const MMesh2 &Th, const int triangle_id,
 		     const double *const vf,
 		     const KNM<double> &palette,
 		     const double fmax, const double fmin, const double df,
@@ -3101,7 +3122,9 @@ void P2_fill_linear( std::stringstream &Content,
     return;
 }
 
-void plot_P2_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P2_,
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+void plot_P2_fill( std::stringstream &Content, const MMesh2 &Th, const KN<double> &f_P2_,
 		   const KNM<double> &palette,
 		   const int sizex, const int sizey, const double scale, const double ar,
 		   const double x0, const double y0, const double y1,
@@ -3428,7 +3451,9 @@ void plot_vector( std::stringstream &Content,
     return;
 }
 
-void plot_vector2flow( std::stringstream &Content, const Fem2D::Mesh &Th,
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+void plot_vector2flow( std::stringstream &Content, const MMesh2 &Th,
 		       const KN<double> &fx, const KN<double> &fy,
 		       const KN<double> &f2, const KN<double> &f2m, const bool isolineP2,
 		       const bool fromVertex, const KNM<double> &palette,
@@ -3448,7 +3473,7 @@ void plot_vector2flow( std::stringstream &Content, const Fem2D::Mesh &Th,
 
     const int &nVertices  = Th.nv;
     const int &nTriangles = Th.nt;
-    const int &nEdges     = Th.neb;
+    const int &nEdges     = NbBE2d(Th);
     const double &r       = scale;
 
     const double fmax = (frange)? (*frange)[1]: f2.max();
@@ -3609,6 +3634,7 @@ void plot_vector2flow( std::stringstream &Content, const Fem2D::Mesh &Th,
 // Interface
 //----------------------------------------------------------------------
 
+template< class MMesh2 >
 class PLOTPDF_Op : public E_F0mps
 {
 public:
@@ -3654,7 +3680,8 @@ public:
     AnyType operator()(Stack stack) const;
 };
 
-basicAC_F0::name_and_type PLOTPDF_Op::name_param[] =
+template< class MMesh2 >
+basicAC_F0::name_and_type PLOTPDF_Op< MMesh2 >::name_param[] =
 {
     {  "size",      &typeid(long)},
     {  "ar",        &typeid(double)},
@@ -3697,7 +3724,8 @@ basicAC_F0::name_and_type PLOTPDF_Op::name_param[] =
     //{  "varrow",    &typeid(KN<double>*)}, // not implemented
 };
 
-AnyType PLOTPDF_Op::operator()(Stack stack) const
+template< class MMesh2 >
+AnyType PLOTPDF_Op< MMesh2 >::operator()(Stack stack) const
 {
     // options
     const long draw_pane_size = arg(0,stack,PLOTPDFVAR::DEFAULT_PAGESIZE);
@@ -3860,9 +3888,9 @@ AnyType PLOTPDF_Op::operator()(Stack stack) const
     //----------------------------------------
     // Lower & Upper Bound of Domain
     //----------------------------------------
-    const Mesh *const pTh = GetAny<const Mesh *const>((*eTh)(stack));
+    const MMesh2 *const pTh = GetAny<const MMesh2 *>((*eTh)(stack));
     ffassert(pTh);
-    const Fem2D::Mesh & Th(*pTh);
+    const MMesh2 & Th(*pTh);
     const int nVertices  = Th.nv;
     const int nTriangles = Th.nt;
 
@@ -4548,32 +4576,33 @@ AnyType PLOTPDF_Op::operator()(Stack stack) const
     return true;
 }
 
+template< class MMesh2 >
 class PLOTPDF: public OneOperator
 {
     const int argc;
 public:
-    PLOTPDF()     : OneOperator( atype<long>(), atype<std::string*>(), atype<const Mesh*>() ), argc(2) {}
-    PLOTPDF(int)  : OneOperator( atype<long>(), atype<std::string*>(), atype<const Mesh*>(), atype<double>() ), argc(3) {}
-    //PLOTPDF(int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const Mesh*>(), atype<E_Array>() ), argc(4) {}
+    PLOTPDF()     : OneOperator( atype<long>(), atype<std::string*>(), atype<const MMesh2*>() ), argc(2) {}
+    PLOTPDF(int)  : OneOperator( atype<long>(), atype<std::string*>(), atype<const MMesh2*>(), atype<double>() ), argc(3) {}
+    //PLOTPDF(int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const MMesh2*>(), atype<E_Array>() ), argc(4) {}
     // vector field
-    PLOTPDF(int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const Mesh*>(), atype<E_Array>() ), argc(3) {}
+    PLOTPDF(int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const MMesh2*>(), atype<E_Array>() ), argc(3) {}
 
     // complex-valued function
-    PLOTPDF(int,int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const Mesh*>(), atype<Complex>() ), argc(5) {}
+    PLOTPDF(int,int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const MMesh2*>(), atype<Complex>() ), argc(5) {}
     
     E_F0 * code(const basicAC_F0 & args) const
     {
         if(argc == 2) {
 
 	    // mesh
-            return  new PLOTPDF_Op( args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]) );
+            return  new PLOTPDF_Op< MMesh2 >( args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]) );
 
         } else if(argc == 3) {
 	    
 	    if( BCastTo<double>( args[2] ) ){
 
 		// scalar (real-valued) function
-		return  new PLOTPDF_Op( args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]), t[2]->CastTo(args[2]) );
+		return  new PLOTPDF_Op< MMesh2 >( args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]), t[2]->CastTo(args[2]) );
 
 	    } else if( args[2].left() == atype<E_Array>() ) {
 
@@ -4587,13 +4616,13 @@ public:
 		}
 		Expression fx = to<double>( (*a2)[0] );
 		Expression fy = to<double>( (*a2)[1] );
-		return  new PLOTPDF_Op( args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]), t[2]->CastTo(args[2]), fx, fy ); 
+		return  new PLOTPDF_Op< MMesh2 >( args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]), t[2]->CastTo(args[2]), fx, fy ); 
 	    }
 
 	} else if(argc == 5) {
 
 	    // complex-valued function
-	    return new PLOTPDF_Op( args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]), t[2]->CastTo(args[2]), static_cast<Complex>(0) );
+	    return new PLOTPDF_Op< MMesh2 >( args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]), t[2]->CastTo(args[2]), static_cast<Complex>(0) );
 	}
 	ffassert(0);
     }
@@ -4611,10 +4640,15 @@ static void Load_Init()
 	std::cout << "plotPDF: The manual and latest version are found at http://www-an.acs.i.kyoto-u.ac.jp/~fujiwara/ff" << std::endl;
     }
 
-    Global.Add("plotPDF", "(", new PLOTPDF);        // mesh only
-    Global.Add("plotPDF", "(", new PLOTPDF(0));     // real valued
-    Global.Add("plotPDF", "(", new PLOTPDF(0,0));   // vector valued
-    Global.Add("plotPDF", "(", new PLOTPDF(0,0,0)); // complex-valued
+    Global.Add("plotPDF", "(", new PLOTPDF< Mesh >);        // mesh only
+    Global.Add("plotPDF", "(", new PLOTPDF< Mesh >(0));     // real valued
+    Global.Add("plotPDF", "(", new PLOTPDF< Mesh >(0,0));   // vector valued
+    Global.Add("plotPDF", "(", new PLOTPDF< Mesh >(0,0,0)); // complex-valued
+    // generic 2D mesh (mesh2)
+    Global.Add("plotPDF", "(", new PLOTPDF< Mesh2 >);
+    Global.Add("plotPDF", "(", new PLOTPDF< Mesh2 >(0));
+    Global.Add("plotPDF", "(", new PLOTPDF< Mesh2 >(0,0));
+    Global.Add("plotPDF", "(", new PLOTPDF< Mesh2 >(0,0,0));
 }
 
 LOADFUNC( Load_Init );

@@ -247,6 +247,8 @@ basicAC_F0::name_and_type  ConnectedComponents<Mesh,K>::name_param[]= {
 static void inittt( ) {
     Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh,double> > );
     Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh,long> > );
+    Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh2,double> > );// generic 2D mesh (mesh2)
+    Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh2,long> > );
     Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh3,double> > );
     Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh3,long> > );
     Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<MeshL,double> > );
@@ -255,10 +257,12 @@ static void inittt( ) {
     Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<MeshS,long> > );
     Global.Add("iminKP1", "(",new OneOperator2s_<KN_<long>,pmesh3,KN<double> * >(iminKP1));
     Global.Add("iminKP1", "(",new OneOperator2s_<KN_<long>,pmesh,KN<double> * >(iminKP1));
+    Global.Add("iminKP1", "(",new OneOperator2s_<KN_<long>,pmesh2,KN<double> * >(iminKP1));
     Global.Add("iminKP1", "(",new OneOperator2s_<KN_<long>,pmeshL,KN<double> * >(iminKP1));
     Global.Add("iminKP1", "(",new OneOperator2s_<KN_<long>,pmeshS,KN<double> * >(iminKP1));
     Global.Add("imaxKP1", "(",new OneOperator2s_<KN_<long>,pmesh3,KN<double> * >(imaxKP1));
     Global.Add("imaxKP1", "(",new OneOperator2s_<KN_<long>,pmesh,KN<double> * >(imaxKP1));
+    Global.Add("imaxKP1", "(",new OneOperator2s_<KN_<long>,pmesh2,KN<double> * >(imaxKP1));
     Global.Add("imaxKP1", "(",new OneOperator2s_<KN_<long>,pmeshL,KN<double> * >(imaxKP1));
     Global.Add("imaxKP1", "(",new OneOperator2s_<KN_<long>,pmeshS,KN<double> * >(imaxKP1));
 /*

@@ -128,6 +128,7 @@ AnyType MatrixEdgeP1< Mesh >::operator( )(Stack stack) const {
 static void Load_Init( ) {
   if (verbosity > 4) cout << " load: init Mat Edge 1 " << endl;
   Global.Add("MatrixEdgeP1", "(", new OneOperatorCode< MatrixEdgeP1< Mesh > >( ));
+  Global.Add("MatrixEdgeP1", "(", new OneOperatorCode< MatrixEdgeP1< Mesh2 > >( ));    // generic 2D mesh (mesh2)
   Global.Add("MatrixEdgeP1", "(", new OneOperatorCode< MatrixEdgeP1< Mesh3 > >( ));
 }
 

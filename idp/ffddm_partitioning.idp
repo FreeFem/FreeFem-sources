@@ -1,3 +1,11 @@
+IFMACRO(!meshN2d)
+  IFMACRO(FFMESH2)
+    NewMacro meshN2d()mesh2 EndMacro /* generic 2D mesh: scripts defining FFMESH2 before the include */
+  ENDIFMACRO
+  IFMACRO(!FFMESH2)
+    NewMacro meshN2d()mesh EndMacro  /* old 2D mesh (default) */
+  ENDIFMACRO
+ENDIFMACRO
 load "scotch"
 load "metis"
 
@@ -434,7 +442,7 @@ macro ffddminitDmeshf(prmesh,comm)
 IFMACRO(!prmesh#meshinit)
 
 IFMACRO(((!prmesh#dim)&(dimension,2))|(prmesh#dim,2))
-NewMacro prmesh#meshN()mesh EndMacro             /* two-dimensional problem  */
+NewMacro prmesh#meshN()meshN2d EndMacro          /* two-dimensional problem  */
 NewMacro prmesh#intN()int2d EndMacro             /* two-dimensional integral */
 NewMacro prmesh#intbN()int1d EndMacro            /* one-dimensional integral */
 NewMacro prmesh#minimalMesh()square(1,1) EndMacro

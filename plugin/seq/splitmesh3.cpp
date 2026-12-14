@@ -34,21 +34,25 @@ using namespace std;
 #include "rgraph.hpp"
 #include "RNM.hpp"
 #include <fem.hpp>
+#include "ff++.hpp"    // Mesh2
+#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
 #include <cmath>
 
 using namespace Fem2D;
 
-Mesh const *SplitMesh3(Stack stack, Fem2D::Mesh const *const &pTh) {
+// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
+template< class MMesh2 >
+MMesh2 const *SplitMesh3(Stack stack, MMesh2 const *const &pTh) {
   assert(pTh);
-  const Mesh &Th(*pTh);    // le maillage d'origne a decoupe
-  using Fem2D::BoundaryEdge;
-  using Fem2D::Mesh;
+  const MMesh2 &Th(*pTh);    // le maillage d'origne a decoupe
+  typedef Mesh2dTools< MMesh2 > Tools;    // what differs between the old and the generic 2D mesh
+  typedef typename Tools::V Vertex;
+  typedef typename Tools::T Triangle;
+  typedef typename Tools::B BoundaryEdge;
   using Fem2D::R2;
-  using Fem2D::Triangle;
-  using Fem2D::Vertex;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
-  int neb = Th.neb;    // nombre d'aretes fontiere
+  int neb = Tools::nbe(Th);    // nombre d'aretes fontiere
   // allocation des nouveaux items du maillage
   Vertex *v = new Vertex[nbv + nbt];
   Triangle *t = new Triangle[nbt * 3];
@@ -58,7 +62,7 @@ Mesh const *SplitMesh3(Stack stack, Fem2D::Mesh const *const &pTh) {
 
   // copie des anciens sommets (remarque il n'y a pas operateur de copy des sommets)
   for (int i = 0; i < nbv; i++) {
-    Vertex &V = Th(i);
+    const Vertex &V = Th(i);
     vv->x = V.x;
     vv->y = V.y;
     vv->lab = V.lab;
@@ -67,7 +71,7 @@ Mesh const *SplitMesh3(Stack stack, Fem2D::Mesh const *const &pTh) {
 
   // generation des points barycentre de trianngles
   for (int k = 0; k < nbt; k++) {
-    Triangle &K = Th[k];
+    const Triangle &K = Th[k];
     R2 G = ((R2)K[0] + K[1] + K[2]) / 3.;
     vv->x = G.x;
     vv->y = G.y;
@@ -83,27 +87,24 @@ Mesh const *SplitMesh3(Stack stack, Fem2D::Mesh const *const &pTh) {
     int i0 = Th(i, 0), i1 = Th(i, 1), i2 = Th(i, 2);
     int ii = nbv + i;    // numero du
     // les 3 triangles par triangles origines
-    (*tt++).set(v, ii, i1, i2, Th[i].lab);
-    (*tt++).set(v, i0, ii, i2, Th[i].lab);
-    (*tt++).set(v, i0, i1, ii, Th[i].lab);
+    Tools::setT(*tt++, v, ii, i1, i2, Th[i].lab);
+    Tools::setT(*tt++, v, i0, ii, i2, Th[i].lab);
+    Tools::setT(*tt++, v, i0, i1, ii, Th[i].lab);
   }
 
   // les arete frontieres qui n'ont pas change
   BoundaryEdge *bb = b;
 
   for (int i = 0; i < neb; i++) {
-    int i1 = Th(Th.bedges[i][0]);
-    int i2 = Th(Th.bedges[i][1]);
-    int lab = Th.bedges[i].lab;
-    *bb++ = BoundaryEdge(v, i1, i2, lab);
+    int i1 = Th(Th.be(i)[0]);
+    int i2 = Th(Th.be(i)[1]);
+    int lab = Th.be(i).lab;
+    Tools::setB(*bb++, v, i1, i2, lab);
   }
 
   // generation de la class Mesh a partir des 3 tableaux : v,t,b
   {
-    Mesh *m = new Mesh(nbv + nbt, nbt * 3, neb, v, t, b);
-    R2 Pn, Px;
-    m->BoundingBox(Pn, Px);
-    m->quadtree = new Fem2D::FQuadTree(m, Pn, Px, m->nv);
+    MMesh2 *m = Tools::build(nbv + nbt, nbt * 3, neb, v, t, b);
     // m->decrement();
     Add2StackOfPtr2FreeRC(stack, m);
     return m;
@@ -120,7 +121,8 @@ static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitme
     cout << " lood: Split3  " << endl;
   }
 
-  Global.Add("splitmesh3", "(", new OneOperator1s_< Mesh const *, Mesh const * >(SplitMesh3));
+  Global.Add("splitmesh3", "(", new OneOperator1s_< Mesh const *, Mesh const * >(SplitMesh3< Mesh >));
+  Global.Add("splitmesh3", "(", new OneOperator1s_< Mesh2 const *, Mesh2 const * >(SplitMesh3< Mesh2 >));    // generic 2D mesh (mesh2)
   // utilisation
   // mesh Th,Th3;
   // ... construction du maillage Th ici

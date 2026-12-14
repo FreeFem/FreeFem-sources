@@ -64,6 +64,12 @@ void Mesh2Bemtool(const Fem2D::Mesh &, bemtool::Geometry &, bemtoolmesh & ) {
     assert(0);
 }
 
+// generic 2D mesh (mesh2): as the old 2D mesh, only an output mesh of a potential, never a BEM mesh
+template<class bemtoolmesh>
+void Mesh2Bemtool(const Fem2D::Mesh2 &, bemtool::Geometry &, bemtoolmesh & ) {
+    assert(0);
+}
+
 template<class ffmesh, class bemtoolmesh>
 void Mesh2Bemtool(const ffmesh &Th, bemtool::Geometry &node, bemtoolmesh &mesh ) {
     

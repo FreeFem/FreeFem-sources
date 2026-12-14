@@ -33,6 +33,7 @@ using namespace std;
 #include "cfloat"
 #include "ff++.hpp"
 
+template< class MMesh2 >
 class MatrixUpWind0 : public E_F0mps {
  public:
   typedef Matrice_Creuse< R > *Result;
@@ -40,7 +41,7 @@ class MatrixUpWind0 : public E_F0mps {
   MatrixUpWind0(const basicAC_F0 &args) {
     args.SetNameParam( );
     emat = args[0];                      // the matrix expression
-    expTh = to< pmesh >(args[1]);        // a the expression to get the mesh
+    expTh = to< const MMesh2 * >(args[1]);        // a the expression to get the mesh
     expc = CastTo< double >(args[2]);    // the expression to get c  (must be a double)
     // a array expression [ a, b]
     const E_Array *a = dynamic_cast< const E_Array * >((Expression)args[3]);
@@ -56,11 +57,11 @@ class MatrixUpWind0 : public E_F0mps {
   ~MatrixUpWind0( ) {}
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< Matrice_Creuse< R > * >( ), atype< pmesh >( ), atype< double >( ),
+    return ArrayOfaType(atype< Matrice_Creuse< R > * >( ), atype< const MMesh2 * >( ), atype< double >( ),
                         atype< E_Array >( ));
   }
 
-  static E_F0 *f(const basicAC_F0 &args) { return new MatrixUpWind0(args); }
+  static E_F0 *f(const basicAC_F0 &args) { return new MatrixUpWind0< MMesh2 >(args); }
 
   AnyType operator( )(Stack s) const;
 };
@@ -99,13 +100,14 @@ int fvmP1P0(double q[3][2], double u[2], double c[3], double a[3][3],
 }
 
 // the evaluation routine
-AnyType MatrixUpWind0::operator( )(Stack stack) const {
+template< class MMesh2 >
+AnyType MatrixUpWind0< MMesh2 >::operator( )(Stack stack) const {
   Matrice_Creuse< R > *sparce_mat = GetAny< Matrice_Creuse< R > * >((*emat)(stack));
   MatriceMorse< R > *amorse = 0;
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  const Mesh *pTh = GetAny< pmesh >((*expTh)(stack));
+  const MMesh2 *pTh = GetAny< const MMesh2 * >((*expTh)(stack));
   ffassert(pTh);
-  const Mesh &Th(*pTh);
+  const MMesh2 &Th(*pTh);
   {
     MatriceMorse< R > *pAij = new MatriceMorse< R >(Th.nv,-1,0,0), &Aij = *pAij;
 
@@ -124,8 +126,8 @@ AnyType MatrixUpWind0::operator( )(Stack stack) const {
     }
 
     for (int k = 0; k < Th.nt; k++) {
-      const Triangle &K(Th[k]);
-      const Vertex &A(K[0]), &B(K[1]), &C(K[2]);
+      const typename MMesh2::Element &K(Th[k]);
+      const typename MMesh2::Vertex &A(K[0]), &B(K[1]), &C(K[2]);
       R2 Pt(1. / 3., 1. / 3.);
       R u[2];
       MeshPointStack(stack)->set(Th, K(Pt), Pt, K, K.lab);
@@ -166,7 +168,8 @@ AnyType MatrixUpWind0::operator( )(Stack stack) const {
 
 static void Load_Init( ) {
   cout << " lood: init Mat Chacon " << endl;
-  Global.Add("MatUpWind1", "(", new OneOperatorCode< MatrixUpWind0 >( ));
+  Global.Add("MatUpWind1", "(", new OneOperatorCode< MatrixUpWind0< Mesh > >( ));
+  Global.Add("MatUpWind1", "(", new OneOperatorCode< MatrixUpWind0< Mesh2 > >( ));    // generic 2D mesh (mesh2)
 }
 
 LOADFUNC(Load_Init)

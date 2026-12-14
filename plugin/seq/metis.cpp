@@ -334,6 +334,30 @@ static void Load_Init( ) {
     Global.Add("metisnodal","(",new OneOperator2_<double,pfer,long>(metisFE<pfer,0>));
     Global.Add("metisdual","(",new OneOperator2_<double,pfer,long>(metisFE<pfer,1>));
 
+  // generic 2D mesh (mesh2)
+  Global.Add(
+    "metisnodal", "(",
+    new OneOperator3_< KN< long > *, KN< long > *, const Mesh2 *, long,
+                       E_F_stackF0F0F0_< KN< long > *, KN< long > *, const Mesh2 *, long > >(
+      &partmetis< const Mesh2, 0 >));
+  Global.Add(
+    "metisdual", "(",
+    new OneOperator3_< KN< long > *, KN< long > *, const Mesh2 *, long,
+                       E_F_stackF0F0F0_< KN< long > *, KN< long > *, const Mesh2 *, long > >(
+      &partmetis< const Mesh2, 1 >));
+  Global.Add(
+    "metisnodal", "(",
+    new OneOperator3_< KN< double > *, KN< double > *, const Mesh2 *, long,
+                       E_F_stackF0F0F0_< KN< double > *, KN< double > *, const Mesh2 *, long > >(
+      &partmetis< const Mesh2, 0 >));
+  Global.Add(
+    "metisdual", "(",
+    new OneOperator3_< KN< double > *, KN< double > *, const Mesh2 *, long,
+                       E_F_stackF0F0F0_< KN< double > *, KN< double > *, const Mesh2 *, long > >(
+      &partmetis< const Mesh2, 1 >));
+    Global.Add("metisnodal","(",new OneOperator2_<double,pf2r,long>(metisFE<pf2r,0>));
+    Global.Add("metisdual","(",new OneOperator2_<double,pf2r,long>(metisFE<pf2r,1>));
+
 }
 
 LOADFUNC(Load_Init)

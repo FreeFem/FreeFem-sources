@@ -47,6 +47,7 @@
 
 #include "ff++.hpp"
 #include "AddNewFE.h"
+#include "Mesh2_jet.hpp"    // Jet2: derivatives for the Mesh2 version
 
 namespace Fem2D {
   // ------ P2 Morley 2d
@@ -409,5 +410,260 @@ static TypeOfFE_Morley_3d Morley_3d;    // TypeOfFE_Edge1_3d is the name of the 
 GTypeOfFE< Mesh3 > &GMorley3d(Morley_3d);    // GTypeOfFE<Mesh3> is the mother class
 static AddNewFE3 AddGMorley3d("Morley3d", &GMorley3d);    // Edge13d will be the name used by the user
 
+
+  // ---- generic 2D mesh (Mesh2) version ----
+  // Version of P2Morley for the generic 2D mesh (mesh2):
+  // Polynomial space P2, 6 dof with the same local numbering as the old element:
+  //   dof i (i = 0,1,2): value at the vertex i,
+  //   dof 3+e (e = 0,1,2): derivative along N_e at the middle of the edge e (opposite to the vertex e), with
+  //     N_e = EdgeOrientation(e) * Edge(e).perp()   (not normalized: length |e|, same sign as the old element).
+  // As the old element it is declared with 3 components (u, u_x, u_y) so that the interpolation can use the
+  // gradient:  Vh [u, ux, uy] = [f, dx f, dy f];  the components 1 and 2 of the basis functions are the
+  // derivatives of the component 0.
+  class TypeOfFE_P2Morley_Mesh2 : public GTypeOfFE< Mesh2 > {
+   public:
+    typedef Mesh2 Mesh;
+    typedef Mesh2::Element Element;
+    typedef GFElement< Mesh2 > FElement;
+    static int dfon[];
+
+    TypeOfFE_P2Morley_Mesh2( );
+    void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
+            RNMK_ &val) const;
+    void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
+             int *nump) const;
+  };
+
+  int TypeOfFE_P2Morley_Mesh2::dfon[] = {1, 1, 0, 0};    // dof per vertex, edge, triangle, volume
+
+  TypeOfFE_P2Morley_Mesh2::TypeOfFE_P2Morley_Mesh2( )
+    : GTypeOfFE< Mesh2 >(dfon, 3, 2, 3 + 6, 6, false, false) {
+    const R2 Pt[] = {R2(0, 0), R2(1, 0), R2(0, 1), R2(0.5, 0.5), R2(0, 0.5), R2(0.5, 0)};
+    int kk = 0;
+
+    for (int p = 0; p < 3; p++, kk++) {    // value at the vertices
+      this->PtInterpolation[p] = Pt[p];
+      this->pInterpolation[kk] = p;
+      this->cInterpolation[kk] = 0;
+      this->dofInterpolation[kk] = p;
+      this->coefInterpolation[kk] = 1.;
+    }
+
+    for (int e = 0; e < 3; ++e) {    // gradient at the middle of the edge e; coef = N_e, filled by set
+      int p = 3 + e;
+      this->PtInterpolation[p] = Pt[p];
+      for (int c = 1; c <= 2; ++c, ++kk) {
+        this->pInterpolation[kk] = p;
+        this->cInterpolation[kk] = c;
+        this->dofInterpolation[kk] = 3 + e;
+        this->coefInterpolation[kk] = 0.;
+      }
+    }
+
+    ffassert(kk == this->NbcoefforInterpolation);
+  }
+
+  void TypeOfFE_P2Morley_Mesh2::set(const Mesh &Th, const Element &K,
+                                    InterpolationMatrix< RdHat > &M, int ocoef, int odf,
+                                    int *nump) const {
+    int k = ocoef;
+    for (int i = 0; i < 3; i++) M.coef[k++] = 1;
+    for (int i = 0; i < 3; i++) {
+      R2 N(K.Edge(i).perp( ));
+      N *= K.EdgeOrientation(i);
+      M.coef[k++] = N.x;
+      M.coef[k++] = N.y;
+    }
+  }
+
+  void TypeOfFE_P2Morley_Mesh2::FB(const What_d whatdn, const Mesh &Th, const Element &K,
+                                   const RdHat &P, RNMK_ &val) const {
+    // body of the element of the old 2D mesh, verbatim (same floating-point operations)
+    bool whatd[last_operatortype];    // the operators asked, as the array of the old 2D elements
+    for (int i = 0; i < last_operatortype; ++i) whatd[i] = (whatdn & (1 << i)) != 0;
+
+    typedef double R;
+    R2 A(K[0]), B(K[1]), C(K[2]);
+    R l0 = 1 - P.x - P.y, l1 = P.x, l2 = P.y;
+    R2 Dl[3] = {K.H(0), K.H(1), K.H(2)};
+    R2 E[3] = {K.Edge(0), K.Edge(1), K.Edge(2)};
+    double sgE[3] = {(double)K.EdgeOrientation(0), (double)K.EdgeOrientation(1), (double)K.EdgeOrientation(2)};
+    R2 Ne[3] = {E[0].perp( ) * sgE[0], E[1].perp( ) * sgE[1], E[2].perp( ) * sgE[2]};
+    double ccc[] = {1. / (Dl[0], Ne[0]), 1. / (Dl[1], Ne[1]), 1. / (Dl[2], Ne[2])};
+    R l3 = (l0 - l0 * l0) * ccc[0];
+    R l4 = (l1 - l1 * l1) * ccc[1];
+    R l5 = (l2 - l2 * l2) * ccc[2];
+    R dl3 = (1 - 2 * l0) * ccc[0];
+    R dl4 = (1 - 2 * l1) * ccc[1];
+    R dl5 = (1 - 2 * l2) * ccc[2];
+
+    KN< bool > wd(KN_< const bool >(whatd, last_operatortype));
+    KN< int > wd_op(last_operatortype), wd_j(last_operatortype);
+    wd_j = 0;
+    wd_op = -1;
+    if (whatd[op_id]) {
+      wd[op_dx] = wd[op_dy] = true;
+      wd_op[op_dx] = wd_op[op_dy] = op_id;
+      wd_j[op_dx] = 1;
+      wd_j[op_dy] = 2;
+    }
+
+    if (whatd[op_dx]) {
+      wd[op_dxx] = wd[op_dxy] = true;
+      wd_op[op_dxx] = wd_op[op_dxy] = op_dx;
+      wd_j[op_dxx] = 1;
+      wd_j[op_dxy] = 2;
+    }
+
+    if (whatd[op_dy]) {
+      wd[op_dyy] = wd[op_dxy] = true;
+      wd_op[op_dxy] = wd_op[op_dyy] = op_dy;
+      wd_j[op_dxy] = 1;
+      wd_j[op_dyy] = 2;
+    }
+
+    // on previligie les originaux
+    for (int i = 0; i < last_operatortype; ++i) {
+      if (whatd[i]) {
+        wd_op[i] = i;
+        wd_j[i] = 0;
+      }
+    }
+
+    val = 0;
+
+    throwassert(val.N( ) >= 6);
+    throwassert(val.M( ) == 3);
+
+    val = 0;
+
+    if (wd[op_id]) {
+      RN_ f(val('.', 0, op_id));
+
+      f[0] = l0;
+      f[1] = l1;
+      f[2] = l2;
+      // remark  \int_O \Delta u = \int_G \dn(u)
+      // \Delta l1^2 = Div ( 2 l1 \nalba l1) = 2 (\nalba l1,\nalba l1)
+      f[3] = l3;    // (1-2 lO) \nabla l0
+      f[4] = l4;
+      f[5] = l5;
+    }
+
+    if (wd[op_dx]) {
+      RN_ fx(val('.', wd_j[op_dx], wd_op[op_dx]));
+
+      fx[0] = Dl[0].x;
+      fx[1] = Dl[1].x;
+      fx[2] = Dl[2].x;
+
+      fx[3] = dl3 * Dl[0].x;
+      fx[4] = dl4 * Dl[1].x;
+      fx[5] = dl5 * Dl[2].x;
+    }
+
+    if (wd[op_dy]) {
+      // RN_ fy(val('.',0,op_dy));
+      RN_ fy(val('.', wd_j[op_dy], wd_op[op_dy]));
+      fy[0] = Dl[0].y;
+      fy[1] = Dl[1].y;
+      fy[2] = Dl[2].y;
+
+      fy[3] = dl3 * Dl[0].y;
+      fy[4] = dl4 * Dl[1].y;
+      fy[5] = dl5 * Dl[2].y;
+    }
+
+    if (wd[op_dxx]) {
+      // RN_ fxx(val('.',0,op_dxx));
+      RN_ fxx(val('.', wd_j[op_dxx], wd_op[op_dxx]));
+      fxx[3] = Dl[0].x * Dl[0].x * ccc[0] * -2.;
+      fxx[4] = Dl[1].x * Dl[1].x * ccc[1] * -2.;
+      fxx[5] = Dl[2].x * Dl[2].x * ccc[2] * -2.;
+    }
+
+    if (wd[op_dyy]) {
+      // RN_ fyy(val('.',0,op_dyy));
+      RN_ fyy(val('.', wd_j[op_dyy], wd_op[op_dyy]));
+
+      fyy[3] = Dl[0].y * Dl[0].y * ccc[0] * -2.;
+      fyy[4] = Dl[1].y * Dl[1].y * ccc[1] * -2.;
+      fyy[5] = Dl[2].y * Dl[2].y * ccc[2] * -2.;
+    }
+
+    if (wd[op_dxy]) {
+      assert(val.K( ) > wd_op[op_dxy]);
+
+      // RN_ fxy(val('.',0,op_dxy));
+      RN_ fxy(val('.', wd_j[op_dxy], wd_op[op_dxy]));
+      fxy[3] = Dl[0].x * Dl[0].y * ccc[0] * -2.;
+      fxy[4] = Dl[1].x * Dl[1].y * ccc[1] * -2.;
+      fxy[5] = Dl[2].x * Dl[2].y * ccc[2] * -2.;
+    }
+
+    {
+      int vop[last_operatortype] = {}, nop = 0;
+
+      for (int j = 0; j < last_operatortype; j++) {
+        if (wd[j]) {
+          vop[nop++] = j;
+        }
+      }
+
+      // mise a zero des flux of int_e_j dn(w_i) pour i,j = 0,..,2
+
+      for (int i = 0; i < 3; ++i) {
+        for (int e = 0; e < 3; ++e) {
+          // 0= int_e  w_i = dn(li) - a = a = (Dn[i],N)
+          double a = (Dl[i], Ne[e]);
+
+          // but   = 0
+          for (int opp = 0; opp < nop; ++opp) {
+            int op = vop[opp];
+            int k = wd_op[op];
+            int j = wd_j[op];
+            val(i, j, k) -= a * val(e + 3, j, k);
+          }
+        }
+      }
+
+      ;
+      // copie of the derivative for the hack.
+      if (whatd[op_id]) {
+        if (wd_op[op_dx] != op_id) {
+          val('.', 1, op_id) = val('.', wd_j[op_dx], wd_op[op_dx]);
+        }
+
+        if (wd_op[op_dy] != op_id) {
+          val('.', 2, op_id) = val('.', wd_j[op_dy], wd_op[op_dy]);
+        }
+      }
+
+      if (whatd[op_dx]) {
+        if (wd_op[op_dxx] != op_dx) {
+          val('.', 1, op_dx) = val('.', wd_j[op_dxx], wd_op[op_dxx]);
+        }
+
+        if (wd_op[op_dxy] != op_dx) {
+          val('.', 2, op_dx) = val('.', wd_j[op_dxy], wd_op[op_dxy]);
+        }
+      }
+
+      if (whatd[op_dy]) {
+        if (wd_op[op_dxy] != op_dy) {
+          val('.', 1, op_dy) = val('.', wd_j[op_dxy], wd_op[op_dxy]);
+        }
+
+        if (wd_op[op_dyy] != op_dy) {
+          val('.', 2, op_dy) = val('.', wd_j[op_dyy], wd_op[op_dyy]);
+        }
+      }
+    }
+    }
+
+
+  // P2Morley on the generic 2D mesh (mesh2): fespace Vh(Th2, P2Morley) with a mesh2 Th2
+  static TypeOfFE_P2Morley_Mesh2 P2Morley_Mesh2;
+  static AddNewFEMesh2 Reg_P2Morley_Mesh2(&P2LagrangeP2Morley, &P2Morley_Mesh2);
 }    // namespace Fem2D
      // --- fin --

@@ -868,6 +868,153 @@ GTypeOfFE< MeshL > &Elm_P3_L(P3_L);
 GTypeOfFE< MeshS > &Elm_P3_S(P3_S);
 GTypeOfFE< MeshL > &Elm_P3H_L(P3H_L);
 
+// ---- generic 2D mesh (Mesh2) version ----
+// P3 Lagrange finite element on the generic 2D mesh (mesh2)
+// port of TypeOfFE_P3Lagrange (plugin/seq/Element_P3.cpp, old 2D kernel) to GTypeOfFE<Mesh2>
+// same local numbering: 3 vertices, 2 dof per edge (edge i opposite to vertex i), 1 interior dof
+// same convention for the 2 dof of an edge (exchanged when EdgeOrientation < 0)
+  class TypeOfFE_P3_Mesh2 : public GTypeOfFE< Mesh2 > {
+   public:
+    typedef Mesh2 Mesh;
+    typedef Mesh2::Element Element;
+    typedef GFElement< Mesh2 > FElement;
+    typedef Mesh::RdHat RdHat;
+    typedef Mesh::Rd Rd;
+
+    static const int kp = 3;                             // degree (4 subdivisions for the plot, as the old element)
+    static const int ndf = (kp + 2) * (kp + 1) / 2;      // 10
+    static const int nn[ndf][kp];
+    static const int aa[ndf][kp];
+    static const int ff[ndf];
+    static const int pp[3][ndf];
+
+    static const int *dfon( ) {
+      static const int d[4] = {1, 2, 1, 0};    // 1 dof per vertex, 2 per edge, 1 in the triangle
+      return d;
+    }
+
+    TypeOfFE_P3_Mesh2( ) : GTypeOfFE< Mesh2 >(dfon( ), 1, 4, false, false) {
+      int n = this->NbDoF;
+      ffassert(n == ndf);
+      const double cc = 1. / kp;
+      RdHat *Pt = this->PtInterpolation;
+      for (int i = 0; i < ndf; ++i) {
+        Pt[i] = RdHat(cc * pp[1][i], cc * pp[2][i]);
+      }
+      for (int i = 0; i < n; i++) {
+        this->pInterpolation[i] = i;
+        this->cInterpolation[i] = 0;
+        this->dofInterpolation[i] = i;
+        this->coefInterpolation[i] = 1.;
+      }
+    }
+
+    // the interpolation point of the 2 dof of an edge depends on the orientation of the edge
+    void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
+             int *nump) const {
+      int *p = M.p;
+      for (int e = 0; e < 3; ++e) {
+        int i1 = 3 + 2 * e, i2 = i1 + 1;
+        int q1 = i1, q2 = i2;
+        if (K.EdgeOrientation(e) < 0) {
+          swap(q1, q2);
+        }
+        p[ocoef + i1] = nump ? nump[q1] : q1;
+        p[ocoef + i2] = nump ? nump[q2] : q2;
+      }
+    }
+
+    void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
+            RNMK_ &val) const;
+  };
+
+  const int TypeOfFE_P3_Mesh2::nn[10][3] = {{0, 0, 0}, {1, 1, 1}, {2, 2, 2}, {1, 1, 2}, {1, 2, 2},
+                                            {0, 2, 2}, {0, 0, 2}, {0, 0, 1}, {0, 1, 1}, {0, 1, 2}};
+  const int TypeOfFE_P3_Mesh2::aa[10][3] = {{0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {0, 1, 0}, {0, 0, 1},
+                                            {0, 0, 1}, {0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}};
+  const int TypeOfFE_P3_Mesh2::ff[10] = {6, 6, 6, 2, 2, 2, 2, 2, 2, 1};
+  // barycentric coordinates (times kp) of the nodes
+  const int TypeOfFE_P3_Mesh2::pp[3][10] = {{3, 0, 0, 0, 0, 1, 2, 2, 1, 1},
+                                            {0, 3, 0, 2, 1, 0, 0, 1, 2, 1},
+                                            {0, 0, 3, 1, 2, 2, 1, 0, 0, 1}};
+
+  void TypeOfFE_P3_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K, const RdHat &PHat,
+                             RNMK_ &val) const {
+    R L[3] = {(1. - PHat.x - PHat.y) * kp, PHat.x * kp, PHat.y * kp};
+
+    throwassert(val.N( ) >= ndf);
+    throwassert(val.M( ) == 1);
+    // numbering of the basis functions: the 2 dof of an edge are exchanged when the edge
+    // is not in the positive orientation
+    int p[ndf];
+    for (int i = 0; i < ndf; ++i) {
+      p[i] = i;
+    }
+    if (K.EdgeOrientation(0) < 0) {
+      Exchange(p[3], p[4]);
+    }
+    if (K.EdgeOrientation(1) < 0) {
+      Exchange(p[5], p[6]);
+    }
+    if (K.EdgeOrientation(2) < 0) {
+      Exchange(p[7], p[8]);
+    }
+
+    val = 0;
+
+    if (whatd & Fop_D0) {
+      RN_ f0(val('.', 0, op_id));
+      for (int df = 0; df < ndf; df++) {
+        R f = 1. / ff[df];
+        for (int i = 0; i < kp; ++i) {
+          f *= L[nn[df][i]] - aa[df][i];
+        }
+        f0[p[df]] = f;
+      }
+    }
+
+    if (whatd & (Fop_D1 | Fop_D2)) {
+      R2 D[3];
+      K.Gradlambda(D);
+      D[0] *= kp;
+      D[1] *= kp;
+      D[2] *= kp;
+      for (int df = 0; df < ndf; df++) {
+        int pdf = p[df];
+        R fx = 0., fy = 0., f = 1. / ff[df];
+        R fxx = 0., fyy = 0., fxy = 0.;
+
+        for (int i = 0; i < kp; ++i) {
+          int n = nn[df][i];
+          R Ln = L[n] - aa[df][i];
+          fxx = fxx * Ln + 2. * fx * D[n].x;
+          fyy = fyy * Ln + 2. * fy * D[n].y;
+          fxy = fxy * Ln + fx * D[n].y + fy * D[n].x;
+          fx = fx * Ln + f * D[n].x;
+          fy = fy * Ln + f * D[n].y;
+          f = f * Ln;
+        }
+
+        if (whatd & Fop_dx) {
+          val(pdf, 0, op_dx) = fx;
+        }
+        if (whatd & Fop_dy) {
+          val(pdf, 0, op_dy) = fy;
+        }
+        if (whatd & Fop_dxx) {
+          val(pdf, 0, op_dxx) = fxx;
+        }
+        if (whatd & Fop_dyy) {
+          val(pdf, 0, op_dyy) = fyy;
+        }
+        if (whatd & Fop_dxy) {
+          val(pdf, 0, op_dxy) = fxy;
+        }
+      }
+    }
+  }
+
+  static TypeOfFE_P3_Mesh2 P3_Mesh2;
 static void init( ) {
     AddNewFE("P3", &P3LagrangeP3);
     static ListOfTFE FE_P3("P3", &P3LagrangeP3); // to add P3 in list of Common FE
@@ -875,6 +1022,7 @@ static void init( ) {
     AddNewFEL("P3L", &Elm_P3_L,"P3");
     AddNewFEL("P3HL", &Elm_P3H_L);
     AddNewFES("P3S", &Elm_P3_S,"P3");
+    AddNewFEMesh2(&P3LagrangeP3, &P3_Mesh2);    // fespace Vh(Th2, P3) on a mesh2
 }
 }    // namespace Fem2D
 LOADFUNC(Fem2D::init);

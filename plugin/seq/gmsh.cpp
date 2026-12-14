@@ -43,6 +43,7 @@
 // Add SaveGMH "d  FH
 //
 #include "ff++.hpp"
+#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
 
 using namespace Fem2D;
 
@@ -69,7 +70,10 @@ void SwapBytes(char *array, int size, int n) {
   delete[] x;
 }
 
-class GMSH_LoadMesh_Op : public E_F0mps {
+// MMesh2: the mesh built, the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2).  gmshload is declared
+// with the old mesh; the cast mesh -> mesh2 of the kernel replaces it by CodeMesh2( ) (see E_F0_NativeMesh2).
+template< class MMesh2 >
+class GMSH_LoadMesh_Op : public E_F0mps, public E_F0_NativeMesh2 {
  public:
   Expression filename;
   static const int n_name_param = 2;    //
@@ -84,11 +88,18 @@ class GMSH_LoadMesh_Op : public E_F0mps {
 
     args.SetNameParam(n_name_param, name_param, nargs);
   }
+  // the same expression building another kind of mesh
+  template< class M >
+  GMSH_LoadMesh_Op(const GMSH_LoadMesh_Op< M > &o) : filename(o.filename) {
+    for (int i = 0; i < n_name_param; ++i) nargs[i] = o.nargs[i];
+  }
+  E_F0 *CodeMesh2( ) const { return new GMSH_LoadMesh_Op< Fem2D::Mesh2 >(*this); }
 
   AnyType operator( )(Stack stack) const;
 };
 
-basicAC_F0::name_and_type GMSH_LoadMesh_Op::name_param[] = {{"reftri", &typeid(long)},
+template< class MMesh2 >
+basicAC_F0::name_and_type GMSH_LoadMesh_Op< MMesh2 >::name_param[] = {{"reftri", &typeid(long)},
                                                             {"renum", &typeid(long)}};
 
 class GMSH_LoadMesh : public OneOperator {
@@ -96,14 +107,25 @@ class GMSH_LoadMesh : public OneOperator {
   GMSH_LoadMesh( ) : OneOperator(atype< pmesh >( ), atype< string * >( )) {}
 
   E_F0 *code(const basicAC_F0 &args) const {
-    return new GMSH_LoadMesh_Op(args, t[0]->CastTo(args[0]));
+    return new GMSH_LoadMesh_Op< Mesh >(args, t[0]->CastTo(args[0]));
   }
 };
 
-Mesh *GMSH_Load(const string &filename) {
+// the triangle read in a binary file: the old code gives the area -1 to the old triangle (kept as it is)
+inline void GmshSetBinaryTriangle(Fem2D::Triangle &t, Fem2D::Vertex *v, int i0, int i1, int i2, int lab) {
+  double mes = -1;
+  t.set(v, i0, i1, i2, lab, mes);
+}
+inline void GmshSetBinaryTriangle(Fem2D::Mesh2::Element &t, Fem2D::Mesh2::Vertex *v, int i0, int i1, int i2, int lab) {
+  Mesh2dTools< Fem2D::Mesh2 >::setT(t, v, i0, i1, i2, lab);
+}
+
+template< class MMesh2 >
+MMesh2 *GMSH_Load(const string &filename) {
+  typedef Mesh2dTools< MMesh2 > Tools;
   // variable freefem++
   int nv, nt = 0, nbe = 0, ret;
-  Mesh::Vertex *vff;
+  typename Tools::V *vff;
 
   map< int, int > mapnumv;
 
@@ -129,6 +151,14 @@ Mesh *GMSH_Load(const string &filename) {
         int format, size;
         if (sscanf(str, "%lf %d %d", &version, &format, &size) != 3) {
           exit(1);
+        }
+        // bug B54 of the old 2D mesh (FreeFEM ends without any message on a file in format MSH 4) fixed for the
+        // generic 2D mesh (mesh2) only: an error which can be caught
+        if (std::is_same< MMesh2, Fem2D::Mesh2 >::value && version >= 3.) {
+          cerr << "gmshload: MSH file format " << version
+               << " is not supported, save the mesh in format 2.2 (gmsh -format msh22)" << endl;
+          fclose(fp);
+          ExecError("gmshload: unsupported MSH file format (only 1.0 and 2.x)");
         }
 
         if (verbosity > 1) {
@@ -178,7 +208,7 @@ Mesh *GMSH_Load(const string &filename) {
         }
 
         // local variables freefem++
-        vff = new Mesh::Vertex[nv];
+        vff = new typename Tools::V[nv];
 
         for (int i = 0; i < nv; i++) {
           int num;
@@ -343,10 +373,10 @@ Mesh *GMSH_Load(const string &filename) {
 
   fclose(fp);
 
-  Mesh::Triangle *tff = new Mesh::Triangle[nt];
-  Mesh::Triangle *ttff = tff;
-  Mesh::BorderElement *bff = new Mesh::BorderElement[nbe];
-  Mesh::BorderElement *bbff = bff;
+  typename Tools::T *tff = new typename Tools::T[nt];
+  typename Tools::T *ttff = tff;
+  typename Tools::B *bff = new typename Tools::B[nbe];
+  typename Tools::B *bbff = bff;
 
   // second reading
   fp = fopen(filename.c_str( ), "rb");
@@ -414,7 +444,7 @@ Mesh *GMSH_Load(const string &filename) {
                 cout << "Elem " << ie + 1 << " " << iv0 + 1 << " " << iv1 + 1 << endl;
               }
 
-              (bbff++)->set(vff, iv0, iv1, physical);
+              Tools::setB(*bbff++, vff, iv0, iv1, physical);
               ie++;
             }
 
@@ -428,9 +458,9 @@ Mesh *GMSH_Load(const string &filename) {
                      << endl;
               }
 
-              (ttff++)->set(vff, iv0, iv1, iv2, physical);
+              Tools::setT(*ttff++, vff, iv0, iv1, iv2, physical);
               if (verbosity > 2) {
-                cout << "mes=" << tff[it].area << endl;
+                cout << "mes=" << Tools::area(tff[it]) << endl;
               }
 
               it++;
@@ -484,17 +514,16 @@ Mesh *GMSH_Load(const string &filename) {
                 int iv0, iv1;
                 iv0 = mapnumv[indices[0]];
                 iv1 = mapnumv[indices[1]];
-                (bbff++)->set(vff, iv0, iv1, physical);
+                Tools::setB(*bbff++, vff, iv0, iv1, physical);
                 ie++;
               }
 
               if (type == 2) {
-                double mes = -1;
                 int iv0, iv1, iv2;
                 iv0 = mapnumv[indices[0]];
                 iv1 = mapnumv[indices[1]];
                 iv2 = mapnumv[indices[2]];
-                (ttff++)->set(vff, iv0, iv1, iv2, physical, mes);
+                GmshSetBinaryTriangle(*ttff++, vff, iv0, iv1, iv2, physical);
 
                 it++;
               }
@@ -521,16 +550,11 @@ Mesh *GMSH_Load(const string &filename) {
 
   fclose(fp);
 
-  Mesh *pTh = new Mesh(nv, nt, nbe, vff, tff, bff);
-  R2 Pn, Px;
-  pTh->BoundingBox(Pn, Px);
-  if (!pTh->quadtree) {
-    pTh->quadtree = new Fem2D::FQuadTree(pTh, Pn, Px, pTh->nv);
-  }
-  return pTh;
+  return Tools::build(nv, nt, nbe, vff, tff, bff);    // (with the quadtree for the old mesh)
 }
 
-AnyType GMSH_LoadMesh_Op::operator( )(Stack stack) const {
+template< class MMesh2 >
+AnyType GMSH_LoadMesh_Op< MMesh2 >::operator( )(Stack stack) const {
   string *pffname = GetAny< string * >((*filename)(stack));
   int renumsurf = 0;
 
@@ -540,11 +564,11 @@ AnyType GMSH_LoadMesh_Op::operator( )(Stack stack) const {
 
   assert(renumsurf <= 1 && renumsurf >= 0);
 
-  Mesh *Th = GMSH_Load(*pffname);
+  MMesh2 *Th = GMSH_Load< MMesh2 >(*pffname);
 
   Add2StackOfPtr2FreeRC(stack, Th);
 
-  return Th;
+  return SetAny< const MMesh2 * >(Th);
 }
 
 // Load three dimensionnal mesh
