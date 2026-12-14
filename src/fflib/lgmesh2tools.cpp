@@ -6,6 +6,7 @@
 // Each section says the kernel file where the code belongs.
 #include "ff++.hpp"
 #include "AFunction_ext.hpp"
+#include "lgmesh.hpp"
 
 using namespace Fem2D;
 
@@ -1094,46 +1095,7 @@ struct Op2_setmesh2d {
   }
 };
 
-// mesh2 T = Tha + Thb  where Tha, Thb are old 2D meshes: the list of the old gluing (class listMesh, lgmesh3.hpp)
-// is glued as mesh2
-template< bool INIT, class RR, class AA = RR, class BB = AA >
-struct Op2_setmesh2dold {
-  using first_argument_type = AA;
-  using second_argument_type = BB;
-  using result_type = RR;
-  static RR f(Stack stack, const AA &a, const BB &b) {
-    ffassert(a);
-    list< Mesh2 const * > l2;
-    for (list< Mesh const * >::const_iterator i = b.lth->begin( ); i != b.lth->end( ); ++i) l2.push_back(*i ? Mesh2FromMesh(**i) : 0);
-    pmesh2 p = GluMesh2(l2);
-    for (list< Mesh2 const * >::const_iterator i = l2.begin( ); i != l2.end( ); ++i)
-      if (*i) (**i).destroy( );
-    if (!INIT && *a) (**a).destroy( );
-    return *a = p, a;
-  }
-};
-
-// (Tha + Thb + ...) + Th2  where Tha, Thb are old 2D meshes and Th2 a mesh2: the old meshes of the list are
-// converted (they are freed at the end of the instruction), the result is a list of mesh2
-struct Op2_addmesh2dold {
-  using first_argument_type = listMesh;
-  using second_argument_type = pmesh2;
-  using result_type = listMesh2d;
-  static listMesh2d f(Stack s, const listMesh &a, const pmesh2 &b) {
-    listMesh2d l(s, b);
-    l.lth->clear( );
-    for (list< Mesh const * >::const_iterator i = a.lth->begin( ); i != a.lth->end( ); ++i) {
-      const Mesh2 *m = *i ? Mesh2FromMesh(**i) : 0;
-      if (m) Add2StackOfPtr2FreeRC(s, m);
-      l.lth->push_back(m);
-    }
-    l.lth->push_back(b);
-    return l;
-  }
-};
-
 // gluemesh(array of mesh2, labtodel=, eps=), gluemesh(Th2a + Th2b, ...), gluemesh([Th2a, Th2b, ...], ...)
-// (the last form through the operator of the old mesh, see GlueMesh2dOfArray)
 struct Op_GluMesh2dtab : public OneOperator {
   class Op : public E_F0mps {
    public:
@@ -1173,27 +1135,10 @@ struct Op_GluMesh2dtab : public OneOperator {
   E_F0 *code(const basicAC_F0 &args) const { return new Op(args, kind == 2 ? (Expression)0 : (Expression)t[0]->CastTo(args[0]), kind); }
   Op_GluMesh2dtab( ) : OneOperator(atype< pmesh2 >( ), atype< KN< pmesh2 > * >( )), kind(0) {}
   Op_GluMesh2dtab(int) : OneOperator(atype< pmesh2 >( ), atype< listMesh2d >( )), kind(1) {}
-  Op_GluMesh2dtab(int, int) : OneOperator(atype< pmesh2 >( ), atype< E_Array >( )), kind(2) {}    // not registered
+  Op_GluMesh2dtab(int, int) : OneOperator(atype< pmesh2 >( ), atype< E_Array >( )), kind(2) {}
 };
 basicAC_F0::name_and_type Op_GluMesh2dtab::Op::name_param[Op_GluMesh2dtab::Op::n_name_param] = {
   {"labtodel", &typeid(long)}, {"eps", &typeid(double)}};
-
-// gluemesh([Tha, Thb, ...]): one operator only can take an array [...], it is the operator of the old mesh
-// (Op_GluMeshtab, glumesh2D.cpp), which gives the hand here when an item of the array is a mesh2 (the old meshes of
-// the array are then converted by the cast mesh -> mesh2)
-bool GlueMeshArrayHasMesh2(const basicAC_F0 &args) {
-  const E_Array *at = args.size( ) > 0 ? dynamic_cast< const E_Array * >(args[0].LeftValue( )) : 0;
-  if (!at) return false;
-  for (int i = 0; i < at->size( ); ++i) {
-    aType ti = (*at)[i].left( );
-    if (ti == atype< pmesh2 >( ) || ti == atype< pmesh2 * >( )) return true;
-  }
-  return false;
-}
-C_F0 GlueMesh2dOfArray(const basicAC_F0 &args) {
-  static Op_GluMesh2dtab *op = new Op_GluMesh2dtab(1, 1);
-  return C_F0(op->code(args), atype< pmesh2 >( ));
-}
 
 // ----------------------------------------------------------------------------------------------------------------
 // 6. splitmesh(Th2, integer expression)                                            (kernel: src/fflib/lgmesh.cpp)
@@ -1302,7 +1247,7 @@ pmesh2 *initMesh2d(pmesh2 *const &p, string *const &s) {
   return p;
 }
 
-// readmesh2("file"): all the formats of readmesh of the old mesh (.msh,
+// readmesh("file") (and its other name readmesh2): all the formats of readmesh of the old mesh (.msh,
 // the bamg .mesh recognized by its first word MeshVersionFormatted, .am_fmt .amdba .am .nopo .ftq by the name) are
 // read by bamg and converted by bamg2mesh2, exactly as ReadMeshbamg (BamgFreeFem.cpp) does for the old mesh with
 // bamg2msh: same mesh (bamg builds the boundary edges again from the triangles) and same messages.  No old mesh.
@@ -1313,25 +1258,26 @@ pmesh2 ReadMesh2(string *const &s) {
   return m;
 }
 
-// mesh2 T = readmesh("file");  The cast mesh -> mesh2 of the kernel, with one special case: when the old mesh is
-// the direct result of readmesh("file"), the file is read by ReadMesh2 (native for .msh, no old mesh)
-// instead of reading an old mesh and converting it.  So readmesh has not to be overloaded on its result type
-// (impossible in the language) and readmesh2 is only another name of this reader.
-AnyType pmesh2pmesh2d(Stack stack, const AnyType &a);    // lgmesh3.cpp: the conversion mesh -> mesh2
-class CastMeshToMesh2 : public E_F1_funcT_Type {
+// TRANSITION (until the old 2D mesh is deleted; for the tests which compare the two kernels and for the functions
+// which still build an old mesh):  mesh T = To;  T = To;  where To is an old 2D mesh (meshold): the conversion
+// (same numbering, Mesh2FromMesh of lgmesh3.cpp).  Only in an assignment: there is no implicit cast meshold -> mesh.
+AnyType pmesh2pmesh2d(Stack stack, const AnyType &a);    // lgmesh3.cpp: the conversion
+class SetMesh2FromOldMesh : public OneOperator {
  public:
-  typedef E_F_F0_Add2RC< pmesh, string * > OldRead;
-  typedef E_F_F0_Add2RC< pmesh2, string * > NewRead;
+  bool init;
+  SetMesh2FromOldMesh(bool i) : OneOperator(atype< pmesh2 * >( ), atype< pmesh2 * >( ), atype< pmesh >( )), init(i) {}
   E_F0 *code(const basicAC_F0 &args) const {
-    const OldRead *r = dynamic_cast< const OldRead * >(args[0].LeftValue( ));
-    if (r && r->f == ReadMeshbamg) return new NewRead(ReadMesh2, r->a);
-    // a mesh built by a plugin (vtkload, gmshload): its native mesh2 expression, no old mesh
-    if (const E_F0_NativeMesh2 *n = dynamic_cast< const E_F0_NativeMesh2 * >(args[0].LeftValue( ))) return n->CodeMesh2( );
-    return E_F1_funcT_Type::code(args);
+    if (args.named_parameter && !args.named_parameter->empty( )) CompileError(" They are used Named parameter ");
+    Expression a = t[0]->CastTo(args[0]);
+    Expression b = new E_F0_Func1(pmesh2pmesh2d, t[1]->CastTo(args[1]));
+    if (init) {
+      pmesh2 *(*fi)(pmesh2 *const &, pmesh2 const &) = &set_copy_incr;
+      return new E_F_F0F0_< pmesh2 *, pmesh2 *, pmesh2, E_F0 >(fi, a, b);
+    }
+    pmesh2 *(*fe)(pmesh2 *, pmesh2) = &set_eqdestroy_incr;
+    return new E_F_F0F0< pmesh2 *, pmesh2 *, pmesh2 >(fe, a, b);
   }
-  CastMeshToMesh2( ) : E_F1_funcT_Type(atype< pmesh2 >( ), atype< pmesh >( ), pmesh2pmesh2d) {}
 };
-E_F1_funcT_Type *NewCastMeshToMesh2( ) { return new CastMeshToMesh2; }
 
 // savemesh(Th2, "file.xxx"): the formats are those of the writer of bamg (chosen from
 // the name: .msh .am_fmt .amdba .am .nopo .ftq, and the bamg .mesh + geometry file for any other name): the mesh is
@@ -1637,6 +1583,324 @@ bool AddLayers2d(pmesh2 const &pTh, KN< double > *const &psupp, long const &nlay
 }
 
 // ----------------------------------------------------------------------------------------------------------------
+// 9. The producers of a 2D mesh: square, triangulate, buildmesh from arrays, the mesh of buildmeshborder
+//    (kernel: Carre_ / classBuildMeshArray of src/fflib/lgmesh.cpp, ReadTriangulate / Triangulate / bamg2msh(Geometry)
+//     of src/femlib/BamgFreeFem.cpp, with the constructors of the old mesh of src/femlib/fem.cpp)
+// Same vertices, triangles, boundary edges and messages as the old producers.  The point location of these meshes
+// uses the bounding box of the vertices, as the quadtree of the old producers (the default of Mesh2::Find).
+// ----------------------------------------------------------------------------------------------------------------
+// a triangle of a producer: the old triangle stops on a negative or null area (Triangle::set of fem.hpp)
+static inline void SetProducerTriangle(Triangle2 &K, Vertex2 *v, int i0, int i1, int i2, int r) {
+  R2 A = v[i0], B = v[i1], C = v[i2];
+  double area = ((B - A) ^ (C - A)) * 0.5;
+  ffassert(area > 0);
+  int iv[3] = {i0, i1, i2};
+  K.set(v, iv, r);
+}
+
+// Port of Carre_ (lgmesh.cpp) and, for removeduplicate=, of the constructor Mesh(nv,nt,neb,v,t,b,rmdup) (fem.cpp)
+Mesh2 *Carre2_(int nx, int ny, Expression fx, Expression fy, Stack stack, int flags, KN_< long > lab, long reg, bool rmdup) {
+  if (verbosity > 99) cout << " region = " << reg << " labels " << lab << endl;
+  const int unionjack = 1;
+  int nx1 = nx + 1, ny1 = ny + 1;
+  int nbv = (nx1) * (ny1);
+  int nbt = (nx)*ny * 2;
+  int neb = (nx + ny) * 2;
+  int l1 = 1, l2 = 2, l3 = 3, l4 = 4;
+  if (lab.N( ) >= 1) l1 = lab[0];
+  if (lab.N( ) >= 2) l2 = lab[1];
+  if (lab.N( ) >= 3) l3 = lab[2];
+  if (lab.N( ) >= 4) l4 = lab[3];
+
+  Vertex2 *v = new Vertex2[nbv];
+  Triangle2 *t = new Triangle2[nbt];
+  BoundaryEdge2 *b = new BoundaryEdge2[neb];
+  Vertex2 *vv = v;
+  for (int j = 0; j < ny1; j++)
+    for (int i = 0; i < nx1; i++) {
+      R2 P((R)i / nx, (R)j / ny);
+      vv->x = P.x;
+      vv->y = P.y;
+      vv->lab = 0;
+      vv++;
+    }
+  if (fx || fy) {
+    MeshPoint *mp = MeshPointStack(stack);
+    vv = v;
+    for (int j = 0; j < ny1; j++)
+      for (int i = 0; i < nx1; i++) {
+        mp->set(vv->x, vv->y);
+        if (fx) vv->x = GetAny< R >((*fx)(stack));
+        if (fy) vv->y = GetAny< R >((*fy)(stack));
+        vv++;
+      }
+  }
+  bool direct = det(v[0], v[1], v[nx1 + 1]) > 0;    //  sign of the triangle 0
+  if (verbosity > 1 && !direct) cout << "  -- square : all triangles are reversed" << endl;
+
+  // the triangles (vertex numbers), set at the end (after the removal of the duplicate vertices)
+  KN< int > nut(3 * nbt);
+  int *tt = nut;
+#define CARRE2_T(a, b, c) (tt[0] = (a), tt[1] = (b), tt[2] = (c), tt += 3)
+  for (int j = 0; j < ny; j++)
+    for (int i = 0; i < nx; i++) {
+      int i0 = i + j * nx1;
+      int i1 = i0 + 1;
+      int i2 = i1 + nx1;
+      int i3 = i2 - 1;
+      bool c00 = (i == 0) && (j == 0);
+      bool c10 = (i == nx - 1) && (j == 0);
+      bool c01 = (i == 0) && (j == ny - 1);
+      bool c11 = (i == nx - 1) && (j == ny - 1);
+      bool cas = true;
+      switch (flags) {
+        case unionjack:
+          cas = (i + j) % 2;
+          break;
+        case 2:
+          cas = false;
+          break;
+        case 3:    // never triangle with 3 vertex on boundary
+          cas = c01 || c10 ? false : true;
+          break;
+        case 4:    // never triangle with 3 vertex on boundary
+          cas = c00 || c11 ? true : false;
+          break;
+        default:
+          cas = true;
+      };
+      if (cas) {    // diag 1
+        if (direct) {
+          CARRE2_T(i0, i1, i2);
+          CARRE2_T(i0, i2, i3);
+        } else {
+          CARRE2_T(i1, i0, i2);
+          CARRE2_T(i2, i0, i3);
+        }
+      } else {    // diag 2
+        if (direct) {
+          CARRE2_T(i0, i1, i3);
+          CARRE2_T(i3, i1, i2);
+        } else {
+          CARRE2_T(i1, i0, i3);
+          CARRE2_T(i1, i3, i2);
+        }
+      }
+    }
+#undef CARRE2_T
+  // the old triangles are built here: stop on a negative or null triangle as they do
+  for (int k = 0; k < nbt; k++) {
+    R2 A = v[nut[3 * k]], B = v[nut[3 * k + 1]], C = v[nut[3 * k + 2]];
+    ffassert(((B - A) ^ (C - A)) * 0.5 > 0);
+  }
+  KN< int > nub(2 * neb), labb(neb);
+  int kb = 0;
+#define CARRE2_B(a, b, l) (nub[2 * kb] = (a), nub[2 * kb + 1] = (b), labb[kb] = (l), kb++, v[a].lab = v[b].lab = (l))
+  for (int i = 0; i < nx; i++) {    // bottom
+    int i1 = i, i2 = i1 + 1;
+    CARRE2_B(i1, i2, l1);
+  }
+  for (int j = 0; j < ny; j++) {    // right
+    int i = nx;
+    int i1 = i + j * nx1, i2 = i1 + nx1;
+    CARRE2_B(i1, i2, l2);
+  }
+  for (int i = 0; i < nx; i++) {    // up
+    int j = ny;
+    int i1 = i + j * nx1, i2 = i1 + 1;
+    CARRE2_B(i1, i2, l3);
+  }
+  for (int j = 0; j < ny; j++) {    // left
+    int i = 0;
+    int i1 = i + j * nx1, i2 = i1 + nx1;
+    CARRE2_B(i1, i2, l4);
+  }
+#undef CARRE2_B
+  int nv = nbv, nt = nbt, nbe = neb;
+  if (rmdup) {    //  remove duplicate points
+    map< pair< int, int >, int > bbe;
+    KN< int > renum(nbv), rsave(nbv, 0);    // old -> new
+    double hmin = 1e100;
+    R2 Pn(1e100, 1e100), Px(-1e100, -1e100);
+    for (int k = 0; k < nbt; k++)
+      for (int e = 0; e < 3; e++) {
+        R2 E = (R2)v[nut[3 * k + (e + 2) % 3]] - (R2)v[nut[3 * k + (e + 1) % 3]];
+        hmin = min(hmin, sqrt((E, E)));
+      }
+    for (int i = 0; i < nbv; i++) {
+      R2 P(v[i]);
+      Pn = Minc(P, Pn);
+      Px = Maxc(P, Px);
+    }
+    ffassert(hmin > Norme2(Pn - Px) / 1e9);
+    double hseuil = hmin / 10.;
+    if (verbosity > 2) cout << "      - hmin =" << hmin << " ,  Bounding Box: " << Pn << " " << Px << " hseuil =" << hseuil << endl;
+    {
+      // the quadtree of the old mesh, on a copy of the vertices
+      Fem2D::Vertex *ov = new Fem2D::Vertex[nbv];
+      for (int i = 0; i < nbv; i++) {
+        ov[i].x = v[i].x;
+        ov[i].y = v[i].y;
+      }
+      FQuadTree *quadtree = new FQuadTree(ov, Pn, Px, 0);
+      nv = 0;
+      for (int ii = 0; ii < nbv; ii++) {
+        Fem2D::Vertex *pvi = quadtree->ToClose(ov[ii], hseuil);
+        if (!pvi) {
+          quadtree->Add(ov[ii]);
+          rsave[ii] = 1;
+          renum[ii] = nv++;
+        } else
+          renum[ii] = renum[pvi - ov];
+      }
+      delete quadtree;
+      delete[] ov;
+    }
+    for (int i = 0; i < 3 * nbt; i++) nut[i] = renum[nut[i]];
+    nbe = 0;
+    for (int k = 0; k < neb; k++) {
+      int i0 = renum[nub[2 * k]], i1 = renum[nub[2 * k + 1]];
+      int ii0 = i0, ii1 = i1;
+      if (ii1 < ii0) Exchange(ii0, ii1);
+      pair< int, int > i01(ii0, ii1);
+      if (bbe.find(i01) == bbe.end( )) {    // no exist
+        nub[2 * nbe] = i0;
+        nub[2 * nbe + 1] = i1;
+        labb[nbe] = labb[k];
+        nbe++;
+        bbe[i01] = k;
+      }
+    }
+    // compression vertices
+    for (int ii = 0; ii < nbv; ii++)
+      if (rsave[ii] == 1) {
+        int i = renum[ii];
+        v[i].x = v[ii].x;
+        v[i].y = v[ii].y;
+        v[i].lab = v[ii].lab;
+      }
+    if (verbosity > 1) cout << "     Mesh Compress:   vertices  " << nbv - nv << " Triangle " << nbt - nt << " Boundary Edge " << neb - nbe << endl;
+  }
+  for (int k = 0; k < nt; k++) {
+    int iv[3] = {nut[3 * k], nut[3 * k + 1], nut[3 * k + 2]};
+    t[k].set(v, iv, reg);
+  }
+  for (int k = 0; k < nbe; k++) {
+    int iv[2] = {nub[2 * k], nub[2 * k + 1]};
+    b[k].set(v, iv, labb[k]);
+  }
+  Mesh2 *m = new Mesh2(nv, nt, nbe, v, t, b);
+  if (verbosity)
+    cout << "  -- Square mesh : nb vertices  =" << m->nv << " ,  nb triangles = " << m->nt << " ,  nb boundary edges " << m->nbe << " rmdup= " << rmdup << endl;
+  return m;
+}
+Mesh2 *Carre2(int nx, int ny, Expression fx, Expression fy, Stack stack, int flags, KN_< long > lab, long reg, bool rmdup) {
+  Mesh2 *m = Carre2_(nx, ny, fx, fy, stack, flags, lab, reg, rmdup);
+  Add2StackOfPtr2FreeRC(stack, m);
+  return m;
+}
+
+// Port of the constructor Mesh(nv, R2 *) (fem.cpp): the Delaunay triangulation of the points (vertices of label 0,
+// kernel generator mshptg8_), and the boundary edges built by the mesh (label 1)
+static const Mesh2 *TriangulatePoints(int nv, const R2 *P) {
+  RawMesh2 M;
+  M.v.resize(nv);
+  for (int i = 0; i < nv; i++) {
+    M.v[i].x = P[i].x;
+    M.v[i].y = P[i].y;
+    M.v[i].lab = 0;
+  }
+  BuildEmptyTriangles(M, true);
+  return BuildMesh2(M);
+}
+// Port of ReadTriangulate and Triangulate (BamgFreeFem.cpp)
+pmesh2 ReadTriangulate2(string *const &s) {
+  KN< R2 > xy;
+  char c;
+  int nv = 0;
+  for (int step = 0; step < 2; step++) {
+    nv = 0;
+    ifstream f(s->c_str( ));
+    if (!f) {
+      cerr << " Error opening file " << *s << endl;
+      ExecError("Opening file ");
+    }
+    while (f.good( )) {
+      R2 P;
+      f >> P;
+      if (!f.good( )) break;
+      if (step) xy[nv] = P;
+      nv++;
+      while (f.get(c) && (c != '\n' && c != '\r')) (void)0;    // eat until control (new line
+    }
+    if (!step && nv) xy.init(nv);    // alloc the array
+  }
+  if (verbosity) cout << " we read  " << nv << " coordinates  xy " << endl;
+  return TriangulatePoints(nv, xy);
+}
+pmesh2 Triangulate2(const KN_< double > &xx, const KN_< double > &yy) {
+  ffassert(xx.N( ) == yy.N( ));
+  int nv = xx.N( );
+  KN< R2 > xy(nv);
+  for (int i = 0; i < nv; ++i) xy[i] = R2(xx[i], yy[i]);
+  return TriangulatePoints(nv, xy);
+}
+
+// Port of classBuildMeshArray (lgmesh.cpp): buildmesh(nv, nt, nbe, xyl, nut, nube), the mesh given by its arrays
+// (numbers from 0)
+const Mesh2 *BuildMeshArray2(long nv, long nt, long nbe, const KNM_< double > &xyl, const KNM_< long > &nut, const KNM_< long > &nube) {
+  cout << nv << " " << nt << " " << nbe << endl;
+  cout << xyl.N( ) << " " << xyl.M( ) << endl;
+  cout << nut.N( ) << " " << nut.M( ) << endl;
+  cout << nube.N( ) << " " << nube.M( ) << endl;
+  ffassert(xyl.N( ) >= nv && xyl.M( ) >= 3);
+  ffassert(nut.N( ) >= nt && nut.M( ) >= 4);
+  ffassert(nube.N( ) >= nbe && nube.M( ) >= 3);
+  Vertex2 *v = new Vertex2[nv];
+  Triangle2 *t = new Triangle2[nt];
+  BoundaryEdge2 *b = new BoundaryEdge2[nbe];
+  for (int i = 0; i < nv; ++i) {
+    v[i].x = xyl(i, 0);
+    v[i].y = xyl(i, 1);
+    v[i].lab = xyl(i, 2);
+  }
+  for (int i = 0; i < nt; ++i) SetProducerTriangle(t[i], v, nut(i, 0), nut(i, 1), nut(i, 2), nut(i, 3));
+  for (int i = 0; i < nbe; ++i) {
+    int iv[2] = {(int)nube(i, 0), (int)nube(i, 1)};
+    b[i].set(v, iv, nube(i, 2));
+  }
+  Mesh2 *pth = new Mesh2(nv, nt, nbe, v, t, b);
+  if (verbosity) cout << "  -- BuildMesh " << pth << " " << nv << " " << nt << " " << nbe << endl;
+  return pth;
+}
+
+// Port of bamg2msh(const bamg::Geometry &) (BamgFreeFem.cpp), the mesh of buildmeshborder: the vertices of the
+// geometry and one boundary edge by edge of the geometry, given as the old one gives it (twice its first vertex),
+// and the triangles made by the constructor of a mesh without triangle (Mesh::BuilTriangles)
+const Mesh2 *bamg2mesh2(const bamg::Geometry &Gh) {
+  int nv = Gh.nbv;
+  int neb = Gh.nbe;
+  RawMesh2 M;
+  M.v.resize(nv);
+  M.b.resize(neb);
+  for (int i = 0; i < nv; i++) {
+    const bamg::GeometricalVertex &vg(Gh[i]);
+    M.v[i].x = vg.r.x;
+    M.v[i].y = vg.r.y;
+    M.v[i].lab = vg.ref( );
+  }
+  for (int ie = 0; ie < neb; ie++) {
+    const bamg::GeometricalEdge &e = Gh(ie);
+    int i0 = Gh.Number(e[0]), i1 = Gh.Number(e[0]);
+    M.b[ie].v[0] = i0;
+    M.b[ie].v[1] = i1;
+    M.b[ie].lab = e.ref;
+  }
+  BuildEmptyTriangles(M, true);
+  return BuildMesh2(M);
+}
+
+// ----------------------------------------------------------------------------------------------------------------
 static void Load_Init( ) {
   if (verbosity > 1) cout << " load: Mesh2_tools_native (mesh tools on mesh2)" << endl;
   // 1. movemesh, checkmovemesh
@@ -1655,17 +1919,18 @@ static void Load_Init( ) {
   TheOperators->Add("+", new OneBinaryOperator_st< Op2_addmesh2d< listMesh2d, listMesh2d, pmesh2 > >);
   TheOperators->Add("=", new OneBinaryOperator_st< Op2_setmesh2d< false, pmesh2 *, pmesh2 *, listMesh2d > >);
   TheOperators->Add("<-", new OneBinaryOperator_st< Op2_setmesh2d< true, pmesh2 *, pmesh2 *, listMesh2d > >);
-  TheOperators->Add("=", new OneBinaryOperator_st< Op2_setmesh2dold< false, pmesh2 *, pmesh2 *, listMesh > >);
-  TheOperators->Add("<-", new OneBinaryOperator_st< Op2_setmesh2dold< true, pmesh2 *, pmesh2 *, listMesh > >);
-  TheOperators->Add("+", new OneBinaryOperator_st< Op2_addmesh2dold >);    // (ThOld + ThOld) + Th2
   Global.Add("gluemesh", "(", new Op_GluMesh2dtab);
   Global.Add("gluemesh", "(", new Op_GluMesh2dtab(1));
+  Global.Add("gluemesh", "(", new Op_GluMesh2dtab(1, 1));    // gluemesh([Tha, Thb, ...])
   // 6. splitmesh
   Global.Add("splitmesh", "(", new OneOperatorCode< SplitMesh2dOp >);
   // 7. files (savemesh has the preference 1: the kernel has a savemesh(mesh2, string) for the .msh format only)
   TheOperators->Add("<-", new OneOperator2_< pmesh2 *, pmesh2 *, string * >(&initMesh2d));
   Global.Add("savemesh", "(", new OneOperatorCode< SaveMesh2d, 1 >);
+  // readmesh2: another name of readmesh (registered in lgmesh.cpp)
   Global.Add("readmesh2", "(", new OneOperator1_< pmesh2, string *, E_F_F0_Add2RC< pmesh2, string * > >(ReadMesh2));
+  TheOperators->Add("<-", new SetMesh2FromOldMesh(true));
+  TheOperators->Add("=", new SetMesh2FromOldMesh(false));
   // 8. accessors and small functions
   Add< pmesh2 * >("area", ".", new OneOperator1< double, pmesh2 * >(pmesh2_area));
   Add< GlgElement< Mesh2 > >("area", ".", new OneOperator1_< double, GlgElement< Mesh2 > >(getarea2d));

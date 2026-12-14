@@ -76,7 +76,7 @@ typedef const MeshL *pmeshL;
 
 using Fem2D::FESpace;
 using Fem2D::R;
-using Fem2D::TypeOfFE;
+using Fem2D::TypeOfFE;    // OLD-KERNEL: to delete with the old 2D kernel
 //  typedef double R;
 namespace {
   using namespace Fem2D;
@@ -488,7 +488,7 @@ class v_fes2d : public generic_v_fes {
 };
 
 // 2d
-class pfes_tef : public v_fes {
+class pfes_tef : public v_fes {    // OLD-KERNEL: to delete with the old 2D kernel (fespace on a meshold)
  public:
   const TypeOfFE *tef;
   pfes_tef(const pmesh *t, const TypeOfFE *tt, Stack s = NullStack, int n = 0, Expression *p = nullptr)
@@ -501,7 +501,7 @@ class pfes_tef : public v_fes {
   FESpace *buildupdate( ) { return *ppTh ? new FESpace(**ppTh, *tef) : nullptr; }
 };
 
-class pfes_tefk : public v_fes {
+class pfes_tefk : public v_fes {    // OLD-KERNEL: to delete with the old 2D kernel (fespace on a meshold)
  public:
   const TypeOfFE **tef;
   const int k;

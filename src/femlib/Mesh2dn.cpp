@@ -953,6 +953,47 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	elements = tt;
 	borderelements = bb;
 
+	// A mesh given without boundary edge takes the edges which are in one triangle only, in the order of the
+	// triangles, with the label 1 and the orientation of the triangle: as the old 2D mesh (Mesh::ConsAdjacence
+	// of fem.cpp), with its message
+	if (nbe == 0 && nt > 0)
+	  {
+	    int *head = new int[2*nv], *link = new int[3*nt];
+	    for (int i=0;i<2*nv;i++) head[i]=-1;
+	    for (int k=0,n=0;k<nt;k++)
+	      for (int j=0;j<3;j++,n++)
+	        {
+	          int c = (*this)(k,(j+1)%3) + (*this)(k,(j+2)%3);
+	          link[n]=head[c];
+	          head[c]=n;
+	        }
+	    for (int step=0;step<2;step++)
+	      {
+	        nbe=0;
+	        for (int k=0;k<nt;k++)
+	          for (int j=0;j<3;j++)
+	            {
+	              int j0=(*this)(k,(j+1)%3), j1=(*this)(k,(j+2)%3), kk=0, im=Min(j0,j1);
+	              for (int n=head[j0+j1]; n>=0; n=link[n])
+	                if (im==Min((*this)(n/3,(n%3+1)%3),(*this)(n/3,(n%3+2)%3))) kk++;    // same edge
+	              if (kk==1)
+	                {
+	                  int iv[2]={j0,j1};
+	                  if (step) borderelements[nbe].set(vertices,iv,1);
+	                  nbe++;
+	                }
+	            }
+	        if (step==0)
+	          {
+	            if (verbosity) cout << " we build " << nbe << " boundary edges" << endl;
+	            delete [] borderelements;
+	            borderelements = new BoundaryEdge2[nbe];
+	          }
+	      }
+	    delete [] link;
+	    delete [] head;
+	  }
+
 	mes=0.;
 	mesb=0.;
 

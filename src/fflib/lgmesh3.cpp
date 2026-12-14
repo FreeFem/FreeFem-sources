@@ -853,8 +853,9 @@ const Mesh2 * Mesh2FromMesh(const Mesh & Th)
     return pTh2;
 }
 
-// conversion of the generic 2D mesh to the old 2D mesh: same numbering.  Only used by plot, which sends a
-// mesh2 to ffglut in the format of the old 2D mesh (the caller owns the result)
+// conversion of the generic 2D mesh to the old 2D mesh: same numbering (the caller owns the result).  TRANSITION:
+// not used by the kernel any more (no function of the language converts a generic mesh to an old one); kept for the
+// test plugin of the verification suite (oldmesh(Th), toolsbamg/Mesh2_test_oldmesh) until the old mesh is deleted
 const Mesh * MeshFromMesh2(const Mesh2 & Th)
 {
     using Fem2D::Vertex;
@@ -923,8 +924,8 @@ pmesh2 SaveMesh2d(pmesh2 const & pTh, string * const & fn)
     return pTh;
 }
 
-// implicit cast mesh -> mesh2, used by  mesh2 Th2 = Th;  mesh2 Th2 = square(10,10); ...
-// (no cast mesh2 -> mesh on purpose: a function not yet written for mesh2 must give a compile error)
+// the conversion of an old 2D mesh to the generic 2D mesh in  mesh T = To;  T = To;  (To an old mesh, meshold):
+// see SetMesh2FromOldMesh, lgmesh2tools.cpp.  TRANSITION, until the old 2D mesh is deleted
 AnyType pmesh2pmesh2d(Stack stack, const AnyType & a)
 {
     pmesh pTh = GetAny<pmesh>(a);
@@ -3403,9 +3404,8 @@ void init_lgmesh3() {
   atype<pfLcbase>()->AddCast(  new E_F1_funcT<pfLcbase,pfLcbase>(UnRef<pfLcbase>));
   atype<pf2cbase>()->AddCast(  new E_F1_funcT<pf2cbase,pf2cbase>(UnRef<pf2cbase>));
   // generic 2D mesh
-  { extern E_F1_funcT_Type * NewCastMeshToMesh2();   // lgmesh2tools.cpp: the conversion, or the native reader for readmesh("file")
-  atype<pmesh2>()->AddCast( new E_F1_funcT<pmesh2,pmesh2*>(UnRef<pmesh2>),
-                            NewCastMeshToMesh2()); }
+  // (no cast meshold -> mesh: only the assignment  mesh T = To;  see SetMesh2FromOldMesh, lgmesh2tools.cpp)
+  atype<pmesh2>()->AddCast( new E_F1_funcT<pmesh2,pmesh2*>(UnRef<pmesh2>));
   //3D volume
   Add<pf3r>("[]",".",new OneOperator1<KN<double> *,pf3r>(pf3r2vect<R,v_fes3>));
   Add<pf3c>("[]",".",new OneOperator1<KN<Complex> *,pf3c>(pf3r2vect<Complex,v_fes3>));

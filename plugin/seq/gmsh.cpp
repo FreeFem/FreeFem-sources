@@ -70,10 +70,9 @@ void SwapBytes(char *array, int size, int n) {
   delete[] x;
 }
 
-// MMesh2: the mesh built, the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2).  gmshload is declared
-// with the old mesh; the cast mesh -> mesh2 of the kernel replaces it by CodeMesh2( ) (see E_F0_NativeMesh2).
+// MMesh2: the mesh built, the generic 2D mesh (Fem2D::Mesh2); gmshload builds it directly
 template< class MMesh2 >
-class GMSH_LoadMesh_Op : public E_F0mps, public E_F0_NativeMesh2 {
+class GMSH_LoadMesh_Op : public E_F0mps {
  public:
   Expression filename;
   static const int n_name_param = 2;    //
@@ -88,12 +87,6 @@ class GMSH_LoadMesh_Op : public E_F0mps, public E_F0_NativeMesh2 {
 
     args.SetNameParam(n_name_param, name_param, nargs);
   }
-  // the same expression building another kind of mesh
-  template< class M >
-  GMSH_LoadMesh_Op(const GMSH_LoadMesh_Op< M > &o) : filename(o.filename) {
-    for (int i = 0; i < n_name_param; ++i) nargs[i] = o.nargs[i];
-  }
-  E_F0 *CodeMesh2( ) const { return new GMSH_LoadMesh_Op< Fem2D::Mesh2 >(*this); }
 
   AnyType operator( )(Stack stack) const;
 };
@@ -104,10 +97,10 @@ basicAC_F0::name_and_type GMSH_LoadMesh_Op< MMesh2 >::name_param[] = {{"reftri",
 
 class GMSH_LoadMesh : public OneOperator {
  public:
-  GMSH_LoadMesh( ) : OneOperator(atype< pmesh >( ), atype< string * >( )) {}
+  GMSH_LoadMesh( ) : OneOperator(atype< const Fem2D::Mesh2 * >( ), atype< string * >( )) {}
 
   E_F0 *code(const basicAC_F0 &args) const {
-    return new GMSH_LoadMesh_Op< Mesh >(args, t[0]->CastTo(args[0]));
+    return new GMSH_LoadMesh_Op< Fem2D::Mesh2 >(args, t[0]->CastTo(args[0]));
   }
 };
 

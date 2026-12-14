@@ -45,10 +45,8 @@ using namespace std;
 #include <vector>
 #include <map>
 
-#include "fem.hpp"
 
 #include "FESpacen.hpp"
-#include "FESpace.hpp"
 #include "HashMatrix.hpp"
 #include "SparseLinearSolver.hpp"
 
@@ -152,18 +150,16 @@ template<> struct MPI_TAG<KN<Complex>* > { static const int TAG=13; };
 template<> struct MPI_TAG<KNM<long>* > { static const int TAG=14; };
 template<> struct MPI_TAG<KNM<double>* > { static const int TAG=15; };
 template<> struct MPI_TAG<KNM<Complex>* > { static const int TAG=16; };
-template<> struct MPI_TAG<Mesh* > { static const int TAG=1000; };
 template<> struct MPI_TAG<Mesh3* > { static const int TAG=1010; };
 template<> struct MPI_TAG<MeshS* > { static const int TAG=1040; };
 template<> struct MPI_TAG<MeshL* > { static const int TAG=1050; };
-template<> struct MPI_TAG<const Mesh* > { static const int TAG=1000; };
 template<> struct MPI_TAG<const Mesh3* > { static const int TAG=1010; };
 template<> struct MPI_TAG<const MeshS* > { static const int TAG=1040; };
 template<> struct MPI_TAG<const MeshL* > { static const int TAG=1050; };
-template<> struct MPI_TAG<Mesh2* > { static const int TAG=1060; };        // generic 2D mesh (mesh2)
+template<> struct MPI_TAG<Mesh2* > { static const int TAG=1060; };        // 2D mesh
 template<> struct MPI_TAG<const Mesh2* > { static const int TAG=1060; };
 
-// generic 2D mesh (mesh2): rebuilt from the serialization of GenericMesh (GenericMesh::serialize),
+// 2D mesh: rebuilt from the serialization of GenericMesh (GenericMesh::serialize),
 // through the constructor of Mesh2 which builds the adjacency, the boundary links and the search tree
 static Fem2D::Mesh2 *Mesh2FromSerialize (const Serialize &serialized) {
   typedef Fem2D::Mesh2 Mesh2;
@@ -456,36 +452,6 @@ struct MPIrank {
   }
 
   // KNM ***********************************
-  const MPIrank & Bcast (Fem2D::Mesh const *&a) const {
-    if(verbosity>100)
-      cout << " MPI Bcast (mesh *) " << a << endl;
-    Serialize *buf = nullptr;
-    long nbsize = 0;
-    if (who == lmpirank) {
-      buf = new Serialize((*a).serialize());
-      nbsize = buf->size();
-    }
-    WBcast(&nbsize, 1, who, comm);
-    if (who != lmpirank)
-      buf = new Serialize(nbsize, Fem2D::Mesh::magicmesh);
-    assert(nbsize);
-    if (verbosity > 200)
-      cout << " size to bcast : " << nbsize << " mpirank : " << mpirank << endl;
-
-    WBcast((char *)(*buf), nbsize, who, comm);
-
-    if (who != lmpirank) {
-      if (a) (*a).decrement();
-      Fem2D::Mesh *pTh = new Fem2D::Mesh(*buf);
-      Fem2D::R2 Pn, Px;
-      pTh->BoundingBox(Pn, Px);
-      pTh->quadtree = new Fem2D::FQuadTree(pTh, Pn, Px, pTh->nv);
-      a = pTh;
-    }
-    delete buf;
-    return *this;
-  }
-
   const MPIrank & Bcast (Fem2D::Mesh3 const *&a) const {
     if(verbosity>100)
       cout << " MPI Bcast (const mesh3 *) " << a << endl;
@@ -587,10 +553,10 @@ struct MPIrank {
       return *this;
   }
 
-  // generic 2D mesh (mesh2)
+  // 2D mesh
   const MPIrank & Bcast (Fem2D::Mesh2 const *&a) const {
       if(verbosity>100)
-          cout << " MPI Bcast (const mesh2 *) " << a << endl;
+          cout << " MPI Bcast (mesh *) " << a << endl;
       Serialize *buf = nullptr;
       long nbsize = 0;
       if (who == lmpirank) {
@@ -654,12 +620,10 @@ struct MPIrank {
   // old async or sync Nov 2010 ...
   template<class R> long Send (Matrice_Creuse<R> * const &a) const;
   template<class R> long Recv (Matrice_Creuse<R> &a) const;
-  long Send (Fem2D::Mesh const *a) const;
   long Send (Fem2D::Mesh3 const *a) const;
   long Send (Fem2D::MeshS const *a) const;
   long Send (Fem2D::MeshL const *a) const;
   long Send (Fem2D::Mesh2 const *a) const;
-  long Recv (Fem2D::Mesh const *&a) const;
   long Recv (Fem2D::Mesh3 const *&a) const;
   long Recv (Fem2D::MeshS const *&a) const;
   long Recv (Fem2D::MeshL const *&a) const;
@@ -711,16 +675,6 @@ void DoOnWaitMPIRequest (MPI_Request *rq) {
       }
     }
   }
-}
-
-void DeSerialize (Serialize * sTh, Fem2D::Mesh const ** ppTh) {
-  if (*ppTh) (**ppTh).decrement();
-  Fem2D::Mesh *pTh = new Fem2D::Mesh(*sTh);
-  *ppTh = pTh;
-
-  Fem2D::R2 Pn,Px;
-  pTh->BoundingBox(Pn, Px);
-  pTh->quadtree = new Fem2D::FQuadTree(pTh, Pn, Px, pTh->nv);
 }
 
 void DeSerialize (Serialize *sTh, const Fem2D::Mesh3 **ppTh) {
@@ -873,7 +827,7 @@ public:
   int state;
 
   RevcWMeshd (const MPIrank *mpirank, Mesh const **ppThh)
-    : DoOnWaitMPI_Request(*mpirank), Serialize(sizempibuf, Fem2D::Mesh::magicmesh),
+    : DoOnWaitMPI_Request(*mpirank), Serialize(sizempibuf, Fem2D::GenericMesh_magicmesh),
     ppTh(ppThh), state(0) {
     // remark: the first data in p is the size in long long
 
@@ -1015,20 +969,6 @@ template<class R>
   }
 
 
-long MPIrank::Send(const Fem2D::Mesh *  a) const {
-    if(verbosity>100)
-      cout << " MPI << (mesh *) " << a << endl;
-    if(a) {
-        SendWMeshd<Mesh> *rwm= new SendWMeshd<Mesh>(this,&a);
-        if( rwm->DoSR() ) delete rwm;
-    }
-    else {
-        WSend((char*)NULL, 0, who, MPI_TAG<Fem2D::Mesh*>::TAG, comm, rq);
-    }
-    return MPI_SUCCESS;
-  }
-
-
 long MPIrank::Send (const Fem2D::Mesh3 *  a) const {
     if(verbosity>100)
       cout << " MPI << (mesh3 *) " << a << endl;
@@ -1070,7 +1010,7 @@ long MPIrank::Send (const Fem2D::MeshL *  a) const {
 
 long MPIrank::Send (const Fem2D::Mesh2 *  a) const {
   if(verbosity>100)
-    cout << " MPI << (mesh2 *) " << a << endl;
+    cout << " MPI << (mesh *) " << a << endl;
   if (a) {
     SendWMeshd<Mesh2> *rwm= new SendWMeshd<Mesh2>(this,&a);
     if( rwm->DoSR() ) delete rwm;
@@ -1083,7 +1023,7 @@ long MPIrank::Send (const Fem2D::Mesh2 *  a) const {
 
 long MPIrank::Recv(const Fem2D::Mesh2 *& a) const  {
     if(verbosity>100)
-      cout << " MPI >> (mesh2 *) &" << a << " " << &a << endl;
+      cout << " MPI >> (mesh *) &" << a << " " << &a << endl;
     RevcWMeshd<Mesh2> *rwm= new RevcWMeshd<Mesh2>(this,&a);
     if( rwm->DoSR() ) delete rwm;
     if((rq==nullptr || rq == Syncro_block))
@@ -1092,16 +1032,6 @@ long MPIrank::Recv(const Fem2D::Mesh2 *& a) const  {
 }
 
 // new version asyncrone ...  Now 2010 ...
-long MPIrank::Recv(const Fem2D::Mesh *& a) const  {
-    if(verbosity>100)
-	cout << " MPI >> (mesh *) &" << a << " " << &a << endl;
-    RevcWMeshd<Mesh> *rwm= new RevcWMeshd<Mesh>(this,&a);
-    if( rwm->DoSR() ) delete rwm;
-    if((rq==nullptr || rq == Syncro_block))
-      ffassert( a );
-    return MPI_SUCCESS;
-}
-
 long MPIrank::Recv(const Fem2D::Mesh3 *& a) const  {
     if(verbosity>100)
       cout << " MPI >> (mesh3 *) &" << a << " " << &a << endl;
@@ -2862,7 +2792,6 @@ void f_init_lgparallele()
 		      new OneBinaryOperator<Op_Readmpi<KN<double> > > ,
 		      new OneBinaryOperator<Op_Readmpi<KN<long> > > ,
 		      new OneBinaryOperator<Op_Readmpi<KN<Complex> > > ,
-		      new OneBinaryOperator<Op_Readmpi<const Mesh *> > ,
 		      new OneBinaryOperator<Op_Readmpi<const Mesh3 *> > ,
               new OneBinaryOperator<Op_Readmpi<const MeshS *> > ,
               new OneBinaryOperator<Op_Readmpi<const MeshL *> > ,
@@ -2883,7 +2812,6 @@ void f_init_lgparallele()
 		       new OneBinaryOperator<Op_Writempi<KN<double> * > > ,
 		       new OneBinaryOperator<Op_Writempi<KN<long> * > > ,
 		       new OneBinaryOperator<Op_Writempi<KN<Complex> * > > ,
-		       new OneBinaryOperator<Op_Writempi<const Mesh *> > ,
 		       new OneBinaryOperator<Op_Writempi<const Mesh3 *> > ,
                new OneBinaryOperator<Op_Writempi<const MeshS *> > ,
                new OneBinaryOperator<Op_Writempi<const MeshL *> > ,
@@ -2913,7 +2841,6 @@ void f_init_lgparallele()
      Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<KNM_<double> > >);
      Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<KNM_<long> > >);
      Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<KNM_<Complex> > >);
-     Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<const Mesh *> >);
      Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<const Mesh3 *> >);
      Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<const MeshS *> >);
      Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<const MeshL *> >);
@@ -2939,7 +2866,6 @@ void f_init_lgparallele()
      Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<KNM_<double>> >);
      Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<KNM_<long>> >);
      Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<KNM_<Complex>> >);
-     Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<const Mesh *> >);
      Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<const Mesh3 *> >);
      Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<const MeshS *> >);
      Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<const MeshL *> >);
@@ -2956,7 +2882,6 @@ void f_init_lgparallele()
       Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<KNM<double> > >);
       Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<KNM<long> > >);
       Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<KNM<Complex> > >);
-      Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<const Mesh *> >);
       Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<const Mesh3 *> >);
       Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<const MeshS *> >);
       Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<const MeshL *> >);
@@ -2973,7 +2898,6 @@ void f_init_lgparallele()
       Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<KNM<double> > >);
       Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<KNM<long> > >);
       Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<KNM<Complex> > >);
-      Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<const Mesh *> >);
       Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<const Mesh3 *> >);
       Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<const MeshS *> >);
       Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<const MeshL *> >);
@@ -2993,7 +2917,6 @@ void f_init_lgparallele()
       Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<KNM<double> > >);
       Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<KNM<long> > >);
       Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<KNM<Complex> > >);
-      Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<const Mesh *> >);
       Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<const Mesh3 *> >);
       Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<const MeshS *> >);
       Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<const MeshL *> >);

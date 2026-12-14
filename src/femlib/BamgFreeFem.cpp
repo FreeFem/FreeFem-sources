@@ -401,7 +401,21 @@ double NormalDistrib(double sigma)
     return  sigma*sqrt(-2.0*log(rand))*cos(TWOPI*rand);
 }    // (stack,b,true,0,true); bool Requiredboundary=true, KNM<double> *pintern=0, double alea=0)
 
-const Fem2D::Mesh *  BuildMesh(Stack stack,const  Fem2D::MeshL **ppmshL , int nbmshL, bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
+// The result of bamg as a 2D mesh: the old mesh (Fem2D::Mesh, bamg2msh) or the generic mesh (Fem2D::Mesh2, bamg2mesh2,
+// same numbering); MMesh is the class of the mesh built by the functions BuildMeshOf below
+const Fem2D::Mesh2 *bamg2mesh2(bamg::Triangles *tTh, bool renumbering);    // src/fflib/lgmesh2bamg.cpp
+template<class MMesh> struct BamgResult;
+template<> struct BamgResult<Fem2D::Mesh> {
+  static const Fem2D::Mesh *Of(bamg::Triangles *tTh, bool renumbering) { return bamg2msh(tTh, renumbering); }
+  static const Fem2D::Mesh *Of(const bamg::Geometry &Gh) { return bamg2msh(Gh); }
+};
+template<> struct BamgResult<Fem2D::Mesh2> {
+  static const Fem2D::Mesh2 *Of(bamg::Triangles *tTh, bool renumbering) { return bamg2mesh2(tTh, renumbering); }
+  static const Fem2D::Mesh2 *Of(const bamg::Geometry &Gh) { return bamg2mesh2(Gh); }
+};
+
+template<class MMesh>
+const MMesh *  BuildMeshOf(Stack stack,const  Fem2D::MeshL **ppmshL , int nbmshL, bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
 {
     if(alea) Requiredboundary=1;
     int nbvinter=0;
@@ -753,9 +767,9 @@ const Fem2D::Mesh *  BuildMesh(Stack stack,const  Fem2D::MeshL **ppmshL , int nb
     }
   Gh->NbEquiEdges=0;
   Gh->NbCrackedEdges=0;
-  const Fem2D::Mesh * m=0;
+  const MMesh * m=0;
   if (justboundary)
-    m=bamg2msh(*Gh);
+    m=BamgResult<MMesh>::Of(*Gh);
   else
   {
       Gh->AfterRead();
@@ -796,7 +810,7 @@ const Fem2D::Mesh *  BuildMesh(Stack stack,const  Fem2D::MeshL **ppmshL , int nb
 
           }
 
-          m=bamg2msh(Th,true);
+          m=BamgResult<MMesh>::Of(Th,true);
 
       }
       catch(...)
@@ -822,9 +836,14 @@ const Fem2D::Mesh *  BuildMesh(Stack stack,const  Fem2D::MeshL **ppmshL , int nb
 }
 const Fem2D::Mesh *  BuildMesh(Stack stack,const  Fem2D::MeshL *pmshL ,  bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
 {
-    return BuildMesh(stack,&pmshL,1,justboundary,nbvmax,Requiredboundary,pintern,alea, SplitEdgeWith2Boundary);
+    return BuildMeshOf<Fem2D::Mesh>(stack,&pmshL,1,justboundary,nbvmax,Requiredboundary,pintern,alea, SplitEdgeWith2Boundary);
 }
-const Fem2D::Mesh *  BuildMesh(Stack stack, E_BorderN const * const & b,bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
+const Fem2D::Mesh2 *  BuildMesh2(Stack stack,const  Fem2D::MeshL *pmshL ,  bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
+{
+    return BuildMeshOf<Fem2D::Mesh2>(stack,&pmshL,1,justboundary,nbvmax,Requiredboundary,pintern,alea, SplitEdgeWith2Boundary);
+}
+template<class MMesh>
+const MMesh *  BuildMeshOf(Stack stack, E_BorderN const * const & b,bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
 {
     if(alea) Requiredboundary=1;
     int nbvinter=0;
@@ -1109,9 +1128,9 @@ const Fem2D::Mesh *  BuildMesh(Stack stack, E_BorderN const * const & b,bool jus
     }
   Gh->NbEquiEdges=0;
   Gh->NbCrackedEdges=0;
-  const Fem2D::Mesh * m=0;
+  const MMesh * m=0;
   if (justboundary)
-    m=bamg2msh(*Gh);
+    m=BamgResult<MMesh>::Of(*Gh);
   else
   {
       Gh->AfterRead();
@@ -1148,7 +1167,7 @@ const Fem2D::Mesh *  BuildMesh(Stack stack, E_BorderN const * const & b,bool jus
 
           }
 
-          m=bamg2msh(Th,true);
+          m=BamgResult<MMesh>::Of(Th,true);
 
       }
       catch(...)
@@ -1320,9 +1339,21 @@ void E_BorderN::SavePlot(Stack stack,PlotStream & plot ) const
     mp=mps;
 }
 
+const Fem2D::Mesh *  BuildMesh(Stack stack, E_BorderN const * const & b,bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
+{
+  return BuildMeshOf<Fem2D::Mesh>(stack,b,justboundary,nbvmax,Requiredboundary,pintern,alea,SplitEdgeWith2Boundary);
+}
+const Fem2D::Mesh2 *  BuildMesh2(Stack stack, E_BorderN const * const & b,bool justboundary,int nbvmax,bool Requiredboundary,KNM<double> *pintern,double alea,bool SplitEdgeWith2Boundary)
+{
+  return BuildMeshOf<Fem2D::Mesh2>(stack,b,justboundary,nbvmax,Requiredboundary,pintern,alea,SplitEdgeWith2Boundary);
+}
 const Fem2D::Mesh *  BuildMeshBorder(Stack stack, E_BorderN const * const & b)
 {
   return BuildMesh(stack,b,true,0,true);
+}
+const Fem2D::Mesh2 *  BuildMeshBorder2(Stack stack, E_BorderN const * const & b)
+{
+  return BuildMesh2(stack,b,true,0,true);
 }
 const Fem2D::Mesh *  BuildMesh(Stack stack, E_BorderN const * const & b,bool Requiredboundary)
 {
@@ -1391,6 +1422,22 @@ const Fem2D::Mesh *  buildmeshbamg( string * const & s, int nbvxin) {
     if (verbosity>1) cout << "    buildmeshbamg:    nbvx = "<< nbvx << "nbx =" << nbx << " " << nbvxin << endl;
   Triangles * bTh=  new Triangles(nbvx,Gh);
   const Fem2D::Mesh * m=bamg2msh(bTh,false);// no renum
+  delete bTh;
+  return m;
+}
+
+// the same with the generic 2D mesh as result
+const Fem2D::Mesh2 *  buildmeshbamg2( string * const & s, int nbvxin) {
+
+  using bamg::Triangles;
+  using bamg::Geometry;
+  Geometry Gh(s->c_str());
+  double nbx  = min(((double) Gh.nbv*(double) Gh.nbv)/9.+1000,0.5e9);
+    
+  int nbvx = nbvxin ? nbvxin : (int) nbx ;
+    if (verbosity>1) cout << "    buildmeshbamg:    nbvx = "<< nbvx << "nbx =" << nbx << " " << nbvxin << endl;
+  Triangles * bTh=  new Triangles(nbvx,Gh);
+  const Fem2D::Mesh2 * m=bamg2mesh2(bTh,false);// no renum
   delete bTh;
   return m;
 }

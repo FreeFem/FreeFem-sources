@@ -189,9 +189,9 @@ class GlgBoundaryElement { public:
 };
 
 // ---- generic 2D mesh (mesh2) and old 2D mesh
-// conversions with the same numbering of the vertices, elements and boundary elements (lgmesh3.cpp)
+// conversion with the same numbering of the vertices, elements and boundary elements (lgmesh3.cpp)
 const Fem2D::Mesh2 * Mesh2FromMesh(const Fem2D::Mesh & Th);
-const Fem2D::Mesh * MeshFromMesh2(const Fem2D::Mesh2 & Th);
+const Fem2D::Mesh * MeshFromMesh2(const Fem2D::Mesh2 & Th);// TRANSITION: only for a test plugin of the verification suite
 
 // list of old 2D meshes built by  Tha + Thb + ...  (operators in glumesh2D.cpp; glued as a mesh2 in lgmesh2tools.cpp)
 class listMesh {
@@ -210,21 +210,18 @@ bool GlueMeshArrayHasMesh2(const basicAC_F0 & args);
 C_F0 GlueMesh2dOfArray(const basicAC_F0 & args);
 
 // ---- kernel tools on the generic 2D mesh shared with the plugins ------------------------------------------
-// An old 2D mesh expression which can give its result directly as a generic 2D mesh.
-// TRANSITION (until the old 2D mesh is deleted).  A function of a plugin which builds a new 2D mesh (vtkload,
-// gmshload) is declared with the result type mesh (the result type of a function cannot depend on the variable
-// it is assigned to).  Its expression class derives from E_F0_NativeMesh2: the cast mesh -> mesh2 of the kernel
-// (class CastMeshToMesh2, lgmesh2tools.cpp) then replaces, at compile time, the expression by CodeMesh2( ),
-// which builds the generic mesh directly, instead of building an old mesh and converting it:
-//    mesh2 Th = vtkload("f.vtk");   // no old mesh
-#ifndef E_F0_NATIVEMESH2_DEFINED
-#define E_F0_NATIVEMESH2_DEFINED
-class E_F0_NativeMesh2 {
+// The expression of a function which builds a new 2D mesh (square, buildmesh, vtkload, gmshload, ...): it builds
+// the generic 2D mesh (result type const Fem2D::Mesh2 *).
+// TRANSITION (until the old 2D mesh is deleted; only for the tests which compare the two kernels).  The expression
+// class derives from E_F0_OldMeshTwin: CodeOldMesh( ) is the expression of the old producer with the same arguments
+// (result type const Fem2D::Mesh *).  It replaces the expression, at compile time, when the result is assigned to
+// an old mesh or given to mesh2old( ) (src/fflib/lgmesh.cpp):
+//    meshold To = vtkload("f.vtk");   // the old vtkload, no generic mesh
+class E_F0_OldMeshTwin {
  public:
-  virtual E_F0 *CodeMesh2( ) const = 0;    // the expression of type pmesh2 (const Fem2D::Mesh2 *) giving the same mesh
-  virtual ~E_F0_NativeMesh2( ) {}
+  virtual E_F0 *CodeOldMesh( ) const = 0;    // the expression of type const Fem2D::Mesh * of the old producer
+  virtual ~E_F0_OldMeshTwin( ) {}
 };
-#endif
 
 // Gibbs renumbering kernel of src/femlib/gibbs.cpp
 int gibbsa_(long *n, long *ptvois, long *vois, long *r, long *m, long *nv, long *nx, long *ny, long *nn,

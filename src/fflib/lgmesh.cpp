@@ -34,16 +34,56 @@
 #include "lgmesh.hpp"
 
 using Fem2D::Mesh;
+using Fem2D::Mesh2;
 using Fem2D::MeshPoint;
 
 extern bool NoWait;
 
 typedef Mesh const * pmesh;
 
-template<class TP=E_BorderN>
+// The producers of a 2D mesh (buildmesh, square, ...) are templates on MMesh, the mesh they build: the generic 2D
+// mesh (Fem2D::Mesh2), which is the function of the language, or the old one (Fem2D::Mesh), which is its twin, run
+// only when the result is assigned to an old mesh (see OldMeshTwinOf, lgmesh.hpp).  MeshProducer<MMesh>: the
+// builders of each kind of mesh.
+template<class MMesh> struct MeshProducer;
+template<> struct MeshProducer<Fem2D::Mesh> {
+  template<class TP>
+  static const Mesh * Build(Stack stack,const TP * borders,long nbvx,bool requireborder,KNM<double> * p,double alea,bool split)
+  { return BuildMesh(stack,borders,false,nbvx,requireborder,p,alea,split);}
+  static const Mesh * BuildFile(string * filename,long nbvx) { return buildmeshbamg(filename,nbvx);}
+  static const Mesh * BuildArray(long nv,long nt,long nbe,const KNM_<double> & xyl,const KNM_<long> & nut,const KNM_<long> & nube);
+  static const Mesh * Square(int nx,int ny,Stack stack,int flags,KN_<long> lab,long reg)
+  { return Carre(nx,ny,0,0,stack,flags,lab,reg,false);}
+  static const Mesh * Square(int nx,int ny,Expression fx,Expression fy,Stack stack,int flags,KN_<long> lab,long reg,bool rmdup)
+  { return Carre_(nx,ny,fx,fy,stack,flags,lab,reg,rmdup);}
+};
+template<> struct MeshProducer<Fem2D::Mesh2> {
+  template<class TP>
+  static const Mesh2 * Build(Stack stack,const TP * borders,long nbvx,bool requireborder,KNM<double> * p,double alea,bool split)
+  { return BuildMesh2(stack,borders,false,nbvx,requireborder,p,alea,split);}
+  static const Mesh2 * BuildFile(string * filename,long nbvx) { return buildmeshbamg2(filename,nbvx);}
+  static const Mesh2 * BuildArray(long nv,long nt,long nbe,const KNM_<double> & xyl,const KNM_<long> & nut,const KNM_<long> & nube)
+  { return BuildMeshArray2(nv,nt,nbe,xyl,nut,nube);}
+  static const Mesh2 * Square(int nx,int ny,Stack stack,int flags,KN_<long> lab,long reg)
+  { return Carre2(nx,ny,0,0,stack,flags,lab,reg,false);}
+  static const Mesh2 * Square(int nx,int ny,Expression fx,Expression fy,Stack stack,int flags,KN_<long> lab,long reg,bool rmdup)
+  { return Carre2(nx,ny,fx,fy,stack,flags,lab,reg,rmdup);}
+};
+
+// The expression of a producer of the language: the expression NEW (generic mesh) with its twin OLD (old mesh),
+// built from the same arguments
+template<class NEW,class OLD>
+class WithOldMeshTwin : public NEW, public E_F0_OldMeshTwin { public:
+    E_F0 * old;
+    WithOldMeshTwin(const basicAC_F0 & args) : NEW(args), old(new OLD(args)) {}
+    static  E_F0 * f(const basicAC_F0 & args){ return new WithOldMeshTwin(args);}
+    E_F0 * CodeOldMesh() const { return old;}
+};
+
+template<class TP,class MMesh>
 class classBuildMesh :  public E_F0mps { public:
 
-   typedef pmesh  Result;
+   typedef const MMesh *  Result;
 
    static basicAC_F0::name_and_type name_param[] ;
    static const int n_name_param =6;
@@ -70,9 +110,10 @@ class classBuildMesh :  public E_F0mps { public:
 
 };
 
+template<class MMesh>
 class classBuildMeshArray :  public E_F0mps { public:
 
-    typedef pmesh  Result;
+    typedef const MMesh *  Result;
 
     //static basicAC_F0::name_and_type name_param[] ;
     static const int n_name_param =0;
@@ -112,6 +153,14 @@ class classBuildMeshArray :  public E_F0mps { public:
 	KNM_<double> xyl( GetAny<KNM_<double> >((*ev)(s)));
 	KNM_<long> nut(	GetAny<KNM_<long> >((*et)(s)));
 	KNM_<long> nube( GetAny<KNM_<long> >((*ebe)(s)));
+	return SetAny<Result>(Add2StackOfPtr2FreeRC(s,MeshProducer<MMesh>::BuildArray(nv,nt,nbe,xyl,nut,nube)));//  07/2008 FH
+    }
+    operator aType () const { return atype<Result>();}
+
+};
+
+const Mesh * MeshProducer<Fem2D::Mesh>::BuildArray(long nv,long nt,long nbe,const KNM_<double> & xyl,const KNM_<long> & nut,const KNM_<long> & nube)
+{
 	using  Fem2D::Vertex;
 	using  Fem2D::R2;
 	using  Fem2D::BoundaryEdge;
@@ -149,25 +198,11 @@ class classBuildMeshArray :  public E_F0mps { public:
 	    pth->quadtree=new Fem2D::FQuadTree(pth,Pn,Px,pth->nv);
 
 
-	return Add2StackOfPtr2FreeRC(s,pth);//  07/2008 FH
+	return pth;
+}
 
-
-    }
-    operator aType () const { return atype<Result>();}
-
-};
-
-template<>
-basicAC_F0::name_and_type  classBuildMesh<E_BorderN>::name_param[]= {
-    {  "nbvx", &typeid(long)} ,
-    {"fixeborder", &typeid(bool)},// obsolete
-    {"points", &typeid(KNM<double>*)},
-    {"fixedborder", &typeid(bool)},
-     {"alea", &typeid(double)},
-    {"splitpbedge", &typeid(bool)} // add april 20 FH 
-};
-template<>
-basicAC_F0::name_and_type  classBuildMesh<MeshL>::name_param[]= {
+template<class TP,class MMesh>
+basicAC_F0::name_and_type  classBuildMesh<TP,MMesh>::name_param[]= {
     {  "nbvx", &typeid(long)} ,
     {"fixeborder", &typeid(bool)},// obsolete
     {"points", &typeid(KNM<double>*)},
@@ -176,9 +211,10 @@ basicAC_F0::name_and_type  classBuildMesh<MeshL>::name_param[]= {
     {"splitpbedge", &typeid(bool)} // add april 20 FH
 };
 // modif aout 2007
+template<class MMesh>
 class BuildMeshFile :  public E_F0mps { public:
 
-    typedef pmesh  Result;
+    typedef const MMesh *  Result;
 
     static basicAC_F0::name_and_type name_param[] ;
     static const int n_name_param =1;
@@ -202,7 +238,8 @@ class BuildMeshFile :  public E_F0mps { public:
 
 };
 
-basicAC_F0::name_and_type  BuildMeshFile::name_param[]= {
+template<class MMesh>
+basicAC_F0::name_and_type  BuildMeshFile<MMesh>::name_param[]= {
     {  "nbvx", &typeid(long) }
 };
 // fin modif 2007
@@ -459,8 +496,8 @@ basicAC_F0::name_and_type Op_trunc_mesh::Op::name_param[Op_trunc_mesh::Op::n_nam
      {  "flabel", &typeid(long)},
      {  "fregion", &typeid(long)},
  };
-template<class TP>
-AnyType classBuildMesh<TP>::operator()(Stack stack)  const {
+template<class TP,class MMesh>
+AnyType classBuildMesh<TP,MMesh>::operator()(Stack stack)  const {
     const TP * borders = GetAny<const TP *>((*getborders)(stack));
    long  nbvx         = arg(0,stack,0L);
    int defrb = is_same<MeshL, TP>::value ;
@@ -469,18 +506,19 @@ AnyType classBuildMesh<TP>::operator()(Stack stack)  const {
     double alea = arg(4,stack,0.);
     bool SplitEdgeWith2Boundary=arg(5,stack,false);
    ffassert(   nbvx >= 0);
-   return SetAny<pmesh>(Add2StackOfPtr2FreeRC(stack,
-                BuildMesh(stack,borders,false,nbvx,requireborder,p,alea,SplitEdgeWith2Boundary)));
+   return SetAny<Result>(Add2StackOfPtr2FreeRC(stack,
+                MeshProducer<MMesh>::Build(stack,borders,nbvx,requireborder,p,alea,SplitEdgeWith2Boundary)));
 
 }
 
-AnyType BuildMeshFile::operator()(Stack stack)  const {
+template<class MMesh>
+AnyType BuildMeshFile<MMesh>::operator()(Stack stack)  const {
      string*  filename = GetAny<string* >((*getfilename)(stack));
     long  nbvx         = arg(0,stack,0);
     ffassert(   nbvx >= 0);
-    pmesh pmsh=buildmeshbamg( filename,nbvx);
+    Result pmsh=MeshProducer<MMesh>::BuildFile( filename,nbvx);
     Add2StackOfPtr2FreeRC(stack,pmsh);//  07/2008 FH
-    return SetAny<pmesh>(pmsh);
+    return SetAny<Result>(pmsh);
 
 }
 static int  ChangeLab(const map<int,int> & m,int lab)
@@ -1362,9 +1400,10 @@ Mesh * Carre_(int nx,int ny,Expression fx,Expression fy,Stack stack,int flags,KN
 /// <<MeshCarre2>> Creates a square mesh by calling the [[Carre]] function at script evaluation time. Uses class E_F0mps
 /// [[file:AFunction.hpp::E_F0mps]] to connect to the FF language.
 
+template<class MMesh>
 class MeshCarre2 :   public E_F0mps {
 public:
-  typedef pmesh  Result;
+  typedef const MMesh *  Result;
   Expression nx,ny;
   static basicAC_F0::name_and_type name_param[] ;
   static const int n_name_param =1+2;
@@ -1398,17 +1437,18 @@ public:
 
     /// calls [[Carre]]
 
-    return SetAny<pmesh>(Carre( GetAny<long>( (*nx)(s)) , GetAny<long>( (*ny)(s)),0,0,s,flags,label,region,false ));
+    return SetAny<Result>(MeshProducer<MMesh>::Square( GetAny<long>( (*nx)(s)) , GetAny<long>( (*ny)(s)),s,flags,label,region ));
   }
 
-  operator aType () const { return atype<pmesh>();}
+  operator aType () const { return atype<Result>();}
 };
 
 /// <<MeshCarre2f>> Creates a square mesh by calling the [[Carre]] function at script evaluation time
 
+template<class MMesh>
 class MeshCarre2f :   public E_F0mps {
 public:
-  typedef pmesh  Result;
+  typedef const MMesh *  Result;
   Expression nx,ny;
   Expression fx,fy;
   static basicAC_F0::name_and_type name_param[] ;
@@ -1444,18 +1484,20 @@ public:
     KN<long> label=arg(1,s,zz);
     long region=arg(2,s,0L);
 
-    return SetAny<pmesh>(Carre_( GetAny<long>( (*nx)(s)) , GetAny<long>( (*ny)(s)), fx,fy,s , flags,label,region,rmdup));}
+    return SetAny<Result>(MeshProducer<MMesh>::Square( GetAny<long>( (*nx)(s)) , GetAny<long>( (*ny)(s)), fx,fy,s , flags,label,region,rmdup));}
 
-  operator aType () const { return atype<pmesh>();}
+  operator aType () const { return atype<Result>();}
 };
 
-basicAC_F0::name_and_type  MeshCarre2::name_param[]= {
+template<class MMesh>
+basicAC_F0::name_and_type  MeshCarre2<MMesh>::name_param[]= {
 	{  "flags", &typeid(long) },
 	{  "label", &typeid(KN_<long> ) },
 	{  "region", &typeid(long) }
 
 };
-basicAC_F0::name_and_type  MeshCarre2f::name_param[]= {
+template<class MMesh>
+basicAC_F0::name_and_type  MeshCarre2f<MMesh>::name_param[]= {
 	{  "flags", &typeid(long) },
 	{  "label", &typeid(KN_<long> )},
 	{  "region", &typeid(long)},
@@ -1986,31 +2028,95 @@ class  OneOperator1s_np : public OneOperator {
     OneOperator1s_np(func  ff):
       OneOperator(map_type[typeid(R).name()],map_type[typeid(A).name()]),f(ff){}
 };
+// buildmeshborder(b): the mesh is freed with the expression which uses it
+static pmesh2 BuildMeshBorder2s(Stack stack, E_BorderN const * const & b)
+{
+    return Add2StackOfPtr2FreeRC(stack,BuildMeshBorder2(stack,b));
+}
+
+// TRANSITION (until the old 2D mesh is deleted): see lgmesh.hpp.  The old producer of the expression e (a producer
+// of a generic 2D mesh), or 0
+E_F0 * OldMeshTwinOf(const E_F0 * e)
+{
+    if (const E_F0_OldMeshTwin * w = dynamic_cast<const E_F0_OldMeshTwin *>(e)) return w->CodeOldMesh();
+    {   // readmesh("file"), triangulate("file")
+        typedef E_F_F0_Add2RC<pmesh2,string*> New;
+        typedef E_F_F0_Add2RC<pmesh,string*> Old;
+        if (const New * r = dynamic_cast<const New *>(e)) {
+            if (r->f == ReadMesh2) return new Old(ReadMeshbamg,r->a);
+            if (r->f == ReadTriangulate2) return new Old(ReadTriangulate,r->a);
+        }
+    }
+    {   // triangulate(x,y)
+        typedef E_F_F0F0_Add2RC<pmesh2,KN_<double>,KN_<double>,E_F0> New;
+        typedef E_F_F0F0_Add2RC<pmesh,KN_<double>,KN_<double>,E_F0> Old;
+        if (const New * r = dynamic_cast<const New *>(e))
+            if (r->f == Triangulate2) return new Old(Triangulate,r->a0,r->a1);
+    }
+    {   // buildmeshborder(b)
+        typedef E_F_F0s_<pmesh2,const E_BorderN *> New;
+        typedef E_F_F0s_<pmesh,const E_BorderN *> Old;
+        if (const New * r = dynamic_cast<const New *>(e))
+            if (r->f == BuildMeshBorder2s) return new Old(BuildMeshBorder,r->a);
+    }
+    return 0;
+}
+
+// mesh2old(producer): the old mesh of the old producer;  meshold To = producer;  To = producer;  the same, assigned.
+// Only for a producer (no conversion of a generic mesh to an old mesh).
+class OldMeshOfProducer : public OneOperator { public:
+    int cas;// 0: mesh2old(e), 1: <-, 2: =
+    OldMeshOfProducer() : OneOperator(atype<pmesh>(),atype<pmesh2>()), cas(0) {}
+    OldMeshOfProducer(int c) : OneOperator(atype<pmesh*>(),atype<pmesh*>(),atype<pmesh2>()), cas(c) {}
+    E_F0 * code(const basicAC_F0 & args) const
+    {
+        if ( args.named_parameter && !args.named_parameter->empty()  )
+            CompileError( " They are used Named parameter ");
+        E_F0 * old = OldMeshTwinOf(args[cas ? 1 : 0].LeftValue());
+        if (!old)
+            CompileError("an old mesh (meshold) can only take the result of a function which builds a mesh (square, buildmesh, "
+                         "readmesh, triangulate, vtkload, gmshload, ...), not another generic mesh");
+        if (cas == 0) return old;
+        Expression a = t[0]->CastTo(args[0]);
+        if (cas == 1) {
+            pmesh * (*fi)(pmesh * const &,pmesh const &) = &set_copy_incr;
+            return new E_F_F0F0_<pmesh*,pmesh*,pmesh,E_F0>(fi,a,old);
+        }
+        pmesh * (*fe)(pmesh *,pmesh) = &set_eqdestroy_incr;
+        return new E_F_F0F0<pmesh*,pmesh*,pmesh>(fe,a,old);
+    }
+};
+
 void init_lgmesh() {
   if(verbosity&&(mpirank==0) )  cout <<"lg_mesh ";
   bamg::MeshIstreamErrorHandler = MeshErrorIO;
-  Global.Add("buildmesh","(",new OneOperatorCode<classBuildMesh<E_BorderN>>);
- Global.Add("buildmesh","(",new OneOperatorCode<classBuildMesh<MeshL>>);
-  Global.Add("buildmesh","(",new OneOperatorCode<classBuildMeshArray>);
-  Global.Add("buildmesh","(",new OneOperatorCode<BuildMeshFile>);
+  // the producers of a 2D mesh: the generic mesh (with the old producer as twin, see OldMeshTwinOf)
+  Global.Add("buildmesh","(",new OneOperatorCode<WithOldMeshTwin<classBuildMesh<E_BorderN,Mesh2>,classBuildMesh<E_BorderN,Mesh> > >);
+  Global.Add("buildmesh","(",new OneOperatorCode<WithOldMeshTwin<classBuildMesh<MeshL,Mesh2>,classBuildMesh<MeshL,Mesh> > >);
+  Global.Add("buildmesh","(",new OneOperatorCode<WithOldMeshTwin<classBuildMeshArray<Mesh2>,classBuildMeshArray<Mesh> > >);
+  Global.Add("buildmesh","(",new OneOperatorCode<WithOldMeshTwin<BuildMeshFile<Mesh2>,BuildMeshFile<Mesh> > >);
 
-  Global.Add("buildmeshborder","(",new OneOperator1s_<pmesh,const E_BorderN *>(BuildMeshBorder));
+  Global.Add("buildmeshborder","(",new OneOperator1s_<pmesh2,const E_BorderN *>(BuildMeshBorder2s));
   Global.Add("adaptmesh","(",new OneOperatorCode<Adaptation>);
   Global.Add("movemesh","(",new OneOperatorCode<MoveMesh>);
   Global.Add("splitmesh","(",new OneOperatorCode<SplitMesh>);
   Global.Add("checkmovemesh","(",new OneOperatorCode<CheckMoveMesh>);
 
   /// <<square_keyword>> see [[file:AFunction.hpp::OneOperatorCode]]
-  Global.Add("square","(",new OneOperatorCode<MeshCarre2>);
-  Global.Add("square","(",new OneOperatorCode<MeshCarre2f>);
+  Global.Add("square","(",new OneOperatorCode<WithOldMeshTwin<MeshCarre2<Mesh2>,MeshCarre2<Mesh> > >);
+  Global.Add("square","(",new OneOperatorCode<WithOldMeshTwin<MeshCarre2f<Mesh2>,MeshCarre2f<Mesh> > >);
 
   Global.Add("savemesh","(",new OneOperatorCode<SaveMesh>);
   Global.Add("trunc","(", new Op_trunc_mesh);
-  Global.Add("readmesh","(",new OneOperator1_<pmesh,string*, E_F_F0_Add2RC<pmesh,string*> >(ReadMeshbamg));
+  Global.Add("readmesh","(",new OneOperator1_<pmesh2,string*, E_F_F0_Add2RC<pmesh2,string*> >(ReadMesh2));
   Global.Add("emptymesh","(",new OneOperator1_<pmesh,pmesh, E_F_F0_Add2RC<pmesh,pmesh> >(EmptyTheMesh));
   Global.Add("emptymesh","(",new OneOperator2_<pmesh,pmesh,KN<long> *, E_F_F0F0_Add2RC<pmesh,pmesh,KN<long>*> >(EmptyTheMesh));
-  Global.Add("triangulate","(",new OneOperator1_<pmesh,string*, E_F_F0_Add2RC<pmesh,string*> >(ReadTriangulate));
-  Global.Add("triangulate","(",new OneOperator2_<pmesh,KN_<double>,KN_<double>,E_F_F0F0_Add2RC<pmesh,KN_<double>,KN_<double>,E_F0> >(Triangulate));
+  Global.Add("triangulate","(",new OneOperator1_<pmesh2,string*, E_F_F0_Add2RC<pmesh2,string*> >(ReadTriangulate2));
+  Global.Add("triangulate","(",new OneOperator2_<pmesh2,KN_<double>,KN_<double>,E_F_F0F0_Add2RC<pmesh2,KN_<double>,KN_<double>,E_F0> >(Triangulate2));
+  // TRANSITION: the old producer of a producer expression (tests comparing the two kernels)
+  Global.Add("mesh2old","(",new OldMeshOfProducer);
+  TheOperators->Add("<-",new OldMeshOfProducer(1));
+  TheOperators->Add("=",new OldMeshOfProducer(2));
   TheOperators->Add("<-",
 		    new OneOperator2_<pmesh*,pmesh*,string* >(&initMesh));
     // Thg,suppi[],nnn,unssd[]

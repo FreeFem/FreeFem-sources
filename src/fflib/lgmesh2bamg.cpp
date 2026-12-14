@@ -5,6 +5,7 @@
 // Kernel destination of each block: see the banner comment of the block.
 //
 // build: ff-c++ -auto Mesh2_tools_bamg.cpp
+#include <sstream>
 #include "ff++.hpp"
 #include "AFunction_ext.hpp"
 
@@ -230,8 +231,19 @@ const Mesh2 *bamg2mesh2(bamg::Triangles *tTh, bool renumbering) {
     ExecError("bamg2mesh2 error negative triangle ");
   }
   // Gibbs renumbering of the vertices (as Mesh::renum called by bamg2msh)
+  // (the old mesh is built, with its messages, before its renumbering: the message of the renumbering is kept
+  //  and printed after the messages of the construction of the mesh)
   std::vector< long > r;
-  bool renum = renumbering && GibbsRenumbering2d(nv, nt, tri, r);
+  std::ostringstream gibbsmessage;
+  std::streambuf *coutbuf = cout.rdbuf(gibbsmessage.rdbuf( ));
+  bool renum = false;
+  try {
+    renum = renumbering && GibbsRenumbering2d(nv, nt, tri, r);
+  } catch (...) {
+    cout.rdbuf(coutbuf);
+    throw;
+  }
+  cout.rdbuf(coutbuf);
   Vertex2 *v = new Vertex2[nv];
   for (int i = 0; i < nv; ++i) {
     int ir = renum ? r[i] : i;
@@ -253,7 +265,9 @@ const Mesh2 *bamg2mesh2(bamg::Triangles *tTh, bool renumbering) {
     int iv[2] = {edg[2 * i], edg[2 * i + 1]};
     b[i].set(v, iv, edglab[i]);
   }
-  return new Mesh2(nv, nt, neb, v, t, b);
+  Mesh2 *m = new Mesh2(nv, nt, neb, v, t, b);
+  cout << gibbsmessage.str( );
+  return m;
 }
 
 // Mesh2 -> bamg::Triangles: same as the two msh2bamg of src/femlib/BamgFreeFem.cpp in one function
@@ -705,6 +719,12 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
   Real8 err = arg(2, stack, 0.01);                // coef in the metric
   Real8 errg = arg(3, stack, Min(0.01, err));
   // nbvx (arg 4) is not used: the maximal number of vertices is computed from the metric (below)
+  static bool nbvxmessage = false;    // the message of the adaptmesh of the old mesh, once
+  if (nargs[4] && verbosity && mpirank == 0 && !nbvxmessage) {
+    nbvxmessage = true;
+    cout << " -- adaptmesh: the parameter nbvx is not used any more, the number of vertices is computed "
+            "automatically from the metric" << endl;
+  }
   long nbsx = 9000L;
   long nbsmooth = arg(5, stack, 3L);
   long nbjacobi = arg(6, stack, 0L);    // if increased will be more smooth

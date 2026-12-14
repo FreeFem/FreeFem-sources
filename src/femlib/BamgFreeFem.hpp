@@ -32,6 +32,7 @@
 namespace bamg {
   extern void (*MeshIstreamErrorHandler)(ios &);
   class Triangles;
+  class Geometry;
 }
 
 
@@ -52,5 +53,15 @@ const Fem2D::Mesh *BuildMesh(Stack stack, E_BorderN const *const &b, bool Requir
 const Fem2D::Mesh *BuildMeshBorder(Stack stack, E_BorderN const *const &b);
 const Fem2D::Mesh *MoveTheMesh(const Fem2D::Mesh &Th, const KN_<double> &u, const KN_<double> &v);
 const Fem2D::Mesh *buildmeshbamg(string *const &s, int =0);
+
+// the same producers with the generic 2D mesh (Fem2D::Mesh2) as result: same vertices, triangles, boundary edges
+// and messages
+const Fem2D::Mesh2 *bamg2mesh2(const bamg::Geometry &Gh);// the mesh of buildmeshborder (src/fflib/lgmesh2tools.cpp)
+const Fem2D::Mesh2 *BuildMesh2(Stack stack, E_BorderN const *const &b, bool justboundary, int nbvmax=0, bool Requiredboundary=true,
+                               KNM<double> *pintern=nullptr, double alea=0,bool SplitEdgeWith2Boundary=false);
+const Fem2D::Mesh2 *BuildMesh2(Stack stack, const  Fem2D::MeshL *pmshL , bool justboundary, int nbvmax=0, bool Requiredboundary=true,
+                               KNM<double> *pintern=nullptr, double alea=0,bool SplitEdgeWith2Boundary=false);
+const Fem2D::Mesh2 *BuildMeshBorder2(Stack stack, E_BorderN const *const &b);
+const Fem2D::Mesh2 *buildmeshbamg2(string *const &s, int =0);
 
 #endif //FREEFEMBAMG_H_

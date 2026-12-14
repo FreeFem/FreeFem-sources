@@ -40,7 +40,6 @@
 //
 
 #include "ff++.hpp"
-#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
 #include "msh3.hpp"
 #define TETLIBRARY
 #include "tetgen.h"
@@ -80,24 +79,11 @@ Mesh3 *RemplissageSurf3D_tetgen_new(char *switch_tetgen, const MeshS &Th3, const
                                     const double *tabfacecl, const int &nbinside,
                                     const double *InsidePoint, const int &sizeofmetric,
                                     const double *metric) ;
-Mesh3 *Transfo_Mesh2_tetgen(const double &precis_mesh, char *switch_tetgen, const Mesh &Th2,
-                            const double *tab_XX, const double *tab_YY, const double *tab_ZZ,
-                            int &border_only, int &recollement_border, int &point_confondus_ok,
-                            const int &label_tet, const map< int, int > &maptri);
-Mesh3 *Transfo_Mesh2_tetgen_new(const double &precis_mesh, char *switch_tetgen, const Mesh &Th2,
-                                const double *tab_XX, const double *tab_YY, const double *tab_ZZ,
-                                int &border_only, int &recollement_border, int &point_confondus_ok,
-                                const int &label_tet, const map< int, int > &maptri,
-                                const int &nbhole, const double *tabhole, const int &nbregion,
-                                const double *tabregion, const int &nbfacecl,
-                                const double *tabfacecl);
 Mesh3 *ReconstructionRefine_tetgen(char *switch_tetgen, const Mesh3 &Th3, const int &nbhole,
                                    const double *tabhole, const int &nbregion,
                                    const double *tabregion, const int &nbfacecl,
                                    const double *tabfacecl, const double *tsizevol);
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
 class Build2D3D_Op : public E_F0mps {
  public:
   Expression eTh;
@@ -161,8 +147,7 @@ class Build2D3D_Op : public E_F0mps {
   AnyType operator( )(Stack stack) const;
 };
 
-template< class MMesh2 >
-basicAC_F0::name_and_type Build2D3D_Op< MMesh2 >::name_param[] = {
+basicAC_F0::name_and_type Build2D3D_Op::name_param[] = {
   {"transfo", &typeid(E_Array)},    // 0
   {"switch", &typeid(string *)},
   {"reftet", &typeid(long)},            // 2
@@ -182,24 +167,22 @@ basicAC_F0::name_and_type Build2D3D_Op< MMesh2 >::name_param[] = {
   {"label", &typeid(KN_< long >)}    // 14
 };
 
-template< class MMesh2 >
 class Build2D3D : public OneOperator {
  public:
-  Build2D3D( ) : OneOperator(atype< pmesh3 >( ), atype< const MMesh2 * >( )) {}
+  Build2D3D( ) : OneOperator(atype< pmesh3 >( ), atype< const Mesh2 * >( )) {}
 
-  E_F0 *code(const basicAC_F0 &args) const { return new Build2D3D_Op< MMesh2 >(args, t[0]->CastTo(args[0])); }
+  E_F0 *code(const basicAC_F0 &args) const { return new Build2D3D_Op(args, t[0]->CastTo(args[0])); }
 };
 
-template< class MMesh2 >
-AnyType Build2D3D_Op< MMesh2 >::operator( )(Stack stack) const {
+AnyType Build2D3D_Op::operator( )(Stack stack) const {
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  const MMesh2 *pTh = GetAny< const MMesh2 * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
 
   ffassert(pTh);
-  const MMesh2 &Th = *pTh;
+  const Mesh2 &Th = *pTh;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
-  int neb = NbBE2d(Th);    // nombre d'aretes fontiere
+  int neb = Th.nbe;    // nombre d'aretes fontiere
   if (verbosity) {
     cout << " Vertex Triangle Border " << nbv << "  " << nbt << " " << neb << endl;
   }
@@ -2443,8 +2426,7 @@ static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitme
 
   Global.Add("tetgconvexhull", "(", new ConvexHull3D_tetg_file);
   Global.Add("tetgconvexhull", "(", new ConvexHull3D_tetg_file(1));
-  Global.Add("tetgtransfo", "(", new Build2D3D< Mesh >);
-  Global.Add("tetgtransfo", "(", new Build2D3D< Mesh2 >);    // generic 2D mesh (mesh2)
+  Global.Add("tetgtransfo", "(", new Build2D3D);
   Global.Add("tetg", "(", new Remplissage);    // input a meshS to build a mesh3
   // Global.Add("tetg", "(", new RemplissageAddPoint); // not use
   Global.Add("tetgreconstruction", "(", new ReconstructionRefine);
