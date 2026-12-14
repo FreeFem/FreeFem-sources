@@ -1533,11 +1533,9 @@ PICHON:	// Add dec 2010 ...
 }
 
 
-int  WalkInTriangle(const Mesh & Th,int it, double *lambda,
-		    R u, R v, R & dt)
+// the same walk, given only the 3 vertices of the triangle (used for the old 2D mesh and for the generic 2D mesh)
+int  WalkInTriangle(const R2 *Q, R area, double *lambda, R u, R v, R & dt)
 {
-    const Triangle & T(Th[it]);
-    const R2 Q[3]={(const R2) T[0],(const R2) T[1],(const R2) T[2]};
 
     R2 P  = lambda[0]*Q[0]  + lambda[1]*Q[1]  + lambda[2]*Q[2];
 
@@ -1568,7 +1566,7 @@ int  WalkInTriangle(const Mesh & Th,int it, double *lambda,
 	if (l[0]<eps && lambda[0] != l[0]) neg[k++]=0;
 	if (l[1]<eps && lambda[1] != l[1]) neg[k++]=1;
 	if (l[2]<eps && lambda[2] != l[2]) neg[k++]=2;
-	R eps1 = T.area     * 1.e-5;
+	R eps1 = area     * 1.e-5;
 
 	if (k==2) // 2
 	{
@@ -1611,6 +1609,15 @@ int  WalkInTriangle(const Mesh & Th,int it, double *lambda,
     if(lambda[2]<0) lambda[jj] += lambda[2],lambda[2]=0;
     return kk;
 }
+
+int  WalkInTriangle(const Mesh & Th,int it, double *lambda,
+                    R u, R v, R & dt)
+{
+    const Triangle & T(Th[it]);
+    const R2 Q[3]={(const R2) T[0],(const R2) T[1],(const R2) T[2]};
+    return WalkInTriangle(Q,T.area,lambda,u,v,dt);
+}
+
 Mesh::~Mesh()
 {
     delete  quadtree;

@@ -66,6 +66,10 @@ map<pair<int,int>,int>::iterator closeto(map<pair<int,int>,int> & m, pair<int,in
     assert(I[2]==J[3-S[0]-S[1]]);
 }
 
+// z coordinate of a point (0 in 2D), so that BuildPeriodic3 also works for the generic 2D mesh
+inline double zOfPoint(const R3 &P) { return P.z; }
+inline double zOfPoint(const R2 &) { return 0.; }
+
 template<class Mesh>
 bool BuildPeriodic3(
 		   int nbcperiodic ,
@@ -78,6 +82,9 @@ bool BuildPeriodic3(
     const int dhat = BE::RdHat::d; // Nb parametre ..
     const int dhat1 = dhat+1, dhat2= dhat1*2;
     const int benv=BE::nv;
+    // generic 2D mesh (Mesh2): the messages are those of BuildPeriodic2 of lgfem.cpp for the old 2D mesh
+    const bool old2d = (Mesh::Rd::d==2 && Mesh::RdHat::d==2);
+    const int lastv = BE::nv-1; // 1 for the edges of a Mesh2
     /*
      build numbering of vertex form 0 to nbdfv-1
      and build numbering  of  edge form 0 to nbdfe-1
@@ -98,7 +105,9 @@ bool BuildPeriodic3(
         
 	MeshPoint *mp=MeshPointStack(stack),smp=*mp;   
 	int n= nbcperiodic;
-	if (verbosity >2)
+	if (verbosity >2 && old2d)
+	    cout << " Nb of pair of periodic conditions = " << n <<  endl;
+	else if (verbosity >2)
 	    cout << " Nb of pair of periodic conditions (3d) : = " << n << " dhat: " << dhat << " BE::nv:  " << BE::nv<< endl;
 	int * link1=0;
 	int * link2=0;
@@ -122,7 +131,7 @@ bool BuildPeriodic3(
 		    int label2=GetAny<long>((*periodic[k+dhat1])(stack));
 		    lab1[ip]=label1;
 		    lab2[ip]=label2;
-                    if(verbosity>9)cout << " Periodic3 : "<<label1 << " " << label2 << " " << k << endl;
+                    if(verbosity>9 && !old2d)cout << " Periodic3 : "<<label1 << " " << label2 << " " << k << endl;
 		    int l1=nblink1;
 		    int l2=nblink2;
 		    plk1[ip]= plink1;
@@ -147,7 +156,7 @@ bool BuildPeriodic3(
 	      if (verbosity >3)
 		  cout << "  Periodic = " << nblink1 << " " << nblink2 << " step=" << step << endl;
 	      if(nblink1 != nblink2)
-		    ExecError("Periodic 3d:  the both number of face is not the same ");
+		    ExecError(old2d ? "Periodic:  the both number of edges is not the same " : "Periodic 3d:  the both number of face is not the same ");
 		
 	      
 	      ndfe.resize(nblink1*2);
@@ -171,13 +180,17 @@ bool BuildPeriodic3(
 		    R2 P[BE::nv];
 		    R2 Pmin(infty,infty),Pmax(-infty,-infty);
 		    double hmn=infty;
+		    double hmn2d=infty; // Mesh2: min |s1-s0| as the old 2D kernel computes it (message only)
 		    int iface[BE::nv];
-		    if (verbosity >1)
+		    if (verbosity >1 && old2d)
+			cout << "  --Update: periodic  couple label1= " << label1 << ", n edges= " << n1 << "; "
+			     << ", label2= " << label2 << ", n edges= " << n2 << endl;
+		    else if (verbosity >1)
 			cout << "  --Update: periodic  couple label1= " << label1 
 			     << ", n faces= " << n1 << "; "
 			<< ", label2= " << label2<<  ", n BC= " << n2 <<endl;
 		    if (n1 != n2) 
-		      ExecError("periodic BC:  the number of set of BE is not the same ");
+		      ExecError(old2d ? "periodic BC:  the number of edges is not the same" : "periodic BC:  the number of set of BE is not the same ");
 		    //  compute the hmn size to find common point
                     int nvbe = BE::nv;
                     ffassert(nvbe == dhat+1);
@@ -190,11 +203,19 @@ bool BuildPeriodic3(
 			      for(int ee=0;ee<nvbe;++ee)
 				{
 				    iface[ee]=Th(e[ee]);
-				    mp->set(e[ee].x,e[ee].y,e[ee].z);
+				    mp->set(e[ee].x,e[ee].y,zOfPoint(e[ee]));
                                     P[ee].x=0;
                                     P[ee].y=0;
                                     if(dhat>=1) P[ee].x=GetAny<double>((*periodic[k+kkx1])(stack));
 				    if(dhat==2) P[ee].y=GetAny<double>((*periodic[k+kky1])(stack));
+				}
+			      if(old2d)
+				{
+				    if (verbosity > 5)
+					cout << "lab1:  e[" << pke1[i1] << "]  v0:   " << e[0].x << " " << e[0].y
+					     << "  s = " << P[0].x << "\t v1 " << e[lastv].x << " " << e[lastv].y << "  s = " << P[lastv].x
+					     << endl;
+				    hmn2d = Min(hmn2d, Abs(P[lastv].x - P[0].x));
 				}
 			      
                               HTiterator hte=table1.add(SortArray<int, BE::nv>(iface),pke1[i1]);
@@ -216,7 +237,10 @@ bool BuildPeriodic3(
 		    double coef = 8/hmn;
 		    double x0 = Pmin.x;
 		    double y0 = Pmin.y;
-		    if (verbosity > 2 )
+		    if (verbosity > 2 && old2d)
+			cout << "  --Update: periodic " << Pmin.x << " " << Pmax.x << " "
+			     << " h=" << hmn2d << endl;
+		    else if (verbosity > 2 )
 			cout << "  --Update: periodic " << Pmin << " " << Pmax << " " << " h=" << hmn 
 			<< " ,  coef = "<< coef << " / " << (Pmax-Pmin).norme2()*coef*coef << endl;
 		    ffassert(!n1 || (coef>1e-10 && (Pmax-Pmin).norme2()*coef*coef < 1.e14 )); // correct  FH mars 2013
@@ -232,7 +256,7 @@ bool BuildPeriodic3(
 				int kv=Th(e[ne]);
 				
 				// cout << ne << " " << kv << " " << " " << e[ne] << " ";
-				mp->set(e[ne].x,e[ne].y,e[ne].z);
+				mp->set(e[ne].x,e[ne].y,zOfPoint(e[ne]));
                                 double xx=0, yy=0;
                                 if(dhat>=1) xx=GetAny<double>((*periodic[k+kkx1])(stack));
                                 if(dhat==2) yy=GetAny<double>((*periodic[k+kky1])(stack));
@@ -266,10 +290,23 @@ bool BuildPeriodic3(
 			    pair<int,int> I[BE::nv];
 			    map<pair<int,int>,int>::iterator im;
 			    int i2to1[BE::nv];
+			    if(old2d && verbosity > 5)
+			      { // the message of the old 2D kernel, printed before the search of the two vertices
+				  double ss[2]={0.,0.};
+				  for(int ee=0;ee<2;++ee)
+				    {
+					const int ev = ee ? lastv : 0;
+					mp->set(e[ev].x,e[ev].y,zOfPoint(e[ev]));
+					if(dhat>=1) ss[ee]=GetAny<double>((*periodic[k+kkx2])(stack));
+				    }
+				  cout << "lab2:  e[" << ie2 << "]  v0:   " << e[0].x << " " << e[0].y
+				       << "  s = " << ss[0] << "\t v1 " << e[lastv].x << " " << e[lastv].y << "  s = " << ss[1]
+				       << endl;
+			      }
 			    
 			    for(int ee=0;ee<BE::nv;++ee)
 			      {
-				  mp->set(e[ee].x,e[ee].y,e[ee].z);
+				  mp->set(e[ee].x,e[ee].y,zOfPoint(e[ee]));
                                   P[ee].x =0;
                                   P[ee].y =0;
                                   if(dhat>=1) P[ee].x=GetAny<double>((*periodic[k+kkx2])(stack));
@@ -326,6 +363,7 @@ bool BuildPeriodic3(
 			cerr << " 3d periodic FE: number of  missing periodic faces " << err << endl; 
 			ExecError(" 3d periodic condition missing common face ");
 		    }
+		    if(old2d) table1.nfind=0; // no message of ~HashTable (verbosity > 4): the old 2D kernel has no such table
 		    
 		    
 		}
@@ -384,112 +422,11 @@ bool  v_fesL::buildperiodic(Stack stack, KN<int> & ndfe) {
     
 }
 
-template<class Mesh> 
-class GlgVertex {
-public:
-  typedef double R;
-  typedef typename Mesh::Rd Rd;
-  typedef typename Mesh::Vertex Vertex;
-  CountPointer<const Mesh> pTh;
-  const Vertex *v;
-  void Check() const {   if (!v || !pTh) { ExecError("Too bad! Unset Vertex!"); } }
-  void init() { v=0;pTh.init();}
-  GlgVertex(const Mesh * Th,long kk): pTh(Th),v( &(*Th)(lgCheckIndex(Th,kk,Th ? Th->nv : 0,"Out of bound in mesh vertex Th(i)"))) {}
-  GlgVertex(const Mesh * Th,const Vertex * kk): pTh(Th),v(kk) {}
-  operator int() const { Check(); return (* pTh)(v);} 
-  operator Rd*(){ Check(); return v;} 
-  R x() const {Check() ; return v->X();}
-  R y() const {Check() ; return v->Y();}
-  R z() const {Check() ; return v->Z();}
-  long lab() const {Check() ; return v->lab;}
-  void destroy()  {pTh.destroy();}
-};
+bool  v_fes2d::buildperiodic(Stack stack, KN<int> & ndfe) {
+    return BuildPeriodic3(nbcperiodic,periodic,**ppTh,stack,ndfe);    // same generic algorithm as for meshS
+}
 
-template<class Mesh>
-class GlgElement { public:
-typedef typename Mesh::Element Element;
-
-    struct Adj {// 
-	const Mesh *pTh;
-	const Element *k;
-	Adj(const GlgElement<Mesh> & pp) : pTh(pp.pTh),k(pp.k) {}
-	GlgElement<Mesh> adj(long & e) const  {
-	    int ee,ko;
-	    ffassert(pTh && k && e >=0 && e < Element::nv );
-	    long kk=pTh->ElementAdj(ko=(*pTh)(k),ee=e);
-           // cout << "Adj ::: "<< kk << " " << ee <<endl;
-            if(! (ee>=0 && kk >= 0 )) return  GlgElement<Mesh>(pTh,ko);// return same ..
-	    else return  GlgElement<Mesh>(pTh,kk);}
-    }; 
-    
-    CountPointer<const Mesh> pTh;
-  const Element *k;
-  
-  GlgElement():  k(0) {}
-  void  Check() const  {   if (!k || !pTh) { ExecError("Unset Triangle,Sorry!"); } }
-  void init() { k=0;pTh.init();}
-  void destroy() {pTh.destroy();}
-    GlgElement(const Mesh * Th,long kk): pTh(Th),k( kk >=0 ? &(*pTh)[kk]: 0) {
-        // BUG here because kk <0 => not element adj ... => k = 0;
-        //cout << "..." << kk << endl;
-        ffassert(pTh &&  kk <Th->nt);}
-  GlgElement(const Mesh * Th,Element * kk): pTh(Th),k(kk) {}
-  operator int() const { Check(); return (* pTh)(k);} 
-  GlgVertex<Mesh> operator [](const long & i) const { Check();
-    if (i < 0 || i >= Element::nv) ExecError("Out of bound in vertex of element Th[k][i]");
-    return GlgVertex<Mesh>(pTh,&(*k)[i]);}
-  long lab() const {Check() ; return k ? k->lab : LONG_MIN;}
-  double mes() const {Check() ; return k->mesure() ;}
-  long n() const { return k ? Element::nv: 0 ;}
-    
-  bool operator==(const GlgElement & l) const { return pTh==l.pTh && k == l.k;}
-  bool operator!=(const GlgElement & l) const { return pTh!=l.pTh || k != l.k;}
-  bool operator<(const GlgElement & l) const { return pTh==l.pTh && k <l.k;}
-  bool operator<=(const GlgElement & l) const { return pTh==l.pTh && k <=l.k;}
-    
-};
-
-template<class Mesh>
-class GlgBoundaryElement { public:
-    
-    typedef typename Mesh::Element Element;
-    typedef typename Mesh::BorderElement BorderElement;
-    typedef typename Mesh::Rd Rd;
-
-    struct BE {
-	const Mesh * p;
-	BE(const Mesh *pp) : p(pp) {}
-	BE(const Mesh **pp) : p(*pp) {}
-	operator const Mesh * () const {return p;}
-    };
-    
-    CountPointer<const Mesh> pTh;
-    const BorderElement *k;
-    
-    GlgBoundaryElement():  k(0) {}
-    void  Check() const  {   if (!k || !pTh) { ExecError("Unset BoundaryEdge,Sorry!"); } }
-    void init() { k=0;pTh.init();}
-    void destroy() {pTh.destroy();}
-    GlgBoundaryElement(const Mesh * Th,long kk): pTh(Th),k( &(*Th).be(lgCheckIndex(Th,kk,Th ? Th->nbe : 0,"Out of bound in boundary element Th.be(k)"))) {}
-    GlgBoundaryElement(const Mesh * Th,BoundaryEdge * kk): pTh(Th),k(kk) {}
-    GlgBoundaryElement(const BE & be,long kk): pTh(be.p),k( &(*be.p).be(lgCheckIndex(be.p,kk,be.p ? be.p->nbe : 0,"Out of bound in boundary element Th.be(k)"))) {}
-    GlgBoundaryElement(const BE & be,BoundaryEdge * kk): pTh(be.p),k(kk) {}
-    operator int() const { Check(); return (* pTh)(k);} 
-    GlgVertex<Mesh> operator [](const long & i) const { Check();
-        if (i < 0 || i >= BorderElement::nv) {
-            ExecError("Out of bound in vertex of boundary element Th.be(k)[i]");}
-      return GlgVertex<Mesh>(pTh,&(*k)[i]);}
-    long lab() const {Check() ; return k ? k->lab : 0;}
-    double mes() const {Check() ; return k ? k->mesure() : 0;}
-    double length() const {Check() ; return k->length()  ;}
-    long n() const { return k ? BorderElement::nv : 0 ;}
-    GlgElement<Mesh> element() const {Check() ;int ee; return GlgElement<Mesh>(pTh,(*pTh).BoundaryElement((*pTh)(k),ee));}
-    long nuBoundaryElement() const {Check() ;int ee;  (*pTh).BoundaryElement((*pTh)(k),ee);return ee;}
-    Rd NBoundaryElement() const {Check() ;int ee;
-        int kk=(*pTh).BoundaryElement((*pTh)(k),ee);
-        return (*pTh)[kk].n(ee);}
-
-};
+// the classes GlgVertex, GlgElement, GlgBoundaryElement (language types of Th(i), Th[k], Th.be(e)) are in lgmesh3.hpp
 
 
 // Tools for 3D volume mesh
@@ -823,6 +760,181 @@ double pmesh_hmin(pmeshL * p)
 
 
 // 3D volume
+
+// ------------------------------------------------------------------------------------------
+// generic 2D mesh (language type mesh2, class Fem2D::Mesh2 on GenericMesh, as mesh3 / meshS / meshL)
+// ------------------------------------------------------------------------------------------
+GlgBoundaryElement<Mesh2> get_element(GlgBoundaryElement<Mesh2>::BE const & a, long const & n){  return GlgBoundaryElement<Mesh2>(a,n);}
+GlgVertex<Mesh2> get_element(GlgBoundaryElement<Mesh2> const & a, long const & n){  return a[n];}
+
+GlgElement<Mesh2> get_adj(GlgElement<Mesh2>::Adj const & a, long  * const & n){return  a.adj(*n);}
+
+GlgElement<Mesh2> get_element(pmesh2 const & a, long const & n) {  return GlgElement<Mesh2>(a,n);}
+GlgElement<Mesh2> get_element(pmesh2 *const & a, long const & n) {  return GlgElement<Mesh2>(*a,n);}
+
+GlgVertex<Mesh2> get_vertex(pmesh2 const & a, long const & n){ return GlgVertex<Mesh2>(a,n);}
+GlgVertex<Mesh2> get_vertex(pmesh2 *const & a, long const & n){ return GlgVertex<Mesh2>(*a,n);}
+GlgVertex<Mesh2> get_element(GlgElement<Mesh2> const & a, long const & n) {  return a[n];}
+
+GlgElement<Mesh2> getElement(GlgBoundaryElement<Mesh2> const & a)
+{    return a.element();}
+
+long NuElement(GlgBoundaryElement<Mesh2> const & a)
+{    return a.nuBoundaryElement(); }
+
+R getx(GlgVertex<Mesh2> const & a){  return a.x();}
+R gety(GlgVertex<Mesh2> const & a){  return a.y();}
+R getz(GlgVertex<Mesh2> const & a){  a.Check(); return 0.;}    // a 2D vertex has no z
+long  getlab(GlgVertex<Mesh2> const & a){  return a.lab();}
+long getlab(GlgElement<Mesh2> const & a){  return a.lab();}
+long getlab(GlgBoundaryElement<Mesh2> const & a){  return a.lab();}
+R getmes(GlgElement<Mesh2> const & a){  return a.mes();}
+R getmesb(GlgBoundaryElement<Mesh2> const & a){  return a.mes();}
+
+double pmesh_mes(pmesh2 * p) { ffassert(p) ;  return *p ? (**p).mes : 0.0;}
+double pmesh_mesb(pmesh2 * p) { ffassert(p) ;  return *p ? (**p).mesb : 0.0;}
+long pmesh_nt(pmesh2 * p) { ffassert(p) ;  return *p ? (**p).nt : 0;}
+long pmesh_nv(pmesh2 * p) { ffassert(p) ;  return *p ? (**p).nv : 0;}
+long pmesh_nbe(pmesh2 * p) { ffassert(p) ;  return *p ? (**p).nbe : 0;}
+long pmesh_nadjnomanifold(pmesh2 * p) { ffassert(p) ;  return *p ? (**p).nadjnomanifold : 0;}
+
+double pmesh_hmax(pmesh2 * p)
+{ if(p && *p) {
+    double hmax2 =0;
+    const Mesh2 & Th = **p;
+    for(int k=0; k< Th.nt; ++k)
+        for(int e=0; e<3; ++e)
+            hmax2=max(hmax2,Th[k].Edge(e).norme2());
+    return sqrt(hmax2);}
+  else return 0.0;
+}
+
+double pmesh_hmin(pmesh2 * p)
+{ if(p && *p) {
+    double hmin2 =1e100;
+    const Mesh2 & Th = **p;
+    for(int k=0; k< Th.nt; ++k)
+        for(int e=0; e<3; ++e)
+            hmin2=min(hmin2,Th[k].Edge(e).norme2());
+    return sqrt(hmin2);}
+  else return 0.0;
+}
+
+// conversion of the old 2D mesh (Fem2D::Mesh) to the generic 2D mesh: same numbering of the vertices,
+// of the triangles and of the boundary edges, same labels
+const Mesh2 * Mesh2FromMesh(const Mesh & Th)
+{
+    typedef Mesh2::Vertex Vertex2;
+    int nv = Th.nv, nt = Th.nt, nbe = Th.neb;
+    Vertex2 *v = new Vertex2[nv];
+    Triangle2 *t = new Triangle2[nt];
+    BoundaryEdge2 *b = new BoundaryEdge2[nbe];
+    for (int i = 0; i < nv; ++i) {
+        v[i].x = Th(i).x;
+        v[i].y = Th(i).y;
+        v[i].lab = Th(i).lab;
+    }
+    for (int k = 0; k < nt; ++k) {
+        int iv[3] = {Th(k, 0), Th(k, 1), Th(k, 2)};
+        t[k].set(v, iv, Th[k].lab);
+    }
+    for (int i = 0; i < nbe; ++i) {
+        int iv[2] = {Th(Th.bedges[i][0]), Th(Th.bedges[i][1])};
+        b[i].set(v, iv, Th.bedges[i].lab);
+    }
+    // a conversion prints nothing (the mesh converted has already printed its messages)
+    long vsave = verbosity;
+    verbosity = 0;
+    Mesh2 *pTh2 = new Mesh2(nv, nt, nbe, v, t, b);
+    verbosity = vsave;
+    // the point location of the mesh2 uses the box of the quadtree of the old mesh (not always the bounding box
+    // of its vertices: trunc, splitmesh), to locate the points outside of the mesh as the old mesh does
+    if (Th.quadtree) SetFindQuadTreeBox(*pTh2, Th.quadtree->cMin, Th.quadtree->cMax, Th.quadtree->coef);
+    return pTh2;
+}
+
+// conversion of the generic 2D mesh to the old 2D mesh: same numbering.  Only used by plot, which sends a
+// mesh2 to ffglut in the format of the old 2D mesh (the caller owns the result)
+const Mesh * MeshFromMesh2(const Mesh2 & Th)
+{
+    using Fem2D::Vertex;
+    using Fem2D::Triangle;
+    using Fem2D::BoundaryEdge;
+    int nv = Th.nv, nt = Th.nt, nbe = Th.nbe;
+    Vertex *v = new Vertex[nv];
+    Triangle *t = new Triangle[nt];
+    BoundaryEdge *b = new BoundaryEdge[nbe];
+    for (int i = 0; i < nv; ++i) {
+        v[i].x = Th(i).x;
+        v[i].y = Th(i).y;
+        v[i].lab = Th(i).lab;
+    }
+    for (int k = 0; k < nt; ++k)
+        t[k].set(v, Th(k, 0), Th(k, 1), Th(k, 2), Th[k].lab);
+    for (int i = 0; i < nbe; ++i)
+        b[i].set(v, Th(Th.be(i)[0]), Th(Th.be(i)[1]), Th.be(i).lab);
+    // a conversion prints nothing (the mesh converted has already printed its messages)
+    long vsave = verbosity;
+    verbosity = 0;
+    Mesh *pTh = new Mesh(nv, nt, nbe, v, t, b);
+    verbosity = vsave;
+    return pTh;
+}
+
+// Th2(x,y): the mesh point at (x,y) of a mesh2 (as Op3_Mesh2mp for the old 2D mesh)
+class Op3_Mesh2dmp : public ternary_function< pmesh2 *, R, R, MeshPoint * > {
+ public:
+  class Op : public E_F0mps {
+   public:
+    Expression a, b, c;
+    Op(Expression aa, Expression bb, Expression cc) : a(aa), b(bb), c(cc) {}
+    AnyType operator( )(Stack s) const {
+      R xx(GetAny< R >((*b)(s)));
+      R yy(GetAny< R >((*c)(s)));
+      pmesh2 *ppTh(GetAny< pmesh2 * >((*a)(s)));
+      if (!ppTh || !*ppTh) ExecError("Th(x,y): unset mesh2");
+      pmesh2 pTh(*ppTh);
+      MeshPoint *mp = new MeshPoint( );
+      mp->set(xx, yy, 0.0);
+      R2 PHat;
+      bool outside;
+      const Triangle2 *K = pTh->Find(R2(xx, yy), PHat, outside);
+      mp->set(*pTh, R2(xx, yy), PHat, *K, 0, outside);
+      return mp;
+    }
+  };
+};
+
+// savemesh(Th2,"file.msh"): the .msh format of the 2D meshes (vertices, triangles and boundary edges, numbers from 1)
+pmesh2 SaveMesh2d(pmesh2 const & pTh, string * const & fn)
+{
+    if (!pTh) ExecError("savemesh: unset mesh2");
+    const Mesh2 & Th = *pTh;
+    size_t l = fn->size( );
+    if (l < 4 || fn->compare(l - 4, 4, ".msh") != 0)
+        ExecError("savemesh of a mesh2: only the .msh format is available for the moment");    // TODO mesh2
+    ofstream f(fn->c_str( ));
+    if (!f) ExecError("savemesh of a mesh2: cannot open the file");
+    f.precision(17);
+    f << Th.nv << " " << Th.nt << " " << Th.nbe << endl;
+    for (int i = 0; i < Th.nv; ++i) f << Th(i).x << " " << Th(i).y << " " << Th(i).lab << endl;
+    for (int k = 0; k < Th.nt; ++k) f << Th(k, 0) + 1 << " " << Th(k, 1) + 1 << " " << Th(k, 2) + 1 << " " << Th[k].lab << endl;
+    for (int i = 0; i < Th.nbe; ++i) f << Th(Th.be(i)[0]) + 1 << " " << Th(Th.be(i)[1]) + 1 << " " << Th.be(i).lab << endl;
+    return pTh;
+}
+
+// implicit cast mesh -> mesh2, used by  mesh2 Th2 = Th;  mesh2 Th2 = square(10,10); ...
+// (no cast mesh2 -> mesh on purpose: a function not yet written for mesh2 must give a compile error)
+AnyType pmesh2pmesh2d(Stack stack, const AnyType & a)
+{
+    pmesh pTh = GetAny<pmesh>(a);
+    pmesh2 Th2 = 0;
+    if (!pTh) return SetAny<pmesh2>(Th2);
+    Th2 = Mesh2FromMesh(*pTh);
+    Add2StackOfPtr2FreeRC(stack, Th2);
+    return SetAny<pmesh2>(Th2);
+}
+
 pf3rbase* get_element(pf3rbasearray *const & a, long const & n)
 {
     return (**a)[n];
@@ -872,10 +984,18 @@ pfLrbase* get_element(pfLrbasearray *const & a, long const & n)
 {
     return (**a)[n];
 }
+pf2rbase* get_element(pf2rbasearray *const & a, long const & n)
+{
+    return (**a)[n];
+}
 
 pfLr get_element(pfLrarray const & a, long const & n)
 {  //cout << " ************ " << n << " " << a.second << endl;
     return pfLr( *(*a.first)[n],a.second);
+}
+pf2r get_element(pf2rarray const & a, long const & n)
+{  //cout << " ************ " << n << " " << a.second << endl;
+    return pf2r( *(*a.first)[n],a.second);
 }
 
 //  complex case
@@ -883,9 +1003,17 @@ pfLcbase* get_element(pfLcbasearray *const & a, long const & n)
 {
     return (**a)[n];
 }
+pf2cbase* get_element(pf2cbasearray *const & a, long const & n)
+{
+    return (**a)[n];
+}
 pfLc get_element(pfLcarray const & a, long const & n)
 {
     return pfLc( *(*a.first)[n],a.second);
+}
+pf2c get_element(pf2carray const & a, long const & n)
+{
+    return pf2c( *(*a.first)[n],a.second);
 }
 
 class MoveMesh3 :  public E_F0mps { public:  
@@ -1755,7 +1883,9 @@ AnyType set_fe3 (Stack s,Expression ppfe, Expression e)
   KN<R>  Vdf(Vh.MaxNbDFPerElement);
   const E_F0 & ff(* (const  E_F0 *) e ) ;
  //   cout << "Vh.isFEMesh() :" <<Vh.isFEMesh() << endl;
-  if (Vh.isFEMesh() )
+  // mesh2: always the loop on the elements, as the old 2D mesh does for fespace Vh(Th,P1) (the vertex loop
+  // changes the number of evaluations, so the number of point locations and the use of rand() in the search)
+  if (Vh.isFEMesh() && !std::is_same<Mesh, Fem2D::Mesh2>::value)
     {
       
       ffassert(Vh.NbOfDF == Th.nv && Vh.N == 1 );
@@ -1807,8 +1937,12 @@ AnyType set_fe3 (Stack s,Expression ppfe, Expression e)
   kkth = Mesh::kthrough -kkth;
   
   if(verbosity>1)
-    ShowBound(*y,cout) 
-      << " " << kkth << "/" << kkff << " =  " << double(kkth)/Max<double>(1.,kkff) << endl;
+    {
+    ShowBound(*fe.x(),cout)
+      << " " << kkth << "/" << kkff << " =  " << double(kkth)/Max<double>(1.,kkff);
+    if (std::is_same<Mesh, Fem2D::Mesh2>::value) cout << " change " << change;    // as the old 2D mesh (set_fe)
+    cout << endl;
+    }
   return SetAny<FEbase<R,v_fes>*>(&fe); 
 }
 #if defined(__clang__) && defined(__has_warning)
@@ -1931,7 +2065,9 @@ AnyType E_set_fev3<K,v_fes>::operator()(Stack s)  const
   KNM<K>   Vp(npPh,dim);
   KN<K>  Vdf(Vh.MaxNbDFPerElement);
   
-  if (Vh.isFEMesh() )
+  // mesh2: always the loop on the elements, as the old 2D mesh does for fespace Vh(Th,P1) (the vertex loop
+  // changes the number of evaluations, so the number of point locations and the use of rand() in the search)
+  if (Vh.isFEMesh() && !std::is_same<Mesh, Fem2D::Mesh2>::value)
     {
       // crrect bug 29/08/2011 (thanks to rychet@fzu.cz)
       // remove wrong bulid of KHat (memory out of bound)
@@ -2000,8 +2136,62 @@ AnyType E_set_fev3<K,v_fes>::operator()(Stack s)  const
   if (copt) delete [] copt;
   *MeshPointStack(s) = mp;
   if(verbosity>1)
-    ShowBound(*y,cout) << endl ;
+    ShowBound(*fe.x(),cout) << endl ;
   return Nothing;
+}
+
+// u([X,Y]) = e;  on a generic FE space (mesh2): interpolation of e o X^{-1}, i.e. the value of the
+// degrees of freedom of u are computed with e evaluated at the point (X,Y)(P) for each interpolation
+// point P (same definition as set_feoX_1 for the old 2D mesh, [[file:lgfem.cpp::set_feoX_1]])
+template<class R, class v_fes>
+AnyType set_feoX_1_3(Stack s, Expression ppfeX_1, Expression e)
+{
+  typedef typename v_fes::pfes pfes;
+  typedef typename v_fes::FESpace FESpace;
+  typedef typename FESpace::Mesh Mesh;
+  typedef typename FESpace::FElement FElement;
+  typedef typename Mesh::RdHat RdHat;
+  typedef const typename interpolate_f_X_1<R,v_fes>::CODE * code;
+
+  StackOfPtr2Free * sptr = WhereStackOfPtr2Free(s);
+  MeshPoint *mps = MeshPointStack(s), mp = *mps;
+  code ipp = dynamic_cast<code>(ppfeX_1);
+  ffassert(ipp);
+
+  pair<FEbase<R,v_fes> *,int> pp = GetAny<pair<FEbase<R,v_fes> *,int> >((*ipp->f)(s));
+  FEbase<R,v_fes> & fe(*pp.first);
+  const FESpace & Vh(*fe.newVh());
+  const Mesh & Th(Vh.Th);
+  throwassert(Vh.N == 1);
+  KN<R> * y = new KN<R>(Vh.NbOfDF);
+  try {
+    InterpolationMatrix<RdHat> ipmat(Vh);
+    KNM<R> Vp(Vh.maxNbPtforInterpolation,1);
+    KN<R> Vdf(Vh.MaxNbDFPerElement);
+    for (int t = 0; t < Th.nt; t++)
+      {
+        FElement Kt(Vh[t]);
+        int nbdf = Kt.NbDoF();
+        for (int p = 0; p < ipmat.np; p++)
+          {
+            const RdHat & PtHat(ipmat.P[p]);
+            mps->set(Kt.T(PtHat),PtHat,Kt);
+            double X = GetAny<double>((*ipp->x)(s));
+            double Y = GetAny<double>((*ipp->y)(s));
+            mps->set(X,Y);   // the point X(P), outside of any mesh
+            Vp(p,0) = GetAny<R>((*e)(s));
+          }
+        Kt.Pi_h(Vp,Vdf,ipmat);
+        for (int df = 0; df < nbdf; df++)
+          (*y)[Kt(df)] = Vdf[df];
+        sptr->clean();
+      }
+  } catch (...) { delete y; *mps = mp; throw; }
+  *mps = mp;
+  fe = y;
+  if (verbosity > 1)
+    cout << "  -- interpole f= g*X^-1, function's bound:  " << y->min() << " " << y->max() << endl;
+  return SetAny<FEbase<R,v_fes> *>(&fe);
 }
 
 // 3D volume
@@ -2054,6 +2244,21 @@ inline FEbaseArray<K,v_fesL> ** MakePtrFE3_3(FEbaseArray<K,v_fesL> * * const &  
     *p=new FEbaseArray<K,v_fesL>(a,N);
     return p ;}
 
+// generic 2D mesh (mesh2)
+template<class K>
+inline FEbase<K,v_fes2d> * MakePtrFE3_(pfes2d * const &  a){
+    FEbase<K,v_fes2d> * p=new FEbase<K,v_fes2d>(a);
+    return p ;}
+
+template<class K>
+inline FEbase<K,v_fes2d> ** MakePtrFE3_2(FEbase<K,v_fes2d> * * const &  p,pfes2d * const &  a){
+    *p=new FEbase<K,v_fes2d>(a);
+    return p ;}
+
+template<class K>
+inline FEbaseArray<K,v_fes2d> ** MakePtrFE3_3(FEbaseArray<K,v_fes2d> * * const &  p,pfes2d * const &  a,const long & N){
+    *p=new FEbaseArray<K,v_fes2d>(a,N);
+    return p ;}
 
 
 template<class K,class v_fes>
@@ -2170,7 +2375,21 @@ long pfLr_nbdf(pair<FEbase<K,v_fesL> *,int> p)
     return p.first->Vh->NbOfDF;
 }
 template<class K>
+long pf2r_nbdf(pair<FEbase<K,v_fes2d> *,int> p)
+{
+    if (!p.first->Vh) p.first->Vh= p.first->newVh();
+    throwassert( !!p.first->Vh);
+    return p.first->Vh->NbOfDF;
+}
+template<class K>
 pmeshL pfLr_Th(pair<FEbase<K,v_fesL> *,int> p)
+{
+    if (!p.first->Vh) p.first->Vh= p.first->newVh();
+    throwassert( !!p.first->Vh);
+    return & p.first->Vh->Th;
+}
+template<class K>
+pmesh2 pf2r_Th(pair<FEbase<K,v_fes2d> *,int> p)
 {
     if (!p.first->Vh) p.first->Vh= p.first->newVh();
     throwassert( !!p.first->Vh);
@@ -2218,6 +2437,18 @@ long pVhL_ndofK(pfesL * p)
 pmeshL pVhL_Th(pfesL * p)
 { throwassert(p && *p);
     FESpaceL *fes=**p; ;  return &fes->Th ;}
+long pVh2d_ndof(pfes2d * p)
+{ throwassert(p && *p);
+    FESpace2 *fes=**p; ;  return fes ? fes->NbOfDF : 0;}
+long pVh2d_nt(pfes2d * p)
+{ throwassert(p && *p);
+    FESpace2 *fes=**p; ;  return fes->NbOfElements ;}
+long pVh2d_ndofK(pfes2d * p)
+{ throwassert(p && *p);
+    FESpace2 *fes=**p;   return (*fes)[0].NbDoF() ;}
+pmesh2 pVh2d_Th(pfes2d * p)
+{ throwassert(p && *p);
+    FESpace2 *fes=**p; ;  return &fes->Th ;}
 
 
 
@@ -2404,6 +2635,82 @@ AnyType pfSr2R(Stack s,const AnyType &a)
   return SetAny<R>(rr);
 }
 
+// evaluation of a FE function of the generic 2D mesh (mesh2) at the current point
+template<class R,int dd,class v_fes>
+AnyType pf2r2R(Stack s,const AnyType &a)
+{
+  typedef typename  v_fes::pfes pfes;
+  typedef typename  v_fes::FESpace FESpace;
+  typedef typename  FESpace::Mesh Mesh;
+  typedef typename  FESpace::FElement FElement;
+  typedef typename  Mesh::Element Element;
+  typedef typename  Mesh::Vertex Vertex;
+  typedef typename  Mesh::RdHat RdHat;
+  typedef typename  Mesh::Rd Rd;
+
+  pair< FEbase<R,v_fes> *  ,int> ppfe=GetAny<pair< FEbase<R,v_fes> *,int> >(a);
+  FEbase<R,v_fes> & fe( *ppfe.first);
+  int componante=ppfe.second;
+  if ( !fe.x()) return   SetAny<R>(0.0);
+  const FESpace & Vh(*fe.Vh);
+  const Mesh & Th(Vh.Th);
+  MeshPoint & mp = *MeshPointStack(s);
+  const Element *K;
+  RdHat PHat;
+  bool outside=false;
+  bool qnu=true;
+  if (mp.isMesh2() && mp.Th2 == &Th)
+   {
+     qnu=false;
+     K=mp.T2;
+     PHat.x = mp.PHat.x;
+     PHat.y = mp.PHat.y;
+   }
+  else if (mp.other.isMesh2()
+            && (mp.other.Th2 == &Th)
+            && (mp.other.P.x == mp.P.x) && (mp.other.P.y == mp.P.y) && (mp.other.P.z == mp.P.z)   )
+    {
+      K=mp.other.T2;
+      PHat.x = mp.other.PHat.x;
+      PHat.y = mp.other.PHat.y;
+      outside = mp.other.outside;
+    }
+  else {
+    if (mp.isUnset()) ExecError("Try to get unset x,y, ...");
+    R2 P2(mp.P.x,mp.P.y);
+    K=Th.Find(P2,PHat,outside);
+    mp.other.set(Th,P2,PHat,*K,0,outside);
+  }
+  if(verbosity>1000)
+    {
+    if(outside)
+	cout << "  ---  " << qnu << "  " << mp.P << " out=" << mp.outside <<  " out=" << outside << " K= " << K << " " << PHat << endl;
+    else
+	cout << "  ---  " << qnu << " P=  " << mp.P << " out=" << mp.outside <<  " out=" << outside << " K(PHat) == P =  " <<  (*K)(PHat) << " PHat = " << PHat << endl;
+    }
+  const FElement KK(Vh[Th(K)]);
+  if (outside && !KK.tfe->ndfonVertex && !KK.tfe->ndfonEdge)    // as the old 2D mesh (pfer2R): 0 outside only without vertex / edge dof
+  {   if(verbosity>=10000) cout << " outside f() = 0. " << KK.tfe->discontinue << "\n";
+    return   SetAny<R>(0.0);
+  }
+#ifndef NDEBUG
+  if (!outside) 
+    {
+      if ( Norme2_2( (*K)(PHat) - R2(mp.P.x,mp.P.y) ) > K->mesure()/1000 )
+      {
+        cout << "bug ??  " << Norme2_2( (*K)(PHat) - R2(mp.P.x,mp.P.y) ) << " " << mp.P << " " << (*K)(PHat) << endl;
+       // ffassert(0);
+      }
+    }
+#endif
+
+ const R rr = KK(PHat,*fe.x(),componante,dd);
+
+ if(verbosity>=10000)
+      cout << componante<< " "<< dd << " f()  Tet:  " << Th(K) << " " << mp.P << " " << PHat << " =  " << rr <<  endl;
+  return SetAny<R>(rr);
+}
+
 template<class R,int dd,class v_fes>
 AnyType pfLr2R(Stack s,const AnyType &a)
 {
@@ -2550,6 +2857,29 @@ class Op4_pfL2K : public quad_function<pair<FEbase<K,v_fes> *,int>,R,R,R,K> { pu
       
     };
 };
+
+template<class K,class v_fes>
+class Op4_pf2d2K : public quad_function<pair<FEbase<K,v_fes> *,int>,R,R,R,K> { public:
+    
+    
+    class Op : public E_F0mps { public:
+    Expression a,b,c,d;
+      Op(Expression aa,Expression bb,Expression cc,Expression dd)
+    : a(aa),b(bb),c(cc),d(dd) {}
+      AnyType operator()(Stack s)  const
+      {
+    
+    R xx(GetAny<R>((*b)(s)));
+    R yy(GetAny<R>((*c)(s)));
+    R zz(GetAny<R>((*d)(s)));
+    MeshPoint & mp = *MeshPointStack(s),mps=mp;
+    mp.set(xx,yy,zz);
+    AnyType ret = pf2r2R<K,0,v_fes>(s,(*a)(s));
+    mp=mps;
+    return  ret;}
+      
+    };
+};
 template<class K,class v_fes>
 class Op3_pfL2K : public ternary_function<pair<FEbase<K,v_fes> *,int>,R,R,K> { public:
     
@@ -2572,6 +2902,29 @@ class Op3_pfL2K : public ternary_function<pair<FEbase<K,v_fes> *,int>,R,R,K> { p
       
     };
 };
+
+template<class K,class v_fes>
+class Op3_pf2d2K : public ternary_function<pair<FEbase<K,v_fes> *,int>,R,R,K> { public:
+    
+    
+    class Op : public E_F0mps { public:
+    Expression a,b,c;
+      Op(Expression aa,Expression bb,Expression cc)
+    : a(aa),b(bb),c(cc){}
+      AnyType operator()(Stack s)  const
+      {
+    
+    R xx(GetAny<R>((*b)(s)));
+    R yy(GetAny<R>((*c)(s)));
+    R zz=R();
+    MeshPoint & mp = *MeshPointStack(s),mps=mp;
+    mp.set(xx,yy,zz);
+    AnyType ret = pf2r2R<K,0,v_fes>(s,(*a)(s));
+    mp=mps;
+    return  ret;}
+      
+    };
+};
 template<class K,class v_fes>
 class Op2_pfL2K : public mybinary_function<pair<FEbase<K,v_fes> *,int>,R,K> { public:
     
@@ -2589,6 +2942,29 @@ class Op2_pfL2K : public mybinary_function<pair<FEbase<K,v_fes> *,int>,R,K> { pu
     MeshPoint & mp = *MeshPointStack(s),mps=mp;
     mp.set(xx,yy,zz);
     AnyType ret = pfLr2R<K,0,v_fes>(s,(*a)(s));
+    mp=mps;
+    return  ret;}
+      
+    };
+};
+
+template<class K,class v_fes>
+class Op2_pf2d2K : public mybinary_function<pair<FEbase<K,v_fes> *,int>,R,K> { public:
+    
+    
+    class Op : public E_F0mps { public:
+    Expression a,b;
+      Op(Expression aa,Expression bb)
+    : a(aa),b(bb){}
+      AnyType operator()(Stack s)  const
+      {
+
+    R xx(GetAny<R>((*b)(s)));
+    R yy=R();
+    R zz=R();
+    MeshPoint & mp = *MeshPointStack(s),mps=mp;
+    mp.set(xx,yy,zz);
+    AnyType ret = pf2r2R<K,0,v_fes>(s,(*a)(s));
     mp=mps;
     return  ret;}
       
@@ -2676,6 +3052,28 @@ class pVhL_ndf : public ternary_function<pfesL *,long,long,long> { public:
             FESpaceL *fes=**p;
             throwassert(fes && k >=0 && k < fes->NbOfElements );
             FESpaceL::FElement K=(*fes)[k];
+            throwassert(i>=0 && i <K.NbDoF() );
+            long ret(K(i));
+            return  ret;
+        }
+        
+    };
+};
+class pVh2d_ndf : public ternary_function<pfes2d *,long,long,long> { public:
+    
+    
+    class Op : public E_F0mps { public:
+        Expression a,b,c;
+        Op(Expression aa,Expression bb,Expression cc) : a(aa),b(bb),c(cc) {}
+        AnyType operator()(Stack s)  const
+        {
+            pfes2d * p(GetAny<pfes2d *>((*a)(s)));
+            long  k(GetAny<long>((*b)(s)));
+            long  i(GetAny<long>((*c)(s)));
+            throwassert(p && *p);
+            FESpace2 *fes=**p;
+            throwassert(fes && k >=0 && k < fes->NbOfElements );
+            FESpace2::FElement K=(*fes)[k];
             throwassert(i>=0 && i <K.NbDoF() );
             long ret(K(i));
             return  ret;
@@ -2771,6 +3169,20 @@ void init_meshS_array()
 }
 
 
+// generic 2D mesh
+void init_mesh2_array()
+{
+    Dcl_Type<KN<pmesh2> *>(0,::DestroyKN<pmesh2> );
+    atype<KN<pmesh2>* >()->Add("[","",new OneOperator2_<pmesh2*,KN<pmesh2>*,long >(get_elementp_<pmesh2,KN<pmesh2>*,long>));
+    TheOperators->Add("<-",
+                      new OneOperator2_<KN<pmesh2> *,KN<pmesh2> *,long>(&set_initinit));
+    map_type_of_map[make_pair(atype<long>(),atype<pmesh2>())]=atype<KN<pmesh2>*>(); // vector
+
+    Dcl_Type< Resize<KN<pmesh2> > > ();
+    Add<KN<pmesh2>*>("resize",".",new OneOperator1< Resize<KN<pmesh2> >,KN<pmesh2>*>(to_Resize));
+    Add<Resize<KN<pmesh2> > >("(","",new OneOperator2_<KN<pmesh2> *,Resize<KN<pmesh2> > , long   >(resizeandclean1));
+}
+
 //3D Line
 void init_meshL_array()
 {
@@ -2859,6 +3271,14 @@ public:
     };
 };
 */
+template<class MMesh>
+void AddMeshPointCall()    // Th(x,y,z) gives the mesh point
+{
+   Add<const MMesh* *>("(", "", new OneQuadOperator< Op3_MeshDmp<MMesh>,typename  Op3_MeshDmp<MMesh>::Op >);
+}
+template<>
+void AddMeshPointCall<Mesh2>() {}    // TODO mesh2: MeshPoint does not know Mesh2 yet
+
 template<class Mesh3>
 void init_lgmesh1()
 {
@@ -2883,7 +3303,7 @@ void init_lgmesh1()
    Add<pmesh3>("(","",new OneOperator2_<GlgVertex<Mesh3>,pmesh3,long>(get_vertex));
    Add<pmesh3*>("(","",new OneOperator2_<GlgVertex<Mesh3>,pmesh3*,long>(get_vertex));
   //   second case of Th(x,y,z) ???? FH  attention deja fait dans Op4_Mesh32mp now remove
-   Add<pmesh3* >("(", "", new OneQuadOperator< Op3_MeshDmp<Mesh3>,typename  Op3_MeshDmp<Mesh3>::Op >);
+   AddMeshPointCall<Mesh3>();
       
    Add<pmesh3*>("be",".",new OneOperator1_<typename GlgBoundaryElement<Mesh3>::BE,pmesh3*>(Build));
    Add<GlgElement<Mesh3> >("adj",".",new OneOperator1_<typename GlgElement<Mesh3>::Adj,GlgElement<Mesh3> >(Build));
@@ -2977,8 +3397,15 @@ void init_lgmesh3() {
   // 3D curve
   atype<pmeshL>()->AddCast( new E_F1_funcT<pmeshL,pmeshL*>(UnRef<pmeshL>));
   atype<pfesL >()->AddCast(  new E_F1_funcT<pfesL,pfesL*>(UnRef<pfesL>));
+  atype<pfes2d >()->AddCast(  new E_F1_funcT<pfes2d,pfes2d*>(UnRef<pfes2d>));
   atype<pfLrbase>()->AddCast(  new E_F1_funcT<pfLrbase,pfLrbase>(UnRef<pfLrbase>));
+  atype<pf2rbase>()->AddCast(  new E_F1_funcT<pf2rbase,pf2rbase>(UnRef<pf2rbase>));
   atype<pfLcbase>()->AddCast(  new E_F1_funcT<pfLcbase,pfLcbase>(UnRef<pfLcbase>));
+  atype<pf2cbase>()->AddCast(  new E_F1_funcT<pf2cbase,pf2cbase>(UnRef<pf2cbase>));
+  // generic 2D mesh
+  { extern E_F1_funcT_Type * NewCastMeshToMesh2();   // lgmesh2tools.cpp: the conversion, or the native reader for readmesh("file")
+  atype<pmesh2>()->AddCast( new E_F1_funcT<pmesh2,pmesh2*>(UnRef<pmesh2>),
+                            NewCastMeshToMesh2()); }
   //3D volume
   Add<pf3r>("[]",".",new OneOperator1<KN<double> *,pf3r>(pf3r2vect<R,v_fes3>));
   Add<pf3c>("[]",".",new OneOperator1<KN<Complex> *,pf3c>(pf3r2vect<Complex,v_fes3>));
@@ -2992,7 +3419,9 @@ void init_lgmesh3() {
     
   //3D curve
   Add<pfLr>("[]",".",new OneOperator1<KN<double> *,pfLr>(pf3r2vect<R,v_fesL>));
+  Add<pf2r>("[]",".",new OneOperator1<KN<double> *,pf2r>(pf3r2vect<R,v_fes2d>));
   Add<pfLc>("[]",".",new OneOperator1<KN<Complex> *,pfLc>(pf3r2vect<Complex,v_fesL>));
+  Add<pf2c>("[]",".",new OneOperator1<KN<Complex> *,pf2c>(pf3r2vect<Complex,v_fes2d>));
   Add<pfLr>("(","",new OneQuadOperator<Op4_pfL2K<R,v_fesL>,Op4_pfL2K<R,v_fesL>::Op> );
   Add<pfLc>("(","",new OneQuadOperator<Op4_pfL2K<Complex,v_fesL>,Op4_pfL2K<Complex,v_fesL>::Op> );
     Add<pfLr>("(","",new OneTernaryOperator<Op3_pfL2K<R,v_fesL>,Op3_pfL2K<R,v_fesL>::Op> );
@@ -3025,6 +3454,9 @@ void init_lgmesh3() {
   // use for :   mesh Th = readmesh ( ...);
   TheOperators->Add("<-", new OneOperator2_<pmeshL*,pmeshL*,pmeshL >(&set_copy_incr));
   TheOperators->Add("=", new OneOperator2<pmeshL*,pmeshL*,pmeshL >(&set_eqdestroy_incr));
+  // generic 2D mesh
+  TheOperators->Add("<-", new OneOperator2_<pmesh2*,pmesh2*,pmesh2 >(&set_copy_incr));
+  TheOperators->Add("=", new OneOperator2<pmesh2*,pmesh2*,pmesh2 >(&set_eqdestroy_incr));
 
   Global.Add("readmesh3","(",new OneOperatorCode<ReadMesh3>);
     
@@ -3044,6 +3476,9 @@ void init_lgmesh3() {
   init_lgmesh1<Mesh3>();
   init_lgmesh1<MeshS>();
   init_lgmesh1<MeshL>();
+  init_lgmesh1<Mesh2>();
+  Add<pmesh2*>("(","",new OneTernaryOperator<Op3_Mesh2dmp,Op3_Mesh2dmp::Op>);    // Th2(x,y)
+  Global.Add("savemesh","(",new OneOperator2_<pmesh2,pmesh2,string*>(SaveMesh2d));
 
   Add<pmesh3*>("Gamma",".",new OneOperator1s_<pmeshS,pmesh3*>(pmesh3_gamma));
   Add<pmeshS*>("Gamma",".",new OneOperator1s_<pmeshL,pmeshS*>(pmeshS_gamma));
@@ -3289,6 +3724,12 @@ TheOperators->Add("=",
  Global.Add("int2d","(",new OneOperatorCode<CDomainOfIntegrationS>);
  Global.Add("int1d","(",new OneOperatorCode<CDomainOfIntegrationBorderS>);
  Global.Add("intalledges","(",new OneOperatorCode<CDomainOfIntegrationAllEdgesS>);
+ // generic 2D mesh (mesh2)
+ Global.Add("int2d","(",new OneOperatorCode<CDomainOfIntegration2d>);
+ Global.Add("int1d","(",new OneOperatorCode<CDomainOfIntegrationBorder2d>);
+ Global.Add("intalledges","(",new OneOperatorCode<CDomainOfIntegrationAllEdges2d>);
+ Global.Add("intallBE","(",new OneOperatorCode<CDomainOfIntegrationAllEdges2d>);    // as for the old 2D mesh: intallBE = intalledges
+ Global.Add("intallVFedges","(",new OneOperatorCode<CDomainOfIntegrationVFEdges2d>);
     
  // 3d curve
  Global.Add("int1d","(",new OneOperatorCode<CDomainOfIntegrationL>);
@@ -3297,6 +3738,14 @@ TheOperators->Add("=",
 
  Add<pf3r>("refresh",".",new OneOperator1<bool,pf3r>(pfer_refresh3<R,v_fes3>));
  Add<pf3c>("refresh",".",new OneOperator1<bool,pf3c>(pfer_refresh3<Complex,v_fes3>));
+ // generic 2D mesh (mesh2)
+ Add<pf2r>("refresh",".",new OneOperator1<bool,pf2r>(pfer_refresh3<R,v_fes2d>));
+ Add<pf2c>("refresh",".",new OneOperator1<bool,pf2c>(pfer_refresh3<Complex,v_fes2d>));
+ // u([X,Y]) = e;  interpolation of e o X^{-1} on a mesh2
+ Dcl_Type< interpolate_f_X_1<R,v_fes2d>::type >();
+ Add<pf2r>("(","",new interpolate_f_X_1<R,v_fes2d>);
+ TheOperators->Add("=",
+                   new OneOperator2_<void,interpolate_f_X_1<R,v_fes2d>::type,double,E_F_StackF0F0>(set_feoX_1_3<R,v_fes2d>));
 
  // 3d volume FE
  Add<pf3r>("n",".",new OneOperator1<long,pf3r>(pf3r_nbdf<R>));
@@ -3324,12 +3773,74 @@ TheOperators->Add("=",
  
 // 3d curve FE
 Add<pfLr>("n",".",new OneOperator1<long,pfLr>(pfLr_nbdf<R>));
+// ---- FE functions on the generic 2D mesh (mesh2) ----
+ // declaration:  Vh2 u;  Vh2[int] au(n);
+ TheOperators->Add("<-",
+                   new OneOperator2_<pf2rbase*,pf2rbase*,pfes2d* >(MakePtrFE3_2),
+                   new OneOperator3_<pf2rbasearray*,pf2rbasearray*,pfes2d*,long >(MakePtrFE3_3),
+                   new OneOperator2_<pf2cbase*,pf2cbase*,pfes2d* >(MakePtrFE3_2),
+                   new OneOperator3_<pf2cbasearray*,pf2cbasearray*,pfes2d*,long >(MakePtrFE3_3)
+                   );
+ // declaration with interpolation:  Vh2 u = f;  Vh2 [u,v] = [f,g];
+ TheOperators->Add("<-",
+                   new OneOperatorMakePtrFE3<double,v_fes2d>(atype<double>()),   //  scalar case
+                   new OneOperatorMakePtrFE3<double,v_fes2d>(atype<E_Array>()),  //  vect case
+                   new OneOperatorMakePtrFE3<Complex,v_fes2d>(atype<Complex>()), //  scalar complex  case
+                   new OneOperatorMakePtrFE3<Complex,v_fes2d>(atype<E_Array>())  //  vect complex case
+                   );
+ TheOperators->Add("<-",
+                   new OneOperator2_<pfes2d*,pfes2d*,pfes2d>(&set_copy_incr));
+ TheOperators->Add("=",
+                   new OneOperator2<pfes2d*,pfes2d*,pfes2d>(&set_eqdestroy_incr)
+                   );
+ TheOperators->Add("=",
+                   new OneOperator2_<pf2r,pf2r,double,E_F_StackF0F0opt2<double> >(set_fe3<double,v_fes2d>) ,
+                   new OneOperator2_<pf2c,pf2c,Complex,E_F_StackF0F0opt2<Complex> >(set_fe3<Complex,v_fes2d>)
+                   );
+ // value at the current point, and u(x,y), u(x,y,z)
+ map_type[typeid(double).name()]->AddCast(
+   new E_F1_funcT<double,pf2r>(pf2r2R<R,0,v_fes2d>)
+   );
+ map_type[typeid(Complex).name()]->AddCast(
+   new E_F1_funcT<Complex,pf2c>(pf2r2R<Complex,0,v_fes2d>)
+   );
+ Add<pf2r>("(","",new OneQuadOperator<Op4_pf2d2K<R,v_fes2d>,Op4_pf2d2K<R,v_fes2d>::Op> );
+ Add<pf2c>("(","",new OneQuadOperator<Op4_pf2d2K<Complex,v_fes2d>,Op4_pf2d2K<Complex,v_fes2d>::Op> );
+ Add<pf2r>("(","",new OneTernaryOperator<Op3_pf2d2K<R,v_fes2d>,Op3_pf2d2K<R,v_fes2d>::Op> );
+ Add<pf2c>("(","",new OneTernaryOperator<Op3_pf2d2K<Complex,v_fes2d>,Op3_pf2d2K<Complex,v_fes2d>::Op> );
+ // derivatives
+ Global.Add("dx","(",new E_F1_funcT<double,pf2r>(pf2r2R<R,op_dx,v_fes2d>));
+ Global.Add("dy","(",new E_F1_funcT<double,pf2r>(pf2r2R<R,op_dy,v_fes2d>));
+ Global.Add("dxx","(",new E_F1_funcT<double,pf2r>(pf2r2R<R,op_dxx,v_fes2d>));
+ Global.Add("dyy","(",new E_F1_funcT<double,pf2r>(pf2r2R<R,op_dyy,v_fes2d>));
+ Global.Add("dxy","(",new E_F1_funcT<double,pf2r>(pf2r2R<R,op_dxy,v_fes2d>));
+ Global.Add("dyx","(",new E_F1_funcT<double,pf2r>(pf2r2R<R,op_dyx,v_fes2d>));
+ Global.Add("dx","(",new E_F1_funcT<Complex,pf2c>(pf2r2R<Complex,op_dx,v_fes2d>));
+ Global.Add("dy","(",new E_F1_funcT<Complex,pf2c>(pf2r2R<Complex,op_dy,v_fes2d>));
+ Global.Add("dxx","(",new E_F1_funcT<Complex,pf2c>(pf2r2R<Complex,op_dxx,v_fes2d>));
+ Global.Add("dyy","(",new E_F1_funcT<Complex,pf2c>(pf2r2R<Complex,op_dyy,v_fes2d>));
+ Global.Add("dxy","(",new E_F1_funcT<Complex,pf2c>(pf2r2R<Complex,op_dxy,v_fes2d>));
+ Global.Add("dyx","(",new E_F1_funcT<Complex,pf2c>(pf2r2R<Complex,op_dyx,v_fes2d>));
+ // fespace: mesh, arrays of FE functions, Vh2(k,i)
+ Add<pfes2d*>("Th",".",new OneOperator1<pmesh2,pfes2d*>(pVh2d_Th));
+ Add<pf2cbasearray*>("[","",new OneOperator2_<pf2cbase*,pf2cbasearray*,long>(get_element));
+ Add<pf2rbasearray*>("[","",new OneOperator2_<pf2rbase*,pf2rbasearray*,long>(get_element));
+ Add<pf2rarray>("[","",new OneOperator2_FE_get_elmnt<double,v_fes2d>());
+ Add<pfes2d*>("(","", new OneTernaryOperator<pVh2d_ndf,pVh2d_ndf::Op>);
+// ---- end of the FE functions on mesh2 ----
+Add<pf2r>("n",".",new OneOperator1<long,pf2r>(pf2r_nbdf<R>));
 Add<pfLc>("n",".",new OneOperator1<long,pfLc>(pfLr_nbdf<Complex>));
+Add<pf2c>("n",".",new OneOperator1<long,pf2c>(pf2r_nbdf<Complex>));
 Add<pfLr>("Th",".",new OneOperator1<pmeshL ,pfLr>(pfLr_Th<R>));
+Add<pf2r>("Th",".",new OneOperator1<pmesh2 ,pf2r>(pf2r_Th<R>));
 Add<pfLc>("Th",".",new OneOperator1<pmeshL,pfLc>(pfLr_Th<Complex>));
+Add<pf2c>("Th",".",new OneOperator1<pmesh2,pf2c>(pf2r_Th<Complex>));
 Add<pfesL*>("ndof",".",new OneOperator1<long,pfesL*>(pVhL_ndof));
+Add<pfes2d*>("ndof",".",new OneOperator1<long,pfes2d*>(pVh2d_ndof));
 Add<pfesL*>("nt",".",new OneOperator1<long,pfesL*>(pVhL_nt));
+Add<pfes2d*>("nt",".",new OneOperator1<long,pfes2d*>(pVh2d_nt));
 Add<pfesL*>("ndofK",".",new OneOperator1<long,pfesL*>(pVhL_ndofK));
+Add<pfes2d*>("ndofK",".",new OneOperator1<long,pfes2d*>(pVh2d_ndofK));
 Add<pfesL*>("Th",".",new OneOperator1<pmeshL,pfesL*>(pVhL_Th));//ADD JUIN 2021 FH.
 
     
@@ -3354,28 +3865,35 @@ Add<pfesL*>("Th",".",new OneOperator1<pmeshL,pfesL*>(pVhL_Th));//ADD JUIN 2021 F
  Add<pfLrbasearray*>("[","",new OneOperator2_<pfLrbase*,pfLrbasearray*,long>(get_element));  //  use ???? FH sep. 2009
  Add<pfLrarray>("[","",new OneOperator2_FE_get_elmnt<double,v_fesL>());// new version FH sep 2009
  Add<pfLcarray>("[","",new OneOperator2_FE_get_elmnt<Complex,v_fesL>());
+ Add<pf2carray>("[","",new OneOperator2_FE_get_elmnt<Complex,v_fes2d>());
  Add<pfesL*>("(","", new OneTernaryOperator<pVhL_ndf,pVhL_ndf::Op>  );
     
  
  init_mesh3_array(); //3D vomlume
  init_meshS_array();  //3D surface
  init_meshL_array();  //3D line
+ init_mesh2_array();  // generic 2D mesh
 
  // Add jan 2019 F.H ..to get a sorted the array of label and region of a mesh.
  Global.Add("labels","(",new OneOperator1s_<KN_<long>,pmeshL>(listoflabel));
  Global.Add("labels","(",new OneOperator1s_<KN_<long>,pmeshS>(listoflabel));
  Global.Add("labels","(",new OneOperator1s_<KN_<long>,pmesh3>(listoflabel));
  Global.Add("labels","(",new OneOperator1s_<KN_<long>,pmesh>(listoflabel));
+ Global.Add("labels","(",new OneOperator1s_<KN_<long>,pmesh2>(listoflabel));    // generic 2D mesh (mesh2)
  Global.Add("regions","(",new OneOperator1s_<KN_<long>,pmeshL>(listofregion));
  Global.Add("regions","(",new OneOperator1s_<KN_<long>,pmeshS>(listofregion));
  Global.Add("regions","(",new OneOperator1s_<KN_<long>,pmesh3>(listofregion));
  Global.Add("regions","(",new OneOperator1s_<KN_<long>,pmesh>(listofregion));
+ Global.Add("regions","(",new OneOperator1s_<KN_<long>,pmesh2>(listofregion));    // generic 2D mesh (mesh2)
   
   atype<R3>()->AddCast(
             new E_F1_funcT<R3,KN_<double> >(Array2R3)
          //   new E_F1_funcT<R3,KN<double>* >(pArray2R3)
      //       new E_F1_funcT<long,GlgBoundaryElement<Mesh3> >(Cast<long,GlgBoundaryElement<Mesh3> >
                        );
+    // tools on the generic 2D mesh (mesh2): they need the types declared above
+    { extern void init_lgmesh2bamg( ); init_lgmesh2bamg( ); }     // adaptmesh, interpolate (lgmesh2bamg.cpp)
+    { extern void init_lgmesh2tools( ); init_lgmesh2tools( ); }   // movemesh, trunc, change, gluing, files (lgmesh2tools.cpp)
 }
 
 //#include "InitFunct.hpp"
@@ -3385,4 +3903,7 @@ template E_set_fev3<Complex,v_fes3>::E_set_fev3(const E_Array * a,Expression pp)
 template E_set_fev3<double,v_fesS>::E_set_fev3(const E_Array * a,Expression pp) ;
 template E_set_fev3<Complex,v_fesS>::E_set_fev3(const E_Array * a,Expression pp) ;
 template E_set_fev3<double,v_fesL>::E_set_fev3(const E_Array * a,Expression pp) ;
+template E_set_fev3<double,v_fes2d>::E_set_fev3(const E_Array * a,Expression pp) ;
 template E_set_fev3<Complex,v_fesL>::E_set_fev3(const E_Array * a,Expression pp) ;
+template E_set_fev3<Complex,v_fes2d>::E_set_fev3(const E_Array * a,Expression pp) ;
+

@@ -511,6 +511,18 @@ struct GFESpacePtrTFE {
     virtual  ~GFESpacePtrTFE() { if(ptrTFE) delete ptrTFE;}
 };
     
+// Numbering of the nodes / degrees of freedom of a fespace.
+// Generic meshes: the numbering of GenericMesh::BuildDFNumbering.
+// Generic 2D mesh (Mesh2): the numbering of the old 2D kernel (ConstructDataFElement::Make of FESpace.cpp and
+// FESpace::renum of gibbs.cpp), defined in FESpacen.cpp, so that a fespace on a mesh2 has exactly the dof numbers
+// of the same fespace on the old 2D mesh (issum: the element is a sum / product of elements, [E1,E2,...]).
+template<class Mesh> class GTypeOfFESum;
+DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int ndfon[4],int nbequibe,int *equibe,bool gibbs);
+template<class MMesh>
+inline DataFENodeDF BuildDFNumberingFE(const MMesh & Th,const GTypeOfFE<MMesh> & tfe,int nbequibe,int *equibe,bool issum)
+{ return Th.BuildDFNumbering(tfe.ndfonVertex,tfe.ndfonEdge,tfe.ndfonFace,tfe.ndfonVolume,nbequibe,equibe); }
+DataFENodeDF BuildDFNumberingFE(const Mesh2 & Th,const GTypeOfFE<Mesh2> & tfe,int nbequibe,int *equibe,bool issum);
+
 template<class MMesh> 
 class GFESpace :  public RefCounter,protected GFESpacePtrTFE<MMesh>,  public DataFENodeDF, public UniqueffId  {
 public:
@@ -556,7 +568,7 @@ public:
     GFESpace(const Mesh & TTh,const GTypeOfFE<Mesh> & tfe=DataFE<Mesh>::P1,int nbequibe=0,int *equibe=nullptr)
     :
     GFESpacePtrTFE<MMesh>(nullptr),
-    DataFENodeDF(TTh.BuildDFNumbering(tfe.ndfonVertex,tfe.ndfonEdge,tfe.ndfonFace,tfe.ndfonVolume,nbequibe,equibe)),
+    DataFENodeDF(BuildDFNumberingFE(TTh,tfe,nbequibe,equibe,false)),
     Th(TTh),
     TFE(1,0,&tfe), 
     cmesh(TTh),
@@ -572,7 +584,11 @@ public:
           cerr << " Error, lockOrientation must be true to build fespace ; must check orientation element for mesh" ;
           assert(lockOrientation);
       }
-	if(verbosity) cout << "  -- FESpace: Nb of Nodes " << NbOfNodes 
+	// generic 2D mesh: the message of the old 2D FESpace is printed by BuildDFNumberingMesh2 (FESpacen.cpp)
+	if(Mesh::Rd::d==2 && Mesh::RdHat::d==2)
+	  { }
+	else
+	if(verbosity) cout << "  -- FESpace: Nb of Nodes " << NbOfNodes
 			   << " Nb of DoF " << NbOfDF <<endl;
     }
     
@@ -827,6 +843,7 @@ void InterpolationMatrix<RdHat>::set(const GFElement<Mesh> & FK)
 typedef  GTypeOfFE<Mesh3> TypeOfFE3;
 typedef  GTypeOfFE<MeshS> TypeOfFES;
 typedef  GTypeOfFE<MeshL> TypeOfFEL;
+typedef  GTypeOfFE<Mesh2> TypeOfFE2d;   // generic 2D mesh (TypeOfFE2 is already the old 2D type in lgfem.cpp)
 typedef  GFESpace<Mesh3> FESpace3;
 typedef  GFESpace<MeshS> FESpaceS;
 typedef  GFESpace<MeshL> FESpaceL;

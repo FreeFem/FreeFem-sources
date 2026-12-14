@@ -45,6 +45,7 @@ class v_fes;
 class v_fes3;
 class v_fesS;
 class v_fesL;
+class v_fes2d;    // generic 2D mesh
 
 typedef generic_v_fes *pgenericfes;           // J. Morice : Added in 06/22
 typedef vect_generic_v_fes *pvectgenericfes;  // J. Morice : Added in 06/22
@@ -53,6 +54,7 @@ typedef v_fes *pfes;
 typedef v_fes3 *pfes3;
 typedef v_fesS *pfesS;
 typedef v_fesL *pfesL;
+typedef v_fes2d *pfes2d;
 
 //typedef v_fesVect *pfesVect; // J. Morice
 
@@ -61,11 +63,13 @@ namespace Fem2D {
 
 }
 using Fem2D::Mesh;
+using Fem2D::Mesh2;
 using Fem2D::Mesh3;
 using Fem2D::MeshL;
 using Fem2D::MeshS;
 
 typedef const Mesh *pmesh;
+typedef const Mesh2 *pmesh2;    // generic 2D mesh (language type mesh2)
 typedef const Mesh3 *pmesh3;
 typedef const MeshS *pmeshS;
 typedef const MeshL *pmeshL;
@@ -441,6 +445,48 @@ class v_fesL : public generic_v_fes {
   int getN(){ return N;}                // Morice : get the number of item of the FESpace
 };
 
+// generic 2D mesh (language type mesh2)
+class v_fes2d : public generic_v_fes {
+ public:
+  typedef pfes2d pfes;
+  typedef FESpace2 FESpace;
+
+  static const int dHat = 2, d = 2;
+  const int N;
+  const pmesh2 *ppTh;    // adr du maillage
+
+  CountPointer< FESpace2 > pVh;
+
+  Stack stack;    // the stack is use whith periodique expression
+
+  int nbcperiodic;
+  Expression *periodic;
+
+  operator FESpace2 *( ) {
+    throwassert(dHat == 2);
+    if (!pVh || *ppTh != &pVh->Th) pVh = CountPointer< FESpace2 >(update( ), true);
+    return pVh;
+  }
+  FESpace2 *update( );
+
+  v_fes2d(int NN, const pmesh2 *t, Stack s, int n, Expression *p)    /// TODO
+    : N(NN), ppTh(t), pVh(nullptr), stack(s), nbcperiodic(n), periodic(p) {
+  }
+  v_fes2d(int NN, const v_fes2d *f, Stack s, int n, Expression *p)
+    : N(NN), ppTh(f->ppTh), pVh(nullptr), stack(s), nbcperiodic(n), periodic(p) {}
+
+  // void destroy(){ ppTh=0;pVh=0; delete this;}
+  virtual ~v_fes2d( ) {}
+  bool buildperiodic(Stack stack, KN< int > &ndfe);
+  virtual FESpace2 *buildupdate(KN< int > &) { return nullptr; }
+  virtual FESpace2 *buildupdate( ) { return nullptr; }
+
+  const void *getppTh(){ return ppTh; } // Morice : get the pointer on the pointer of the mesh
+  void *getpVh(){ return pVh; }         // Morice : get the pointer of FESpace
+  void * getpVh()const{ return pVh; }         // Morice : get the pointer of FESpac
+  int getN(){ return N;}                // Morice : get the number of item of the FESpace
+};
+
 // 2d
 class pfes_tef : public v_fes {
  public:
@@ -616,6 +662,53 @@ class pfesL_tefk : public v_fesL {
     return *ppTh ? new FESpaceL(**ppTh, tefs, ndfe.size( ) / 2, ndfe) : nullptr;
   }
 };
+
+// generic 2D mesh
+class pfes2d_tef : public v_fes2d {
+ public:
+  const TypeOfFE2d *tef;
+  pfes2d_tef(const pmesh2 *t, const TypeOfFE2d *tt, Stack s = NullStack, int n = 0, Expression *p = nullptr)
+    : v_fes2d(tt->N, t, s, n, p), tef(tt) {
+    operator FESpace2 *( );
+  }
+  FESpace2 *buildupdate(KN< int > &ndfe) {
+    return *ppTh ? new FESpace2(**ppTh, *tef, ndfe.size( ) / 2, ndfe) : nullptr;
+  }
+  FESpace2 *buildupdate( ) { return *ppTh ? new FESpace2(**ppTh, *tef) : nullptr; }
+};
+
+class pfes2d_tefk : public v_fes2d {
+ public:
+  const TypeOfFE2d **tef;
+  const int k;
+  KN< GTypeOfFE< Mesh2 > const * > atef;
+  GTypeOfFESum< Mesh2 > tefs;
+
+  static int sum(const Fem2D::TypeOfFE2d **l, int const Fem2D::TypeOfFE2d::*p, int n) {
+    int r = 0;
+    for (int i = 0; i < n; i++) r += l[i]->*p;
+    return r;
+  }
+
+  pfes2d_tefk(const pmesh2 *t, const Fem2D::TypeOfFE2d **tt, int kk, Stack s = NullStack, int n = 0,
+             Expression *p = nullptr)
+    : v_fes2d(sum((const Fem2D::TypeOfFE2d **)tt, &Fem2D::TypeOfFE2d::N, kk), t, s, n, p), tef(tt),
+      k(kk), atef(kk, tt), tefs(atef)
+
+  {
+    // cout << "pfes_tefk const" << tef << " " << this << endl;
+    operator FESpace2 *( );
+  }
+  FESpace2 *buildupdate( ) {
+    // cout << "pfes_tefk upd:" << tef << " " << this <<  endl;
+    // assert(tef);
+    return *ppTh ? new FESpace2(**ppTh, tefs) : nullptr;
+  }
+  virtual ~pfes2d_tefk( ) { delete[] tef; }
+  FESpace2 *buildupdate(KN< int > &ndfe) {
+    return *ppTh ? new FESpace2(**ppTh, tefs, ndfe.size( ) / 2, ndfe) : nullptr;
+  }
+};
 /*
 struct infoBlockCompositeFESpace{
 
@@ -700,6 +793,11 @@ class vect_generic_v_fes {  //: public RefCounter{
           //vect[i] = args[i].RightValue();
           typeFE[i] = args[i].TYPEOFID();
         }
+        else if( atype< pfes2d * >() == args[i].left( ) ){    // fespace on a generic 2D mesh (mesh2): type 8
+          pfes2d *tmp = GetAny< pfes2d* > ( args[i].eval(stack)) ;
+          vect[i] = *tmp;
+          typeFE[i] = args[i].TYPEOFID();
+        }
         else{
           cerr << "Error in the constructor of <<vect_generic_v_fes>> " << endl;
           cerr << "The aType of the FESpace " << args[i].left( ) << " is not considered." << endl;
@@ -707,6 +805,7 @@ class vect_generic_v_fes {  //: public RefCounter{
           cerr << "The aType considered for FESpace is " << atfs[1]  << "." << endl;
           cerr << "The aType considered for FESpace is " << atfs[2]  << "." << endl;
           cerr << "The aType considered for FESpace is " << atfs[3]  << "." << endl;
+          cerr << "The aType considered for FESpace is " << atype< pfes2d * >( )  << "." << endl;
           cerr << "type pgenericfes= " << atype< pgenericfes *>() << endl;
           ffassert(0);
         }
@@ -762,6 +861,13 @@ class vect_generic_v_fes {  //: public RefCounter{
         FESpaceL * pVh =  (FESpaceL*) vect[i]->getpVh();
         if (!pVh || *ppTh != &pVh->Th) pFES->pVh = CountPointer< FESpaceL >(pFES->update( ), true);
       }
+      else if(tt == 8){    // generic 2D mesh (mesh2)
+        pmesh2* ppTh = (pmesh2 *) vect[i]->getppTh();
+        const pfes2d pFES = dynamic_cast<const pfes2d>( vect[i] );
+        ffassert(pFES);
+        FESpace2 * pVh =  (FESpace2*) vect[i]->getpVh();
+        if (!pVh || *ppTh != &pVh->Th) pFES->pVh = CountPointer< FESpace2 >(pFES->update( ), true);
+      }
       /*else{
         cerr << "== error in the type of FESpace ===" << endl;
         ffassert(0);
@@ -803,6 +909,10 @@ class vect_generic_v_fes {  //: public RefCounter{
       }
       else if(tt == 5){
         const FESpaceL * PUh =  (FESpaceL*) vect[i]->getpVh();
+        result[i] = PUh->NbOfDF;
+      }
+      else if(tt == 8){    // generic 2D mesh (mesh2)
+        const FESpace2 * PUh =  (FESpace2*) vect[i]->getpVh();
         result[i] = PUh->NbOfDF;
       }
     }
@@ -1048,12 +1158,13 @@ typedef pair< FEbase< double, v_fes > *, int > aFEvarR;
 typedef pair< FEbaseArray< double, v_fes > *, int > aFEArrayR;
 typedef pair< FEbase< Complex, v_fes > *, int > aFEvarC;
 
-template< class K >
+// v_fes_t: kind of fespace (v_fes: old 2D mesh, v_fes2d: generic 2D mesh mesh2)
+template< class K, class v_fes_t = v_fes >
 class interpolate_f_X_1 : public OneOperator {
  public:
   //  to interpolate f o X^{-1}
-  typedef FEbase< K, v_fes > *pferbase;
-  typedef FEbaseArray< K, v_fes > *pferbasearray;
+  typedef FEbase< K, v_fes_t > *pferbase;
+  typedef FEbaseArray< K, v_fes_t > *pferbasearray;
   typedef pair< pferbase, int > pfer;
   typedef pair< pferbasearray, int > pferarray;
   class type {};
@@ -1137,6 +1248,18 @@ inline FESpaceL *v_fesL::update( ) {
     return buildupdate( );
 }
 
+inline FESpace2 *v_fes2d::update( ) {
+  assert(dHat == 2);
+  if (!*ppTh) return nullptr;
+  if (nbcperiodic) {
+    assert(periodic);
+    KN< int > ndfe;
+    bool ret = buildperiodic(stack, ndfe);
+    return ret ? buildupdate(ndfe) : buildupdate( );
+  } else
+    return buildupdate( );
+}
+
 class TabFuncArg {
  public:
   typedef double R;
@@ -1185,6 +1308,13 @@ class E_F_StackF0F0opt2 : public E_F0mps {
     if (e && e->N != 1) {
       cerr << " err interpolation of  no scalar FE function componant (" << e->comp << " in  0.."
            << e->N << ") <<  with scalar function \n";
+      CompileError("interpolation of  no scalar FE function componant with scalar function ");
+    }
+    // the same compile error for a component of a vector FE function on a generic 2D mesh (mesh2)
+    const E_FEcomp< K, v_fes2d > *e2 = dynamic_cast< const E_FEcomp< K, v_fes2d > * >(a0);
+    if (e2 && e2->N != 1) {
+      cerr << " err interpolation of  no scalar FE function componant (" << e2->comp << " in  0.."
+           << e2->N << ") <<  with scalar function \n";
       CompileError("interpolation of  no scalar FE function componant with scalar function ");
     }
 

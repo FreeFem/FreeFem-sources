@@ -33,8 +33,11 @@
 using namespace std;
 
 /* avant TransfoMesh_v2.cpp */
+// 2D -> surface tools: templates on the 2D mesh, instantiated in msh3.cpp for the old 2D mesh (Mesh) and for the
+// generic 2D mesh (Mesh2)
+template< class MMesh2 >
 void BuildBoundMinDist_th2(const double &precis_mesh, const double *tab_XX, const double *tab_YY,
-                           const double *tab_ZZ, const Mesh &Th2, R3 &bmin, R3 &bmax, double &hmin);
+                           const double *tab_ZZ, const MMesh2 &Th2, R3 &bmin, R3 &bmax, double &hmin);
 void BuildBoundMinDist_th3(const double &precis_mesh, const double *tab_XX, const double *tab_YY,
                            const double *tab_ZZ, const Mesh3 &Th3, R3 &bmin, R3 &bmax,
                            double &hmin);
@@ -75,15 +78,18 @@ Mesh3 *Transfo_Mesh3(const double &precis_mesh, const Mesh3 &Th3, const double *
                      int &recollement_element, int &recollement_border, int &point_confondus_ok,
                      int orientation);
 
+template< class MMesh2 >
 void SamePointElement_Mesh2(const double &precis_mesh, const double *tab_XX, const double *tab_YY,
-                            const double *tab_ZZ, const Mesh &Th2, int &recollement_border,
+                            const double *tab_ZZ, const MMesh2 &Th2, int &recollement_border,
                             int &point_confondus_ok, int *Numero_Som, int *ind_nv_t, int *ind_nt_t,
                             int *ind_nbe_t, int *label_nt_t, int *label_nbe_t, int &nv_t, int &nt_t,
                             int &nbe_t);
 
-void Transfo_Mesh2_map_face(const Mesh &Th2, map< int, int > &maptri);
+template< class MMesh2 >
+void Transfo_Mesh2_map_face(const MMesh2 &Th2, map< int, int > &maptri);
 
-MeshS *MoveMesh2_func(const double &precis_mesh, const Mesh &Th2, const double *tab_XX,
+template< class MMesh2 >
+MeshS *MoveMesh2_func(const double &precis_mesh, const MMesh2 &Th2, const double *tab_XX,
                       const double *tab_YY, const double *tab_ZZ, int &border_only,
                       int &recollement_border, int &point_confondus_ok);
 
@@ -100,19 +106,26 @@ void tab_zmin_zmax_Ni_mesh(const int choix, const Mesh &Th2, int &Nmax, double *
 
 void Tet_mesh3_mes_neg(Mesh3 &Th3);
 
-void build_layer_map_tetrahedra(const Mesh &Th2, map< int, int > &maptet);
-void build_layer_map_triangle(const Mesh &Th2, map< int, int > &maptrimil,
+// the functions of buildlayers: templates on the 2D mesh, instantiated in msh3.cpp for the old 2D mesh (Mesh)
+// and for the generic 2D mesh (Mesh2)
+template< class MMesh2 >
+void build_layer_map_tetrahedra(const MMesh2 &Th2, map< int, int > &maptet);
+template< class MMesh2 >
+void build_layer_map_triangle(const MMesh2 &Th2, map< int, int > &maptrimil,
                               map< int, int > &maptrizmax, map< int, int > &maptrizmin);
-void build_layer_map_edge(const Mesh &Th2, map< int, int > &mapemil, map< int, int > &mapezmax,
+template< class MMesh2 >
+void build_layer_map_edge(const MMesh2 &Th2, map< int, int > &mapemil, map< int, int > &mapezmax,
                           map< int, int > &mapezmin);
 
+template< class MMesh2 >
 void NbSom3D_NbElem3D_NbBord2D_mesh_product_mesh_tab(const int Nmax, const int *tab_Ni,
-                                                     const Mesh &Th, int &MajSom, int &MajElem,
+                                                     const MMesh2 &Th, int &MajSom, int &MajElem,
                                                      int &MajBord2D);
 
+template< class MMesh2 >
 void Som3D_mesh_product_Version_Sommet_mesh_tab(
   const int Nmax, const int *tab_Ni, const double *tab_zmin, const double *tab_zmax,
-  const Mesh &Th2, const map< int, int > &maptet, const map< int, int > &maptrimil,
+  const MMesh2 &Th2, const map< int, int > &maptet, const map< int, int > &maptrimil,
   const map< int, int > &maptrizmax, const map< int, int > &maptrizmin,
   const map< int, int > &mapemil, const map< int, int > &mapezmax, const map< int, int > &mapezmin,
   Mesh3 &Th3);
@@ -121,7 +134,8 @@ void transformation_2D_3D_maillage_mesh_tab(const Mesh &Th2, const int Nmax, con
                                             const double *tab_zmin, const double *tab_zmax,
                                             Mesh3 &Th3);
 
-Mesh3 *build_layer(const Mesh &Th2, const int Nmax, const int *tab_Ni, const double *tab_zmin,
+template< class MMesh2 >
+Mesh3 *build_layer(const MMesh2 &Th2, const int Nmax, const int *tab_Ni, const double *tab_zmin,
                    const double *tab_zmax, const map< int, int > &maptet,
                    const map< int, int > &maptrimil, const map< int, int > &maptrizmax,
                    const map< int, int > &maptrizmin, const map< int, int > &mapemil,

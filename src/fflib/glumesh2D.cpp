@@ -35,16 +35,7 @@ using namespace std;
 
 using namespace  Fem2D;
 
-class listMesh {
-public:
-  list<Mesh const  *> *lth;
-  void init()  { lth=new list<Mesh const  *>;}
-  void destroy() { delete lth;}
-  listMesh(Stack s,Mesh const*th) : lth(Add2StackOfPtr2Free(s,new list<Mesh const*>)) { lth->push_back(th);}
-  listMesh(Stack s,Mesh const*const tha,Mesh const* const thb) : lth(Add2StackOfPtr2Free(s,new list<Mesh const*>)) { lth->push_back(tha);lth->push_back(thb);}
-  listMesh(Stack s,const listMesh &l,Mesh const*const th) : lth(Add2StackOfPtr2Free(s,new list<Mesh const*>(*l.lth))) { lth->push_back(th);}
-
-};
+// class listMesh: see lgmesh3.hpp
 
 
 Mesh * GluMesh(list<Mesh const *> const & lth, long labtodel = -1,double eps=-1)
@@ -446,6 +437,14 @@ struct Op_GluMeshtab: public OneOperator {
 
     E_F0*code (const basicAC_F0 &args) const
     {return new Op(args, t[0]->CastTo(args[0]),t[0]);}
+#ifndef  DYNAMICS_LIBS
+    // gluemesh([Tha, Thb, ...]) with a mesh2 in the array: the gluing of mesh2, which returns a mesh2
+    C_F0 code2 (const basicAC_F0 &args) const
+    {
+        if (t[0] == (aType) atype<E_Array>() && GlueMeshArrayHasMesh2(args)) return GlueMesh2dOfArray(args);
+        return OneOperator::code2(args);
+    }
+#endif
 
     Op_GluMeshtab ():
     OneOperator(atype<const pmesh>(), atype<KN<pmesh> *>()) {};

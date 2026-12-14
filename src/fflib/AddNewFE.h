@@ -53,6 +53,15 @@ struct AddNewFE {
   }
 };
 
+// generic 2D mesh (mesh2): the finite element tfe2 (written on GTypeOfFE<Mesh2>) is used when the 2D finite
+// element tfe2d is asked on a mesh2:   fespace Vh(Th2, P1b);   keeps the name of the 2D element.
+//   static AddNewFEMesh2 P1b_Mesh2("P1b", &myP1bMesh2);        // by the name of the 2D element
+//   static AddNewFEMesh2 P3_Mesh2(&P3old2d, &myP3Mesh2);       // or by the 2D element itself (in the same plugin)
+struct AddNewFEMesh2 {
+  AddNewFEMesh2 (const char * FEname2d,Fem2D::GTypeOfFE<Fem2D::Mesh2> * tfe2);
+  AddNewFEMesh2 (Fem2D::TypeOfFE * tfe2d,Fem2D::GTypeOfFE<Fem2D::Mesh2> * tfe2);
+};
+
 // 3d volume case
 
 class EConstantTypeOfFE3 :public E_F0

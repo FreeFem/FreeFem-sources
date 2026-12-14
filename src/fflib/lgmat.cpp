@@ -973,9 +973,22 @@ MatriceMorse<R> * buildInterpolationMatrixT(const FESpaceT1 & Uh,const FESpaceT2
 }
 
 
-// ( FESpaceS/FESpaceL - FESpace)
-template<class FESpaceT>
-MatriceMorse<R> * funcBuildInterpolationMatrixT2(const FESpaceT & Uh,const FESpace & Vh,void *data) {
+// the array of flags of the operators asked to FB: an array of bool for the old 2D finite elements,
+// a set of bits (What_d) for the generic finite elements (mesh2, mesh3, meshS, meshL)
+template<class FESpaceV> struct WhatdOfFB {
+  bool w[last_operatortype];
+  WhatdOfFB(int op) { for (int i=0;i<last_operatortype;i++) w[i]=false; w[op]=true; }
+  const bool * operator()() const { return w; }
+};
+template<class MeshV> struct WhatdOfFB< GFESpace<MeshV> > {
+  What_d w;
+  WhatdOfFB(int op) : w(1 << op) {}
+  What_d operator()() const { return w; }
+};
+
+// ( FESpaceS/FESpaceL - FESpaceV),  FESpaceV = FESpace (old 2D mesh) or FESpace2 (generic 2D mesh, mesh2)
+template<class FESpaceT,class FESpaceV>
+MatriceMorse<R> * funcBuildInterpolationMatrixT2(const FESpaceT & Uh,const FESpaceV & Vh,void *data) {
   MatriceMorse<R> * m=0;
   typedef typename FESpaceT::Mesh MeshT;
   typedef typename FESpaceT::FElement FElementT;
@@ -983,10 +996,10 @@ MatriceMorse<R> * funcBuildInterpolationMatrixT2(const FESpaceT & Uh,const FESpa
   typedef typename FESpaceT::Rd RdT;
   typedef typename ElementT::RdHat RdHatT;
     
-  typedef typename FESpace::Mesh Mesh2;
-  typedef typename FESpace::FElement FElement2;
+  typedef typename FESpaceV::Mesh Mesh2;
+  typedef typename FESpaceV::FElement FElement2;
   typedef typename Mesh2::Element Element2;
-  typedef typename FESpace::Rd Rd2;
+  typedef typename FESpaceV::Rd Rd2;
   typedef typename Element2::RdHat RdHat2;
       
 
@@ -1054,10 +1067,7 @@ MatriceMorse<R> * funcBuildInterpolationMatrixT2(const FESpaceT & Uh,const FESpa
   R * v = kv;
   KN<int> ik(nbp); // the Triangle number
   
-  bool whatd[last_operatortype];
-  for (int i=0;i<last_operatortype;i++)
-    whatd[i]=false;
-  whatd[op]=true; // the value of function
+  WhatdOfFB<FESpaceV> whatdV(op); // the value of function
     
   KN<bool> fait(Uh.NbOfDF);
   fait=false;
@@ -1085,6 +1095,13 @@ MatriceMorse<R> * funcBuildInterpolationMatrixT2(const FESpaceT & Uh,const FESpa
         for (int i=0;i<nbp;i++) {
             R3 P1(TU(ipmat.P[i]));
             R2 P12(P1.p2());
+            if(is_same< Mesh2, Fem2D::Mesh2 >::value) {
+                // bug B7 (segfault when the curve / surface is not in the plane z=0) fixed for the generic 2D mesh only:
+                // always a valid element (ts=0 gives a wild index in ThV[itV[p]] below), the point is just outside
+                ts=ThV.Find(P12,PV[i],outside,ts0);
+                if(abs(P1.z)>epsP) outside=true;
+            }
+            else
             if(abs(P1.z)>epsP) {outside=true;ts=0;}
             else ts=ThV.Find(P12,PV[i],outside,ts0);
           if( ts0 ==0 && !outside) ts0=ts;
@@ -1098,7 +1115,7 @@ MatriceMorse<R> * funcBuildInterpolationMatrixT2(const FESpaceT & Uh,const FESpa
       for (int p=0;p<nbp;p++) {
         KNMK_<R> fb(v+p*sfb1,nbdfVK,NVh,last_operatortype); // valeur de fonction de base de Vh
         // ou:   fb(idf,j,0) valeur de la j composante de la fonction idf
-        Vh0.tfe->FB(whatd,ThV,ThV[itV[p]],PV[p],fb);
+        Vh0.tfe->FB(whatdV(),ThV,ThV[itV[p]],PV[p],fb);
       }
 
       for (int i=0;i<ipmat.ncoef;i++) { // pour tous le terme
@@ -1137,15 +1154,45 @@ MatriceMorse<R> * funcBuildInterpolationMatrixT2(const FESpaceT & Uh,const FESpa
 }
 
 
-// ( FESpace - FESpaceS/FESpaceL)
-template<class FESpaceT>
-MatriceMorse<R> * funcBuildInterpolationMatrix2T(const FESpace & Uh,const FESpaceT & Vh,void *data) {
+// the interpolation operator of the elements of the 2D fespace of the rows:  dof_i = sum coef * f_comp(P_p)
+// (old 2D mesh: the arrays aIPJ / aR2 of the FElement; generic 2D mesh mesh2: InterpolationMatrix)
+template<class FESpaceU> struct RowsOfInterpolation2d {
+  typedef typename FESpaceU::FElement FElementU;
+  FElementU Uh0;
+  typename FElementU::aIPJ ipjU;
+  typename FElementU::aR2 PtHatU;
+  KN<R> AipjU;
+  int np,ncoef;
+  RowsOfInterpolation2d(const FESpaceU & Uh) : Uh0(Uh[0]),ipjU(Uh0.Pi_h_ipj()),PtHatU(Uh0.Pi_h_R2()),AipjU(ipjU.N()),np(PtHatU.N()),ncoef(ipjU.N()) {}
+  void set(const FElementU & KU) { KU.Pi_h(AipjU); }
+  R2 P(int p) const { return PtHatU[p]; }
+  int dofe(int i) const { return ipjU[i].i; }
+  int comp(int i) const { return ipjU[i].j; }
+  int p(int i) const { return ipjU[i].p; }
+  R coef(int i) const { return AipjU[i]; }
+};
+template<> struct RowsOfInterpolation2d<FESpace2> {
+  typedef FESpace2::FElement FElementU;
+  InterpolationMatrix<R2> ipmat;
+  int np,ncoef;
+  RowsOfInterpolation2d(const FESpace2 & Uh) : ipmat(Uh),np(ipmat.np),ncoef(ipmat.ncoef) {}
+  void set(const FElementU & KU) { ipmat.set(KU); }
+  R2 P(int p) const { return ipmat.P[p]; }
+  int dofe(int i) const { return ipmat.dofe[i]; }
+  int comp(int i) const { return ipmat.comp[i]; }
+  int p(int i) const { return ipmat.p[i]; }
+  R coef(int i) const { return ipmat.coef[i]; }
+};
+
+// ( FESpaceU - FESpaceS/FESpaceL/FESpace3),  FESpaceU = FESpace (old 2D mesh) or FESpace2 (generic 2D mesh, mesh2)
+template<class FESpaceU,class FESpaceT>
+MatriceMorse<R> * funcBuildInterpolationMatrix2T(const FESpaceU & Uh,const FESpaceT & Vh,void *data) {
   MatriceMorse<R> * m=0;
-  typedef typename FESpace::Mesh Mesh1;
-  typedef typename FESpace::FElement FElement1;
+  typedef typename FESpaceU::Mesh Mesh1;
+  typedef typename FESpaceU::FElement FElement1;
   typedef typename Mesh1::Element Element1;
-  typedef typename FESpace::Rd Rd1;
-  typedef typename Element1::RdHat RdHat1;
+  typedef R2 Rd1;
+  typedef R2 RdHat1;
     
   typedef typename FESpaceT::Mesh MeshT;
   typedef typename FESpaceT::FElement FElementT;
@@ -1198,20 +1245,19 @@ MatriceMorse<R> * funcBuildInterpolationMatrix2T(const FESpace & Uh,const FESpac
   double *a=0;
 
   color=thecolor++;
-  FElement1 Uh0 = Uh[0];
   FElementT Vh0 = Vh[0];
-    
-  FElement1::aIPJ ipjU(Uh0.Pi_h_ipj());
-  FElement1::aR2  PtHatU(Uh0.Pi_h_R2());
-    
+
+  RowsOfInterpolation2d<FESpaceU> rowsU(Uh);
+
   int nbdfVK= Vh0.NbDoF(), NVh= Vh0.N;
 
-  int nbp= PtHatU.N();
+  int nbp= rowsU.np;
+  KN<R2> PtHatU(nbp);
+  for (int i=0;i<nbp;i++) PtHatU[i]=rowsU.P(i);
     
   KN<RdHatT> PV(nbp);   //  the PtHat in ThV mesh
   KN<int> itV(nbp); // the Triangle number
   KN<bool> intV(nbp); // ouside or not
-  KN<R> AipjU(ipjU.N());
   KNM<R> aaa(nbp,nbdfVK);
 
 
@@ -1232,8 +1278,8 @@ MatriceMorse<R> * funcBuildInterpolationMatrix2T(const FESpace & Uh,const FESpac
     thecolor++; //  change the current color
     const Element1 & TU(ThU[it]);
     FElement1 KU(Uh[it]);
-    KU.Pi_h(AipjU);
-      if (samemesh) {copyKNPt(PV,PtHatU);
+    rowsU.set(KU);
+      if (samemesh) {copyKNPt<RdHatT,R2>(PV,PtHatU);
         //PV = PtHatU.x;   // R1 = R2
       itV = it;
       intV= false;// add July 2009 (unset varaible FH)
@@ -1265,14 +1311,13 @@ MatriceMorse<R> * funcBuildInterpolationMatrix2T(const FESpace & Uh,const FESpac
       Vh0.tfe->FB(whatd,ThV,ThV[itV[p]],PV[p],fb);
     }
 
-    for (int i=0;i<ipjU.N();i++) { // pour tous le terme
-      const FElement1::IPJ &ipj_i(ipjU[i]);
-      int dfu = KU(ipj_i.i); // le numero de df global
+    for (int i=0;i<rowsU.ncoef;i++) { // pour tous le terme
+      int dfu = KU(rowsU.dofe(i)); // le numero de df global
       if(fait[dfu]) continue;
-      int jU = ipj_i.j; // la composante dans U
-      int p=ipj_i.p;  //  le points
+      int jU = rowsU.comp(i); // la composante dans U
+      int p=rowsU.p(i);  //  le points
       if (intV[p]) continue; //  ouside and inside flag => next
-      R aipj = AipjU[i];
+      R aipj = rowsU.coef(i);
       FElementT KV(Vh[itV[p]]);
       int jV=jU;
       if(iU2V) jV=iU2V[jU];
@@ -1327,6 +1372,37 @@ MatriceMorse<R> * buildInterpolationMatrixT<FESpace,FESpaceS>(const FESpace & Uh
 
 template< >
 MatriceMorse<R> * buildInterpolationMatrixT<FESpace,FESpace3>(const FESpace & Uh,const FESpace3 & Vh,void *data){
+
+     return funcBuildInterpolationMatrix2T(Uh,Vh,data);
+}
+
+// generic 2D mesh (mesh2) with meshL, meshS, mesh3: same builders as the old 2D mesh
+template< >
+MatriceMorse<R> * buildInterpolationMatrixT<FESpaceL,FESpace2>(const FESpaceL & Uh,const FESpace2 & Vh,void *data)
+{
+    return funcBuildInterpolationMatrixT2(Uh,Vh,data);
+}
+
+template< >
+MatriceMorse<R> * buildInterpolationMatrixT<FESpaceS,FESpace2>(const FESpaceS & Uh,const FESpace2 & Vh,void *data){
+
+     return funcBuildInterpolationMatrixT2(Uh,Vh,data);
+}
+
+template< >
+MatriceMorse<R> * buildInterpolationMatrixT<FESpace2,FESpaceL>(const FESpace2 & Uh,const FESpaceL & Vh,void *data)
+{
+    return funcBuildInterpolationMatrix2T(Uh,Vh,data);
+}
+
+template< >
+MatriceMorse<R> * buildInterpolationMatrixT<FESpace2,FESpaceS>(const FESpace2 & Uh,const FESpaceS & Vh,void *data){
+
+     return funcBuildInterpolationMatrix2T(Uh,Vh,data);
+}
+
+template< >
+MatriceMorse<R> * buildInterpolationMatrixT<FESpace2,FESpace3>(const FESpace2 & Uh,const FESpace3 & Vh,void *data){
 
      return funcBuildInterpolationMatrix2T(Uh,Vh,data);
 }
@@ -1496,6 +1572,16 @@ MatriceMorse<R> *  buildInterpolationMatrixT1<FESpace>(const FESpace & Uh,const 
 
 
 
+
+// generic 2D mesh (mesh2): interpolate(Uh2, xx, yy) is in lgmesh2bamg.cpp (buildInterpolationMatrix2d1); this
+// instance is only needed to compile SetMatrixInterpolationT1 with rows on a mesh2 (interpolate(Uh2, VhL), ...),
+// which never takes the branch of the points
+template<>
+MatriceMorse<R> *  buildInterpolationMatrixT1<FESpace2>(const FESpace2 & Uh,const KN_<double> & xx,const KN_<double> & yy ,const KN_<double> & zz,int *data)
+{
+  ffassert(0);
+  return 0;
+}
 
 AnyType SetMatrixInterpolation1(Stack stack,Expression emat,Expression einter,int init)
 {
@@ -1681,6 +1767,22 @@ AnyType SetMatrixInterpolation2S(Stack stack,Expression emat,Expression einter)
 template<int init>
 AnyType SetMatrixInterpolation23(Stack stack,Expression emat,Expression einter)
 { return SetMatrixInterpolationT1<pfes,FESpace,pfes3,FESpace3>(stack,emat,einter,init);}
+// generic 2D mesh (mesh2) with meshL, meshS, mesh3
+template<class pfesT1,class FESpaceT1,class pfesT2,class FESpaceT2,int init>
+AnyType SetMatrixInterpolationM2(Stack stack,Expression emat,Expression einter)
+{ return SetMatrixInterpolationT1<pfesT1,FESpaceT1,pfesT2,FESpaceT2>(stack,emat,einter,init);}
+// interpolate(Uh, Vh) between a fespace on a mesh2 and a fespace on a meshL, meshS or mesh3
+template<class pfesT1,class FESpaceT1,class pfesT2,class FESpaceT2>
+void AddInterpolateMesh2Mixed()
+{
+  typedef MatrixInterpolation<pfesT1,pfesT2> MI;
+  typedef const typename MI::Op * POp;
+  Dcl_Type<POp>();
+  Add<const MatrixInterpolation<pfes,pfes>::Op *>("<-","(", new MI);
+  Global.Add("interpolate","(",new MI);
+  TheOperators->Add("=", new OneOperator2_<Matrice_Creuse<R>*,Matrice_Creuse<R>*,POp,E_F_StackF0F0>(SetMatrixInterpolationM2<pfesT1,FESpaceT1,pfesT2,FESpaceT2,1>));
+  TheOperators->Add("<-",new OneOperator2_<Matrice_Creuse<R>*,Matrice_Creuse<R>*,POp,E_F_StackF0F0>(SetMatrixInterpolationM2<pfesT1,FESpaceT1,pfesT2,FESpaceT2,0>));
+}
 
 template<class RA,class RB,class RAB,int init>
 AnyType ProdMat(Stack stack,Expression emat,Expression prodmat)
@@ -3925,23 +4027,27 @@ void  init_lgmat()
     Dcl_Type<const  RestrictArray<pfes3>::Op *>();
     Dcl_Type<const  RestrictArray<pfesS>::Op *>();
     Dcl_Type<const  RestrictArray<pfesL>::Op *>();
+    Dcl_Type<const  RestrictArray<pfes2d>::Op *>();
 
   Global.Add("restrict","(",new RestrictArray<pfes>);// FH Jan 2014
   Global.Add("restrict","(",new RestrictArray<pfes3>);// FH Jan 2014
   Global.Add("restrict","(",new RestrictArray<pfesS>);// PHT Apr 2019
   Global.Add("restrict","(",new RestrictArray<pfesL>);
+  Global.Add("restrict","(",new RestrictArray<pfes2d>);    // generic 2D mesh (mesh2)
 
   TheOperators->Add("=",
                       new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfes>::Op*,E_F_StackF0F0>(SetRestrict<pfes,1>),
                       new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfes3>::Op*,E_F_StackF0F0>(SetRestrict<pfes3,1>),
                       new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfesS>::Op*,E_F_StackF0F0>(SetRestrict<pfesS,1>),
-                      new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfesL>::Op*,E_F_StackF0F0>(SetRestrict<pfesL,1>)
+                      new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfesL>::Op*,E_F_StackF0F0>(SetRestrict<pfesL,1>),
+                      new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfes2d>::Op*,E_F_StackF0F0>(SetRestrict<pfes2d,1>)
                       );
     TheOperators->Add("<-",
                       new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfes>::Op*,E_F_StackF0F0>(SetRestrict<pfes,0>),
                       new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfes3>::Op*,E_F_StackF0F0>(SetRestrict<pfes3,0>),
                       new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfesS>::Op*,E_F_StackF0F0>(SetRestrict<pfesS,0>),
-                      new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfesL>::Op*,E_F_StackF0F0>(SetRestrict<pfesL,0>)
+                      new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfesL>::Op*,E_F_StackF0F0>(SetRestrict<pfesL,0>),
+                      new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfes2d>::Op*,E_F_StackF0F0>(SetRestrict<pfes2d,0>)
                       );
 
 
@@ -3965,6 +4071,13 @@ void  init_lgmat()
   Global.Add("interpolate","(",new MatrixInterpolation<pfes,pfesS>);
   Global.Add("interpolate","(",new MatrixInterpolation<pfes,pfes3>);
     
+  // generic 2D mesh (mesh2) with meshL, meshS, mesh3 (mesh2 / mesh2 and mesh2 / mesh: lgmesh2bamg.cpp)
+  AddInterpolateMesh2Mixed<pfesL,FESpaceL,pfes2d,FESpace2>();
+  AddInterpolateMesh2Mixed<pfesS,FESpaceS,pfes2d,FESpace2>();
+  AddInterpolateMesh2Mixed<pfes2d,FESpace2,pfesL,FESpaceL>();
+  AddInterpolateMesh2Mixed<pfes2d,FESpace2,pfesS,FESpaceS>();
+  AddInterpolateMesh2Mixed<pfes2d,FESpace2,pfes3,FESpace3>();
+
   Global.Add("interplotematrix","(",new  OneOperatorCode<PrintErrorCompileIM>);
   zzzfff->Add("mapmatrix",atype<map< pair<int,int>, double> *>());
   zzzfff->Add("Cmapmatrix",atype<map< pair<int,int>, Complex> *>()); // a voir

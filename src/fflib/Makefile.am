@@ -29,7 +29,7 @@ noinst_LIBRARIES=libff.a
 libff_a_SOURCES2=  UMFPack_Solver.cpp \
 	AFunction.cpp AFunction2.cpp \
 	array_long.cpp array_real.cpp array_complex.cpp \
-	lex.cpp lgmesh.cpp lgmesh3.cpp \
+	lex.cpp lgmesh.cpp lgmesh3.cpp lgmesh2bamg.cpp lgmesh2tools.cpp \
 	CodeAlloc.cpp lgmat.cpp global.cpp \
 	../femlib/Drawing.cpp ../femlib/gibbs.cpp \
 	../femlib/CheckPtr.cpp ../femlib/fem.cpp \

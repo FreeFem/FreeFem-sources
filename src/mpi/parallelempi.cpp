@@ -160,6 +160,51 @@ template<> struct MPI_TAG<const Mesh* > { static const int TAG=1000; };
 template<> struct MPI_TAG<const Mesh3* > { static const int TAG=1010; };
 template<> struct MPI_TAG<const MeshS* > { static const int TAG=1040; };
 template<> struct MPI_TAG<const MeshL* > { static const int TAG=1050; };
+template<> struct MPI_TAG<Mesh2* > { static const int TAG=1060; };        // generic 2D mesh (mesh2)
+template<> struct MPI_TAG<const Mesh2* > { static const int TAG=1060; };
+
+// generic 2D mesh (mesh2): rebuilt from the serialization of GenericMesh (GenericMesh::serialize),
+// through the constructor of Mesh2 which builds the adjacency, the boundary links and the search tree
+static Fem2D::Mesh2 *Mesh2FromSerialize (const Serialize &serialized) {
+  typedef Fem2D::Mesh2 Mesh2;
+  const int nve = Mesh2::Element::nv, nvbe = Mesh2::BorderElement::nv, d = Mesh2::Rd::d;
+  int havebordermesh, dd, nnve, nnvbe, nt, nv, nbe;
+  long long l = 0;
+  size_t pp = 0;
+  serialized.get(pp, l);
+  serialized.get(pp, dd);
+  serialized.get(pp, havebordermesh);
+  serialized.get(pp, nnve);
+  serialized.get(pp, nnvbe);
+  serialized.get(pp, nt);
+  serialized.get(pp, nv);
+  serialized.get(pp, nbe);
+  ffassert(d == dd && nve == nnve && nvbe == nnvbe && !havebordermesh);
+  Mesh2::Vertex *v = new Mesh2::Vertex[nv];
+  Mesh2::Element *t = new Mesh2::Element[nt];
+  Mesh2::BorderElement *b = new Mesh2::BorderElement[nbe];
+  for (int i = 0; i < nv; ++i) {
+    for (int j = 0; j < d; ++j)
+      serialized.get(pp, v[i][j]);
+    serialized.get(pp, v[i].lab);
+  }
+  for (int i = 0; i < nt; ++i) {
+    int ii[3], lab;
+    for (int j = 0; j < nve; ++j)
+      serialized.get(pp, ii[j]);
+    serialized.get(pp, lab);
+    t[i].set(v, ii, lab);
+  }
+  for (int i = 0; i < nbe; ++i) {
+    int ii[2], lab;
+    for (int j = 0; j < nvbe; ++j)
+      serialized.get(pp, ii[j]);
+    serialized.get(pp, lab);
+    b[i].set(v, ii, lab);
+  }
+  ffassert(pp == serialized.size());
+  return new Mesh2(nv, nt, nbe, v, t, b);
+}
 
 template<> struct MPI_TAG<Matrice_Creuse<double> *> { static const int TAG=1020; };
 template<> struct MPI_TAG<Matrice_Creuse<Complex> *> { static const int TAG=1030; };
@@ -542,6 +587,33 @@ struct MPIrank {
       return *this;
   }
 
+  // generic 2D mesh (mesh2)
+  const MPIrank & Bcast (Fem2D::Mesh2 const *&a) const {
+      if(verbosity>100)
+          cout << " MPI Bcast (const mesh2 *) " << a << endl;
+      Serialize *buf = nullptr;
+      long nbsize = 0;
+      if (who == lmpirank) {
+          buf = new Serialize((*a).serialize());
+          nbsize = buf->size();
+      }
+      WBcast(&nbsize, 1, who, comm);
+      if (who != lmpirank)
+          buf = new Serialize(nbsize, Fem2D::GenericMesh_magicmesh);
+      assert(nbsize);
+      if (verbosity > 200)
+          cout << " size to bcast : " << nbsize << " mpirank : " << mpirank << endl;
+
+      WBcast((char *)(*buf), nbsize, who, comm);
+
+      if (who != lmpirank) {
+          if (a) (*a).decrement();
+          a = Mesh2FromSerialize(*buf);
+      }
+      delete buf;
+      return *this;
+  }
+
     
   template<class R>
   const MPIrank & Bcast(Matrice_Creuse<R> &a) const {
@@ -586,10 +658,12 @@ struct MPIrank {
   long Send (Fem2D::Mesh3 const *a) const;
   long Send (Fem2D::MeshS const *a) const;
   long Send (Fem2D::MeshL const *a) const;
+  long Send (Fem2D::Mesh2 const *a) const;
   long Recv (Fem2D::Mesh const *&a) const;
   long Recv (Fem2D::Mesh3 const *&a) const;
   long Recv (Fem2D::MeshS const *&a) const;
   long Recv (Fem2D::MeshL const *&a) const;
+  long Recv (Fem2D::Mesh2 const *&a) const;
 
   operator int () const { return who; }
 };
@@ -680,6 +754,11 @@ void DeSerialize (Serialize *sTh, const Fem2D::MeshL **ppTh) {
   Fem2D::MeshL *pTh = new Fem2D::MeshL(*sTh);
   pTh->BuildGTree();
   *ppTh = pTh;
+}
+
+void DeSerialize (Serialize *sTh, const Fem2D::Mesh2 **ppTh) {
+  if (*ppTh) (**ppTh).decrement();
+  *ppTh = Mesh2FromSerialize(*sTh);
 }
 
 template<class R>
@@ -987,6 +1066,29 @@ long MPIrank::Send (const Fem2D::MeshL *  a) const {
     WSend((char*)NULL, 0, who, MPI_TAG<Fem2D::MeshL*>::TAG, comm, rq);
   }
   return MPI_SUCCESS;
+}
+
+long MPIrank::Send (const Fem2D::Mesh2 *  a) const {
+  if(verbosity>100)
+    cout << " MPI << (mesh2 *) " << a << endl;
+  if (a) {
+    SendWMeshd<Mesh2> *rwm= new SendWMeshd<Mesh2>(this,&a);
+    if( rwm->DoSR() ) delete rwm;
+  }
+  else {
+    WSend((char*)NULL, 0, who, MPI_TAG<Fem2D::Mesh2*>::TAG, comm, rq);
+  }
+  return MPI_SUCCESS;
+}
+
+long MPIrank::Recv(const Fem2D::Mesh2 *& a) const  {
+    if(verbosity>100)
+      cout << " MPI >> (mesh2 *) &" << a << " " << &a << endl;
+    RevcWMeshd<Mesh2> *rwm= new RevcWMeshd<Mesh2>(this,&a);
+    if( rwm->DoSR() ) delete rwm;
+    if((rq==nullptr || rq == Syncro_block))
+      ffassert( a );
+    return MPI_SUCCESS;
 }
 
 // new version asyncrone ...  Now 2010 ...
@@ -2764,6 +2866,7 @@ void f_init_lgparallele()
 		      new OneBinaryOperator<Op_Readmpi<const Mesh3 *> > ,
               new OneBinaryOperator<Op_Readmpi<const MeshS *> > ,
               new OneBinaryOperator<Op_Readmpi<const MeshL *> > ,
+              new OneBinaryOperator<Op_Readmpi<const Mesh2 *> > ,
               new OneBinaryOperator<Op_Readmpi<Matrice_Creuse<R> > > ,
 		      new OneBinaryOperator<Op_Readmpi<Matrice_Creuse<Complex> > >
 		      );
@@ -2784,6 +2887,7 @@ void f_init_lgparallele()
 		       new OneBinaryOperator<Op_Writempi<const Mesh3 *> > ,
                new OneBinaryOperator<Op_Writempi<const MeshS *> > ,
                new OneBinaryOperator<Op_Writempi<const MeshL *> > ,
+               new OneBinaryOperator<Op_Writempi<const Mesh2 *> > ,
 		       new OneBinaryOperator<Op_Writempi<Matrice_Creuse<R> * > > ,
 		       new OneBinaryOperator<Op_Writempi<Matrice_Creuse<Complex>* > >
 
@@ -2813,6 +2917,7 @@ void f_init_lgparallele()
      Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<const Mesh3 *> >);
      Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<const MeshS *> >);
      Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<const MeshL *> >);
+     Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<const Mesh2 *> >);
      Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<Matrice_Creuse<R> *> >);
      Global.Add("Send","(", new OneBinaryOperator<Op_Sendmpi<Matrice_Creuse<Complex> *> >);
 
@@ -2838,6 +2943,7 @@ void f_init_lgparallele()
      Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<const Mesh3 *> >);
      Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<const MeshS *> >);
      Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<const MeshL *> >);
+     Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<const Mesh2 *> >);
      Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<Matrice_Creuse<R> *> >);
      Global.Add("Isend","(", new OneBinaryOperator<Op_ISendmpi<Matrice_Creuse<Complex> *> >);
 
@@ -2854,6 +2960,7 @@ void f_init_lgparallele()
       Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<const Mesh3 *> >);
       Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<const MeshS *> >);
       Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<const MeshL *> >);
+      Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<const Mesh2 *> >);
       Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<Matrice_Creuse<R> > >);
       Global.Add("Recv","(", new OneBinaryOperator<Op_Recvmpi<Matrice_Creuse<Complex> > >);
 
@@ -2870,6 +2977,7 @@ void f_init_lgparallele()
       Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<const Mesh3 *> >);
       Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<const MeshS *> >);
       Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<const MeshL *> >);
+      Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<const Mesh2 *> >);
       Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<Matrice_Creuse<R> > >);
       Global.Add("Irecv","(", new OneBinaryOperator<Op_IRecvmpi<Matrice_Creuse<Complex> > >);
 
@@ -2889,6 +2997,7 @@ void f_init_lgparallele()
       Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<const Mesh3 *> >);
       Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<const MeshS *> >);
       Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<const MeshL *> >);
+      Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<const Mesh2 *> >);
       Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<Matrice_Creuse<R> > >);
       Global.Add("broadcast","(",new OneBinaryOperator<Op_Bcastmpi<Matrice_Creuse<Complex> > >);
 

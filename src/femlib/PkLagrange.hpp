@@ -329,7 +329,7 @@ public:
             }
         if(whatd & (Fop_D1|Fop_D2))
           {
-            bool d2= Fop_D2 && k>1;//  calcul de
+            bool d2= (whatd & Fop_D2) && k>1;// second derivatives only when asked
             const unsigned int fop[3]={Fop_dx,Fop_dy,Fop_dz};
             const  int op[3]={op_dx,op_dy,op_dz};
               const  int dop[9]={op_dxx,op_dxy,op_dxz, op_dyx,op_dyy,op_dyz, op_dzx,op_dzy,op_dzz};
@@ -337,7 +337,7 @@ public:
             Rd Dl[dHat+1];
             Rd DDl[dHat+1][d];
             K.Gradlambda(Dl);
-            KN<Rd> df(this->NbDoF),ddf(this->NbDoF*d);
+            KN<Rd> df(this->NbDoF),ddf(this->NbDoF*3);    // indexed by dof*3+l below (was NbDoF*d: overrun when d = 2)
             
             for( int dof = 0,m=0; dof < this->NbDoF; ++dof)
                 {
@@ -424,7 +424,14 @@ public:
         for(int i=0; i<this->NbDoF;++i)
           f0[i] =0.;
         if (whatd & Fop_D0) {
-            if(k==1) // edge
+            if(k==1 && d==2 && dHat==2) // edge, generic 2D mesh
+            {   // as the old 2D P0edge (TypeOfFE_ConsEdge): every edge i with l[i] <= the two other l
+                // (a point on two edges, a vertex, takes the two edges)
+                f0[0] =  double(l[0] <= min(l[1],l[2]) );
+                f0[1] =  double(l[1] <= min(l[0],l[2]) );
+                f0[2] =  double(l[2] <= min(l[0],l[1]) );
+            }
+            else if(k==1) // edge
             {   // close edge ie = arg max_e l[e0]+l[e1]  (l[e0]+l[e1] = 1 on edge e)
                 int ie = 0;
                 double lm = -2;

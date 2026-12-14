@@ -327,8 +327,10 @@ public:
   Expression mapt[3],mapu[3];
   vector<Expression> what;
   vector<int> whatis; // 0 -> long , 1 -> array ???
-  CDomainOfIntegration( const basicAC_F0 & args,typeofkind b=int2d,int ddim=2,int ddHat=0) // 3d
-    :kind(b),d(ddim),dHat(ddHat==0 ? d : ddHat), Th(nullptr), what(args.size()-1),whatis(args.size()-1)
+  // the mesh is a generic 2D mesh (mesh2): d = 2 and dHat = 2 as for the old 2D mesh, so an explicit flag is needed
+  bool mesh2 = false;
+  CDomainOfIntegration( const basicAC_F0 & args,typeofkind b=int2d,int ddim=2,int ddHat=0,bool onmesh2=false) // 3d
+    :kind(b),d(ddim),dHat(ddHat==0 ? d : ddHat), Th(nullptr), what(args.size()-1),whatis(args.size()-1), mesh2(onmesh2)
 
   {
       
@@ -337,7 +339,9 @@ public:
     mapt[0]=mapt[1]=mapt[2]=nullptr; // no map of intergration points for test function
     mapu[0]=mapu[1]=mapu[2]=nullptr; // no map of intergration points for unknows function
     args.SetNameParam(n_name_param,name_param,nargs);
-    if(d==2) // 2d
+    if(d==2 && mesh2) // generic 2D mesh
+      Th=CastTo<pmesh2>(args[0]);
+    else if(d==2) // 2d
       Th=CastTo<pmesh>(args[0]);
     else if(d==3 && dHat==3){
         Th=CastTo<pmesh3>(args[0]);}
@@ -440,6 +444,40 @@ public:
   static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmeshL>(), true);} // all type
 };
 
+// generic 2D mesh (mesh2): int2d(Th2), int1d(Th2), intalledges(Th2)
+class CDomainOfIntegration2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegration2d( const basicAC_F0 & args) :CDomainOfIntegration(args,int2d,2,2,true) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,int2d,2,2,true);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
+};
+
+class CDomainOfIntegrationBorder2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegrationBorder2d( const basicAC_F0 & args) :CDomainOfIntegration(args,int1d,2,2,true) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,int1d,2,2,true);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
+};
+
+class CDomainOfIntegrationAllEdges2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegrationAllEdges2d( const basicAC_F0 & args) :CDomainOfIntegration(args,intalledges,2,2,true) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intalledges,2,2,true);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
+};
+
+// problem.cpp has the instances AssembleVarForm / AssembleBC <MeshL,FESpaceL,FESpace2> and <MeshL,FESpace2,FESpaceL>
+// (matrix = varf(UhL, Uh2) with the integrals on a meshL): switch on their registration in lgfem.cpp
+#define FF_MESH2_MESHL_ASSEMBLY 1
+
+// intallVFedges(Th2): as for the old 2D mesh, the assembly functions refuse it ("a faire")
+class CDomainOfIntegrationVFEdges2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegrationVFEdges2d( const basicAC_F0 & args) :CDomainOfIntegration(args,intallVFedges,2,2,true) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intallVFedges,2,2,true);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
+};
+
 // 3D surface
 
 class CDomainOfIntegrationS: public CDomainOfIntegration {
@@ -509,6 +547,7 @@ class Problem  : public Polymorphic {
   int Nitem,Mitem;
   const int dim;
 public:
+  static const int DIM_MESH2 = 10; // solve problem on a mesh2 (generic 2D mesh)
  template<class FESpace>
   struct Data {
     typedef typename FESpace::Mesh Mesh;
@@ -582,6 +621,7 @@ public:
   Data<FESpace3> * dataptr3 (Stack stack) const {return   (Data<FESpace3> *) (void *) (((char *) stack)+offset);}
   Data<FESpaceS> * dataptrS (Stack stack) const {return   (Data<FESpaceS> *) (void *) (((char *) stack)+offset);}
   Data<FESpaceL> * dataptrL (Stack stack) const {return   (Data<FESpaceL> *) (void *) (((char *) stack)+offset);}
+  Data<FESpace2> * dataptr2d (Stack stack) const {return   (Data<FESpace2> *) (void *) (((char *) stack)+offset);}
 
   DataComposite *dataptrCompo(Stack stack) const {return  (DataComposite *) (void *) (((char *) stack)+offset);}
     
@@ -594,6 +634,7 @@ public:
       dataptrS(stack)->init();
       else if(dim==5)
       dataptrL(stack)->init();
+      else if(dim==DIM_MESH2) dataptr2d(stack)->init();
       else if(dim==6) dataptrCompo(stack)->init(); // allocation pour que les offset soit correct
   }
   void destroy(Stack stack)  const  {
@@ -601,6 +642,7 @@ public:
       else if(dim==3) dataptr3(stack)->destroy();
       else if(dim==4) dataptrS(stack)->destroy();
       else if(dim==5) dataptrL(stack)->destroy();
+      else if(dim==DIM_MESH2) dataptr2d(stack)->destroy();
       else if(dim==6) dataptrCompo(stack)->destroy(); // allocation pour que les offset soit correct
   }
 
@@ -1341,6 +1383,14 @@ template<class R>   void  Element_Op(MatriceElementairePleine<R,FESpaceS> & mat,
                                      int ie,int label, void *stack,R3 *B);
 template<class R>   void  Element_Op(MatriceElementaireSymetrique<R,FESpaceS> & mat,const FElementS & Ku,double * p,int ie,int label,
                                     void * stack,R3 *B);
+// generic 2D mesh (mesh2)
+template<class R>   void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> * B,const  FormLinear * const l, int * mpirankandsize = nullptr);
+template<class R>   void  Element_rhs(const FElement2 & Kv,int ie,int label,const LOperaD &Op,double * p,void * stack,KN_<R> & B,bool all,int optim);
+template<class R>   void  Element_rhs(const FElement2 & Kv,const LOperaD &Op,double * p,void * stack,KN_<R> & B,int optim);
+template<class R>   void  Element_Op(MatriceElementairePleine<R,FESpace2> & mat,const FElement2 & Ku,const FElement2 & Kv,double * p,
+                                     int ie,int label, void *stack,R2 *B);
+template<class R>   void  Element_Op(MatriceElementaireSymetrique<R,FESpace2> & mat,const FElement2 & Ku,double * p,int ie,int label,
+                                    void * stack,R2 *B);
 
 // 3d curve case
 template<class R>   void AssembleLinearForm(Stack stack,const MeshL & Th,const FESpaceL & Vh,KN_<R> * B,const  FormLinear * const l, int * mpirankandsize = nullptr);

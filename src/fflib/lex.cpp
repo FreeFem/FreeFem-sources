@@ -608,9 +608,10 @@ int mylex::scan(int lvl)
             // FESPACE, FESPACE1, FESPACE3 defined at [[file:../lglib/lg.ypp::FESPACE]]
             // Morice (june :: 2022)- Added VGFESPACE : Vector generic FESpace             -->  pvectgenericfes
             //                      - Added GFESPACE  : generic FESpace  ( A enlever ???)  -->  pgenericfes
-            int feid3[8]  = { ID,FESPACE1,FESPACE,FESPACE3,FESPACES,FESPACEL,VGFESPACE,GFESPACE};
+            int feid3[9]  = { ID,FESPACE1,FESPACE,FESPACE3,FESPACES,FESPACEL,VGFESPACE,GFESPACE,
+                              FESPACE2D}; // 8: fespace on a mesh2 (generic 2D mesh)
 
-            ffassert ( ft >= 0 && ft <= 7 );
+            ffassert ( ft >= 0 && ft <= 8 );
             ret =  feid3[ft];
             plglval->str = newcopy(buf);
         }

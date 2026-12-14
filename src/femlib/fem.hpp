@@ -633,6 +633,7 @@ namespace Fem2D {
                      const KN_<R> & U, const KN_<R> &V, R &dt);
   int  WalkInTriangle(const Mesh & Th,int it, double *lambda,
                       R u, R v, R &dt);
+  int  WalkInTriangle(const R2 *Q, R area, double *lambda, R u, R v, R &dt);    // given the 3 vertices and the area
 
   int Walk(const Mesh &Th, int &it, R *l,
            const KN_<R> &U, const KN_<R> &V, R dt);
