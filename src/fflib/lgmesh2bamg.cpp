@@ -928,34 +928,16 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
 }
 
 // =====================================================================================================
-//  Block 4: interpolate(Vh2, Wh2, ...): interpolation matrix between two fespaces, on mesh2 / mesh2,
-//  mesh2 / mesh, mesh / mesh2, and interpolate(Vh2, xx, yy)
+//  Block 4: interpolate(Vh, Wh, ...): interpolation matrix between two fespaces on 2D meshes,
+//  and interpolate(Vh, xx, yy)
 //  (kernel: src/fflib/lgmat.cpp: instances of MatrixInterpolation<pfes2d,...> and of
 //   buildInterpolationMatrixT; the three builders below are one template on the two sides)
 // =====================================================================================================
 typedef double R;
 
-// the two interfaces of the finite element spaces (old 2D FESpace and GFESpace<Mesh2>) for the builder
+// the interface of the finite element spaces (GFESpace<Mesh2>) for the builder
 namespace {
   // row side: the interpolation operator of the element K of Uh:  dof_i = sum coef * f_comp(P_p)
-  struct RowSideOld {
-    typedef FESpace FESpaceT;
-    typedef Fem2D::FElement FElementT;
-    const FESpace &Uh;
-    FElementT Uh0;
-    FElementT::aIPJ ipjU;
-    FElementT::aR2 PtHatU;
-    KN< R > AipjU;
-    int np, ncoef;
-    RowSideOld(const FESpace &U) : Uh(U), Uh0(U[0]), ipjU(Uh0.Pi_h_ipj( )), PtHatU(Uh0.Pi_h_R2( )), AipjU(ipjU.N( )),
-                                   np(PtHatU.N( )), ncoef(ipjU.N( )) {}
-    void set(const FElementT &KU) { KU.Pi_h(AipjU); }
-    R2 P(int p) const { return PtHatU[p]; }
-    int dofe(int i) const { return ipjU[i].i; }
-    int comp(int i) const { return ipjU[i].j; }
-    int p(int i) const { return ipjU[i].p; }
-    R coef(int i) const { return AipjU[i]; }
-  };
   struct RowSideNew {
     typedef FESpace2 FESpaceT;
     typedef FElement2 FElementT;
@@ -970,22 +952,12 @@ namespace {
     R coef(int i) const { return ipmat.coef[i]; }
   };
   // column side: the basis functions of the element of Vh
-  inline void BasisFunctions(const FESpace &Vh, int op, int it, const R2 &PHat, KNMK_< R > &fb) {
-    bool whatd[last_operatortype];
-    for (int i = 0; i < last_operatortype; i++) whatd[i] = false;
-    whatd[op] = true;
-    Vh[0].tfe->FB(whatd, Vh.Th, Vh.Th[it], PHat, fb);
-  }
   inline void BasisFunctions(const FESpace2 &Vh, int op, int it, const R2 &PHat, KNMK_< R > &fb) {
     What_d whatd = 1 << op;
     Vh[0].tfe->FB(whatd, Vh.Th, Vh.Th[it], PHat, fb);
   }
   template< class FESpaceT >
   struct RowSide {};
-  template<>
-  struct RowSide< FESpace > {
-    typedef RowSideOld type;
-  };
   template<>
   struct RowSide< FESpace2 > {
     typedef RowSideNew type;
@@ -1292,8 +1264,6 @@ static void Load_Init( ) {
   if (verbosity > 1 && mpirank == 0) cout << " load: Mesh2_tools_bamg (adaptmesh, interpolate on mesh2)" << endl;
   Global.Add("adaptmesh", "(", new OneOperatorCode< Adaptation2d >);
   AddInterpolate2d< pfes2d, FESpace2, pfes2d, FESpace2 >(true);
-  AddInterpolate2d< pfes2d, FESpace2, pfes, FESpace >(false);
-  AddInterpolate2d< pfes, FESpace, pfes2d, FESpace2 >(false);
 }
 
 // called by the kernel initialisation (lgfem.cpp)

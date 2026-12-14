@@ -12,10 +12,7 @@ macro(ff_define_libff_library)
   # Remove spurious cpp files from LIBFF_SRC
   list(REMOVE_ITEM LIBFF_SRC ${CMAKE_SOURCE_DIR}/src/bamglib/Meshgibbs.cpp
                              ${CMAKE_SOURCE_DIR}/src/femlib/ConjuguedGradrientNL.cpp
-                             ${CMAKE_SOURCE_DIR}/src/femlib/FESpace-v0.cpp
-                             ${CMAKE_SOURCE_DIR}/src/femlib/glutdraw.cpp
                              ${CMAKE_SOURCE_DIR}/src/femlib/InvIntFunc.cpp
-                             ${CMAKE_SOURCE_DIR}/src/femlib/mortar.cpp
                              ${CMAKE_SOURCE_DIR}/src/femlib/Pkorder.cpp
                              ${CMAKE_SOURCE_DIR}/src/femlib/P3korder.cpp
                              ${CMAKE_SOURCE_DIR}/src/fflib/ffapi.cpp

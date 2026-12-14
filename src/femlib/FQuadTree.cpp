@@ -491,7 +491,6 @@ void  FQuadTree::Add( Vertex & w)
 
 FQuadTree::FQuadTree(Vertex * v,R2 Pmin,R2 Pmax,long nbv)
   :
-  th(0),
   lenStorageQuadTreeBox(Max(abs(nbv),1000L)),
   NbQuadTreeBox(0),
   NbVertices(0),
@@ -511,56 +510,8 @@ FQuadTree::FQuadTree(Vertex * v,R2 Pmin,R2 Pmax,long nbv)
 #endif
 }
 
-FQuadTree::FQuadTree(const Mesh * t,R2 Pmin,R2 Pmax,long nbv) :
- lenStorageQuadTreeBox(t->nv/8+100),
-  th(t),
-  NbQuadTreeBoxSearch(0),
-  NbVerticesSearch(0),
-  NbQuadTreeBox(0),
-  NbVertices(0),
-  cMin(Pmin-(Pmax-Pmin)/2),
-  cMax(Pmax+(Pmax-Pmin)/2),
-  coef( MaxISize/Norme_infty(cMax-cMin))
-
-{
-  if (nbv == -1) nbv = t->nv;
-  sb =new StorageQuadTreeBox(lenStorageQuadTreeBox);
-  root=NewQuadTreeBox();
-  if (t)
-  for (long i=0;i<nbv;i++)
-    Add(t->vertices[i]);
-#ifdef DRAWING1
-  Draw();
-#endif
-}
-
-FQuadTree::FQuadTree(const Mesh* t,long tnv,R2 Pmin,R2 Pmax,long nbv) :
- lenStorageQuadTreeBox(tnv/8+100),
-  th(t),
-  NbQuadTreeBoxSearch(0),
-  NbVerticesSearch(0),
-  NbQuadTreeBox(0),
-  NbVertices(0),
-  cMin(Pmin-(Pmax-Pmin)/2),
-  cMax(Pmax+(Pmax-Pmin)/2),
-  coef( MaxISize/Norme_infty(cMax-cMin))
-
-{
-  if (nbv == -1) nbv = tnv;
-  sb =new StorageQuadTreeBox(lenStorageQuadTreeBox);
-  root=NewQuadTreeBox();
-  if (t)
-  for (long i=0;i<nbv;i++)
-    Add(t->vertices[i]);
-#ifdef DRAWING1
-  Draw();
-#endif
-}
-
-
 FQuadTree::FQuadTree() :
   lenStorageQuadTreeBox(100),
-  th(0),
   NbQuadTreeBoxSearch(0),
   NbVerticesSearch(0),
   NbQuadTreeBox(0),
@@ -1046,31 +997,7 @@ void  FQuadTree::Add( Vertex & w)
   NbVertices++;
 }
 
-FQuadTree::FQuadTree(Mesh * t,R2 Pmin,R2 Pmax,long nbv) :
-  th(t),
-  lenStorageQuadTreeBox(t->nv/8+100),
-  NbQuadTreeBox(0),
-  NbVertices(0),
-  NbQuadTreeBoxSearch(0),
-  NbVerticesSearch(0),
-  cMin(Pmin-(Pmax-Pmin)/2),
-  cMax(Pmax+(Pmax-Pmin)/2),
-  coef( MaxISize/Norme_infty(cMax-cMin))
-
-{
-  if (nbv == -1) nbv = t->nv;
-  sb =new StorageQuadTreeBox(lenStorageQuadTreeBox);
-  root=NewQuadTreeBox();
-  if (t)
-  for (long i=0;i<nbv;i++)
-    Add(t->vertices[i]);
-#ifdef DRAWING1
-  Draw();
-#endif
-}
-
 FQuadTree::FQuadTree() :
-  th(0),
   lenStorageQuadTreeBox(100),
   NbQuadTreeBox(0),
   NbVertices(0),

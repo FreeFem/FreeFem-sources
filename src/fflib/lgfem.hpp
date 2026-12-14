@@ -41,7 +41,6 @@ void init_lgmat( );    // initialisation for sparse mat functionnallity
 
 class generic_v_fes;       // J. Morice : Added in 06/22
 class vect_generic_v_fes;  // J. Morice : Added in 06/22
-class v_fes;
 class v_fes3;
 class v_fesS;
 class v_fesL;
@@ -50,7 +49,6 @@ class v_fes2d;    // generic 2D mesh
 typedef generic_v_fes *pgenericfes;           // J. Morice : Added in 06/22
 typedef vect_generic_v_fes *pvectgenericfes;  // J. Morice : Added in 06/22
 
-typedef v_fes *pfes;
 typedef v_fes3 *pfes3;
 typedef v_fesS *pfesS;
 typedef v_fesL *pfesL;
@@ -62,21 +60,17 @@ namespace Fem2D {
   class Mesh3;
 
 }
-using Fem2D::Mesh;
 using Fem2D::Mesh2;
 using Fem2D::Mesh3;
 using Fem2D::MeshL;
 using Fem2D::MeshS;
 
-typedef const Mesh *pmesh;
 typedef const Mesh2 *pmesh2;    // generic 2D mesh (language type mesh2)
 typedef const Mesh3 *pmesh3;
 typedef const MeshS *pmeshS;
 typedef const MeshL *pmeshL;
 
-using Fem2D::FESpace;
 using Fem2D::R;
-using Fem2D::TypeOfFE;    // OLD-KERNEL: to delete with the old 2D kernel
 //  typedef double R;
 namespace {
   using namespace Fem2D;
@@ -89,173 +83,11 @@ namespace {
     return i;
   }
 
-  class lgVertex {
-   public:
-    typedef double R;
-    CountPointer< const Mesh > pTh;
-    Vertex *v;
-    void Check( ) const {
-      if (!v || !pTh) {
-        ExecError("Too bad! Unset Vertex!");
-      }
-    }
-    void init( ) {
-      v = nullptr;
-      pTh.init( );
-    }
-    lgVertex(const Mesh *Th, long kk)
-      : pTh(Th), v(&(*Th)(lgCheckIndex(Th, kk, Th ? Th->nv : 0, "Out of bound in mesh vertex Th(i)"))) {}
-    lgVertex(const Mesh *Th, Vertex *kk) : pTh(Th), v(kk) {}
-    operator int( ) const {
-      Check( );
-      return (*pTh)(v);
-    }
-    operator R2 *( ) {
-      Check( );
-      return v;
-    }
-    R x( ) const {
-      Check( );
-      return v->x;
-    }
-    R y( ) const {
-      Check( );
-      return v->y;
-    }
-    //  R z() const {Check() ; return v->z;}
-    long lab( ) const {
-      Check( );
-      return v->lab;
-    }
-    void destroy( ) { pTh.destroy( ); }
-  };
-
-  class lgElement {
-   public:
-    struct Adj {    //
-      const Mesh *pTh;
-      Triangle *k;
-      Adj(const lgElement &pp) : pTh(pp.pTh), k(pp.k) {}
-      lgElement adj(long &e) const {
-        int ee;
-        ffassert(pTh && k && e >= 0 && e < 3);
-        long kk = pTh->ElementAdj((*pTh)(k), ee = e);
-        e = ee;
-        return lgElement(pTh, kk);
-      }
-    };
-    CountPointer< const Mesh > pTh;
-    Triangle *k;
-
-    lgElement( ) : k(nullptr) {}
-    void Check( ) const {
-      if (!k || !pTh) {
-        ExecError("Unset Triangle,Sorry!");
-      }
-    }
-    void init( ) {
-      k = nullptr;
-      pTh.init( );
-    }
-    void destroy( ) { pTh.destroy( ); }
-    lgElement(const Mesh *Th, long kk)
-      : pTh(Th), k(&(*Th)[lgCheckIndex(Th, kk, Th ? Th->nt : 0, "Out of bound in mesh element Th[k]")]) {}
-    lgElement(const Mesh *Th, Triangle *kk) : pTh(Th), k(kk) {}
-    operator int( ) const {
-      Check( );
-      return (*pTh)(k);
-    }
-    lgVertex operator[](const long &i) const {
-      Check( );
-      if (i < 0 || i >= 3) ExecError("Out of bound in vertex of triangle Th[k][i]");
-      return lgVertex(pTh, &(*k)[i]);
-    }
-    long lab( ) const {
-      Check( );
-      return k ? k->lab : LONG_MIN;
-    }
-    double area( ) const {
-      Check( );
-      return k->area;
-    }
-    long n( ) const { return k ? 3 : 0; }
-    bool operator==(const lgElement &l) const { return pTh == l.pTh && k == l.k; }
-    bool operator!=(const lgElement &l) const { return pTh != l.pTh || k != l.k; }
-    bool operator<(const lgElement &l) const { return pTh == l.pTh && k < l.k; }
-    bool operator<=(const lgElement &l) const { return pTh == l.pTh && k <= l.k; }
-  };
-  // add FH  August 2009 ...
-
-  class lgBoundaryEdge {
-   public:
-    struct BE {
-      const Mesh *p;
-      BE(const Mesh *pp) : p(pp) {}
-      BE(const Mesh **pp) : p(*pp) {}
-      operator const Mesh *( ) const { return p; }
-    };
-
-    CountPointer< const Mesh > pTh;
-    BoundaryEdge *k;
-
-    lgBoundaryEdge( ) : k(nullptr) {}
-    void Check( ) const {
-      if (!k || !pTh) {
-        ExecError("Unset BoundaryEdge,Sorry!");
-      }
-    }
-    void init( ) {
-      k = nullptr;
-      pTh.init( );
-    }
-    void destroy( ) { pTh.destroy( ); }
-    lgBoundaryEdge(const Mesh *Th, long kk)
-      : pTh(Th), k(&(*Th).be(lgCheckIndex(Th, kk, Th ? Th->neb : 0, "Out of bound in boundary edge Th.be(k)"))) {}
-    lgBoundaryEdge(const Mesh *Th, BoundaryEdge *kk) : pTh(Th), k(kk) {}
-    lgBoundaryEdge(const BE &be, long kk)
-      : pTh(be.p), k(&(*be.p).be(lgCheckIndex(be.p, kk, be.p ? be.p->neb : 0, "Out of bound in boundary edge Th.be(k)"))) {}
-    lgBoundaryEdge(const BE &be, BoundaryEdge *kk) : pTh(be.p), k(kk) {}
-    operator int( ) const {
-      Check( );
-      return (*pTh)(k);
-    }
-    lgVertex operator[](const long &i) const {
-      Check( );
-      if (i < 0 || i >= 2) ExecError("Out of bound in vertex of boundary edge Th.be(k)[i]");
-      return lgVertex(pTh, &(*k)[i]);
-    }
-    long lab( ) const {
-      Check( );
-      return k ? k->lab : 0;
-    }
-    double length( ) const {
-      Check( );
-      return k->length( );
-    }
-    long n( ) const { return k ? 2 : 0; }
-    lgElement Element( ) const {
-      Check( );
-      int ee;
-      return lgElement(pTh, (*pTh).BoundaryElement((*pTh)(k), ee));
-    }
-    long EdgeElement( ) const {
-      Check( );
-      int ee;
-      (*pTh).BoundaryElement((*pTh)(k), ee);
-      return ee;
-    }
-    R2 NBoundaryElement() const {Check() ;int ee;
-          int kk=(*pTh).BoundaryElement((*pTh)(k),ee);
-          return (*pTh)[kk].n(ee);}
-
-  };
 
 }    // namespace
 
 void GetPeriodic(const int d, Expression perio, int &nbcperiodic, Expression *&periodic);
 
-bool BuildPeriodic2(int nbcperiodic, Expression *periodic, const Mesh &Th, Stack stack, int &nbdfv,
-                   KN< int > &ndfv, int &nbdfe, KN< int > &ndfe);
 
 // <<v_fes>> uses [[file:~/ff/src/femlib/RefCounter.hpp::RefCounter]]
 
@@ -276,50 +108,6 @@ class generic_v_fes : public RefCounter {
   virtual int getN()=0;             // get the number of item of the FESpace
 };
 
-// 2d
-class v_fes : public generic_v_fes{
- public:
-  typedef ::pfes pfes;
-  typedef ::FESpace FESpace;
-
-  static const int dHat = 2, d = 2;
-  const int N;
-  const pmesh *ppTh;    // adr du maillage
-  CountPointer< FESpace > pVh;
-  Stack stack;    // the stack is use whith periodique expression
-
-  int nbcperiodic;
-  Expression *periodic;
-
-  operator FESpace *( ) {
-    throwassert(dHat == 2);
-    if (!pVh || *ppTh != &pVh->Th) pVh = CountPointer< FESpace >(update( ), true);
-    return pVh;
-  }
-
-  FESpace *update( );
-
-  v_fes(int NN, const pmesh *t, Stack s, int n, Expression *p)
-    : N(NN), ppTh(t), pVh(nullptr), stack(s), nbcperiodic(n), periodic(p) {}
-  v_fes(int NN, const v_fes *f, Stack s, int n, Expression *p)
-    : N(NN), ppTh(f->ppTh), pVh(nullptr), stack(s), nbcperiodic(n), periodic(p) {}
-
-  void destroy( ) {
-    ppTh = nullptr;
-    pVh = nullptr;
-    delete this;
-  }
-  virtual ~v_fes( ) {}
-  bool buildperiodic(Stack stack, int &nbdfv, KN< int > &ndfv, int &nbdfe, KN< int > &ndfe);
-  virtual FESpace *buildupdate(int &nbdfv, KN< int > &ndfv, int &nbdfe, KN< int > &ndfe) = 0;
-  virtual FESpace *buildupdate( ) = 0;
-  
-  // Added to return the pointer to FESpace 
-  const void *getppTh(){ return ppTh; } // Morice : get the pointer on the pointer of the mesh
-  void *getpVh(){ return pVh; }         // Morice : get the pointer of FESpace
-  void *getpVh()const{ return pVh; }         // Morice : get the pointer of FESpace
-  int getN(){ return N;}                // Morice : get the number of item of the FESpace
-};
 
 // 3D volume
 class v_fes3 : public generic_v_fes {
@@ -487,40 +275,6 @@ class v_fes2d : public generic_v_fes {
   int getN(){ return N;}                // Morice : get the number of item of the FESpace
 };
 
-// 2d
-class pfes_tef : public v_fes {    // OLD-KERNEL: to delete with the old 2D kernel (fespace on a meshold)
- public:
-  const TypeOfFE *tef;
-  pfes_tef(const pmesh *t, const TypeOfFE *tt, Stack s = NullStack, int n = 0, Expression *p = nullptr)
-    : v_fes(tt->N, t, s, n, p), tef(tt) {
-    operator FESpace *( );
-  }
-  FESpace *buildupdate(int &nbdfv, KN< int > &ndfv, int &nbdfe, KN< int > &ndfe) {
-    return *ppTh ? new FESpace(**ppTh, *tef, nbdfv, (int *)ndfv, nbdfe, (int *)ndfe) : nullptr;
-  }
-  FESpace *buildupdate( ) { return *ppTh ? new FESpace(**ppTh, *tef) : nullptr; }
-};
-
-class pfes_tefk : public v_fes {    // OLD-KERNEL: to delete with the old 2D kernel (fespace on a meshold)
- public:
-  const TypeOfFE **tef;
-  const int k;
-  pfes_tefk(const pmesh *t, const TypeOfFE **tt, int kk, Stack s = NullStack, int n = 0,
-            Expression *p = nullptr)
-    : v_fes(sum(tt, &Fem2D::TypeOfFE::N, kk), t, s, n, p), tef(tt), k(kk) {
-    operator FESpace *( );
-  }
-  FESpace *buildupdate( ) {
-    // cout << "pfes_tefk upd:" << tef << " " << this <<  endl;
-    assert(tef);
-    return *ppTh ? new FESpace(**ppTh, tef, k) : nullptr;
-  }
-  virtual ~pfes_tefk( ) { delete[] tef; }
-  FESpace *buildupdate(int &nbdfv, KN< int > &ndfv, int &nbdfe, KN< int > &ndfe) {
-    assert(tef);
-    return *ppTh ? new FESpace(**ppTh, tef, k, nbdfv, ndfv, nbdfe, ndfe) : nullptr;
-  }
-};
 
 // 3D volume
 class pfes3_tef : public v_fes3 {
@@ -746,14 +500,7 @@ class vect_generic_v_fes {  //: public RefCounter{
 
     // constructor
     //vect_generic_v_fes(const E_FEarray &args, Stack s=NullStack): N( args.size() ), typeFE( args.size() ){
-    // == PAC(e) == //
-    // Morice :: attention <<pfes>> est redéfini pour cette classe.
-    //           Il faut faire appel au type de <<pfes>> associé à v_fes:
-    //                 ::pfes == typedef v_fes *pfes;
-    //
-    typedef ::pfes pfesTrue; 
-
-    aType atfs[] = {atype< ::pfes * >( ), atype< pfes3 * >( ), atype< pfesS * >( ), atype< pfesL * >( )};
+    aType atfs[] = {atype< pfes2d * >( ), atype< pfes3 * >( ), atype< pfesS * >( ), atype< pfesL * >( )};
     vect = new A[N];
     
     if(verbosity>3){
@@ -765,14 +512,7 @@ class vect_generic_v_fes {  //: public RefCounter{
     
     for( int i=0; i<args.size(); i++ ){
         //cout << "i=" << i << endl;
-        if( atype< ::pfes * >() == args[i].left( ) ){
-          //a = to< atfs[iii] >(args[i]);
-          pfesTrue * tmp = GetAny< pfesTrue *> ( args[i].eval(stack)) ;
-          vect[i] = *tmp;
-          //vect[i] = args[i].f;
-          typeFE[i] = args[i].TYPEOFID();
-        }
-        else if( atype< pfes3 * >() == args[i].left( ) ){
+        if( atype< pfes3 * >() == args[i].left( ) ){
           //a = to< atfs[iii] >(args[i]);
           pfes3 * tmp = GetAny< pfes3*> ( args[i].eval(stack)) ;
           vect[i] = *tmp;
@@ -805,7 +545,6 @@ class vect_generic_v_fes {  //: public RefCounter{
           cerr << "The aType considered for FESpace is " << atfs[1]  << "." << endl;
           cerr << "The aType considered for FESpace is " << atfs[2]  << "." << endl;
           cerr << "The aType considered for FESpace is " << atfs[3]  << "." << endl;
-          cerr << "The aType considered for FESpace is " << atype< pfes2d * >( )  << "." << endl;
           cerr << "type pgenericfes= " << atype< pgenericfes *>() << endl;
           ffassert(0);
         }
@@ -829,16 +568,7 @@ class vect_generic_v_fes {  //: public RefCounter{
     // loop over the FESpace
     for(int i=0; i<N; i++){
       int tt = typeFE[i];
-      if(tt == 2){
-        pfes pFES = dynamic_cast<pfes>( vect[i] );
-        ffassert(pFES);
-        pmesh* ppTh = (pmesh *) vect[i]->getppTh();
-        FESpace * pVh = (FESpace *) vect[i]->getpVh(); 
-        // pfes pFES = dynamic_cast<pfes>( vect[i] );
-        // cout << &pVh->Th << " "<< &mac->pVh->Th << endl;
-        if (!pVh || *ppTh != &pVh->Th) pFES->pVh = CountPointer< FESpace >(pFES->update( ), true);
-      }
-      else if(tt == 3){
+      if(tt == 3){
         pmesh3* ppTh = (pmesh3 *) vect[i]->getppTh();
         const pfes3 pFES = dynamic_cast<const pfes3>( vect[i] );
         ffassert(pFES); 
@@ -895,11 +625,7 @@ class vect_generic_v_fes {  //: public RefCounter{
     KN<int> result(N);
     for(int i=0; i< N; i++){
       int tt = typeFE[i];
-      if(tt == 2){
-        const FESpace * PUh =  (FESpace*) vect[i]->getpVh();
-        result[i] = PUh->NbOfDF;
-      }
-      else if(tt == 3){
+      if(tt == 3){
         const FESpace3 * PUh =  (FESpace3*) vect[i]->getpVh();
         result[i] =  PUh->NbOfDF;
       }
@@ -950,20 +676,6 @@ class vect_generic_v_fes {  //: public RefCounter{
   }
 };
 
-class pfes_fes : public v_fes {
- public:
-  pfes *Vh;
-  int n;
-  pfes_fes(pfes *Vhh, int nn, Stack s = NullStack, int n = 0, Expression *p = nullptr)
-    : v_fes((**Vhh).N * nn, static_cast< const v_fes * >(*Vhh), s, n, p), Vh(Vhh), n(nn) {
-    operator FESpace *( );
-  }
-  FESpace *buildupdate( ) { return new FESpace(*(FESpace *)**Vh, n); }
-  FESpace *buildupdate(int &, KN< int > &, int &, KN< int > &) {
-    InternalError(" No way to define a periodic BC in this case: tensorisation of FEspace ");
-    //  return  new FESpace(***Vh,n,nbdfv,ndfv,nbdfe,ndfe);
-  }
-};
 
 template< class K, class v_fes >
 class FEbase;    // <<FEbase>>
@@ -1154,12 +866,8 @@ class E_FEcomp : public E_F0mps {
 };
 
 // typedef double R;
-typedef pair< FEbase< double, v_fes > *, int > aFEvarR;
-typedef pair< FEbaseArray< double, v_fes > *, int > aFEArrayR;
-typedef pair< FEbase< Complex, v_fes > *, int > aFEvarC;
 
-// v_fes_t: kind of fespace (v_fes: old 2D mesh, v_fes2d: generic 2D mesh mesh2)
-template< class K, class v_fes_t = v_fes >
+template< class K, class v_fes_t >
 class interpolate_f_X_1 : public OneOperator {
  public:
   //  to interpolate f o X^{-1}
@@ -1197,20 +905,6 @@ class interpolate_f_X_1 : public OneOperator {
                   map_type[typeid(E_Array).name( )]) {}
 };
 
-inline FESpace *v_fes::update( ) {
-  assert(dHat == 2);
-  if (!*ppTh) return nullptr;
-  if (nbcperiodic) {
-    assert(periodic);
-    const Mesh &Th(**ppTh);
-    KN< int > ndfv(Th.nv);
-    KN< int > ndfe(Th.neb);
-    int nbdfv, nbdfe;
-    bool ret = buildperiodic(stack, nbdfv, ndfv, nbdfe, ndfe);
-    return ret ? buildupdate(nbdfv, ndfv, nbdfe, ndfe) : buildupdate( );
-  } else
-    return buildupdate( );
-}
 
 inline FESpace3 *v_fes3::update( ) {
   assert(dHat == 3);
@@ -1304,13 +998,7 @@ class E_F_StackF0F0opt2 : public E_F0mps {
   Expression a0, a1;
   E_F_StackF0F0opt2(func ff, Expression aa0, Expression aa1) : f(ff), a0(aa0), a1(aa1) {
 
-    const E_FEcomp< K, v_fes > *e = dynamic_cast< const E_FEcomp< K, v_fes > * >(a0);
-    if (e && e->N != 1) {
-      cerr << " err interpolation of  no scalar FE function componant (" << e->comp << " in  0.."
-           << e->N << ") <<  with scalar function \n";
-      CompileError("interpolation of  no scalar FE function componant with scalar function ");
-    }
-    // the same compile error for a component of a vector FE function on a generic 2D mesh (mesh2)
+    // compile error for a component of a vector FE function on a 2D mesh
     const E_FEcomp< K, v_fes2d > *e2 = dynamic_cast< const E_FEcomp< K, v_fes2d > * >(a0);
     if (e2 && e2->N != 1) {
       cerr << " err interpolation of  no scalar FE function componant (" << e2->comp << " in  0.."
@@ -1413,31 +1101,6 @@ class E_set_fev3 : public E_F0mps {
   AnyType operator( )(Stack) const;
   operator aType( ) const { return atype< void >( ); }
 };
-
-// 2d
-template< class K >
-class E_set_fev : public E_F0mps {
- public:
-  const int dim;
-  E_Array aa;
-  Expression ppfe;
-  bool optimize, optimizecheck;
-  vector< size_t > where_in_stack_opt;
-  Expression optiexp0, optiexpK;
-
-  E_set_fev(const E_Array *a, Expression pp, int ddim = 2);
-
-  AnyType operator( )(Stack) const;
-  AnyType Op2d(Stack) const;
-  AnyType Op3d(Stack) const;
-  AnyType OpS(Stack) const;
-
-  operator aType( ) const { return atype< void >( ); }
-};
-
-bool InCircularList(const int *p, int i, int k);
-template< class T >
-int numeroteclink(KN_< T > &ndfv);
 
 //  for ...   vectorial FE array ..
 

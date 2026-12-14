@@ -1258,26 +1258,6 @@ pmesh2 ReadMesh2(string *const &s) {
   return m;
 }
 
-// TRANSITION (until the old 2D mesh is deleted; for the tests which compare the two kernels and for the functions
-// which still build an old mesh):  mesh T = To;  T = To;  where To is an old 2D mesh (meshold): the conversion
-// (same numbering, Mesh2FromMesh of lgmesh3.cpp).  Only in an assignment: there is no implicit cast meshold -> mesh.
-AnyType pmesh2pmesh2d(Stack stack, const AnyType &a);    // lgmesh3.cpp: the conversion
-class SetMesh2FromOldMesh : public OneOperator {
- public:
-  bool init;
-  SetMesh2FromOldMesh(bool i) : OneOperator(atype< pmesh2 * >( ), atype< pmesh2 * >( ), atype< pmesh >( )), init(i) {}
-  E_F0 *code(const basicAC_F0 &args) const {
-    if (args.named_parameter && !args.named_parameter->empty( )) CompileError(" They are used Named parameter ");
-    Expression a = t[0]->CastTo(args[0]);
-    Expression b = new E_F0_Func1(pmesh2pmesh2d, t[1]->CastTo(args[1]));
-    if (init) {
-      pmesh2 *(*fi)(pmesh2 *const &, pmesh2 const &) = &set_copy_incr;
-      return new E_F_F0F0_< pmesh2 *, pmesh2 *, pmesh2, E_F0 >(fi, a, b);
-    }
-    pmesh2 *(*fe)(pmesh2 *, pmesh2) = &set_eqdestroy_incr;
-    return new E_F_F0F0< pmesh2 *, pmesh2 *, pmesh2 >(fe, a, b);
-  }
-};
 
 // savemesh(Th2, "file.xxx"): the formats are those of the writer of bamg (chosen from
 // the name: .msh .am_fmt .amdba .am .nopo .ftq, and the bamg .mesh + geometry file for any other name): the mesh is
@@ -1929,8 +1909,6 @@ static void Load_Init( ) {
   Global.Add("savemesh", "(", new OneOperatorCode< SaveMesh2d, 1 >);
   // readmesh2: another name of readmesh (registered in lgmesh.cpp)
   Global.Add("readmesh2", "(", new OneOperator1_< pmesh2, string *, E_F_F0_Add2RC< pmesh2, string * > >(ReadMesh2));
-  TheOperators->Add("<-", new SetMesh2FromOldMesh(true));
-  TheOperators->Add("=", new SetMesh2FromOldMesh(false));
   // 8. accessors and small functions
   Add< pmesh2 * >("area", ".", new OneOperator1< double, pmesh2 * >(pmesh2_area));
   Add< GlgElement< Mesh2 > >("area", ".", new OneOperator1_< double, GlgElement< Mesh2 > >(getarea2d));

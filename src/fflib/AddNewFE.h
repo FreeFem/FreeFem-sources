@@ -52,25 +52,12 @@ public:
 struct AddNewFE {
   // the name FEname of the language and its 2D finite element
   AddNewFE (const char * FEname,Fem2D::TypeOfFE2d* tfe);
-  // OLD-KERNEL: to delete with the old 2D kernel
-  // the element of the old 2D mesh (meshold) of the name FEname: no name is created by this call, the name
-  // exists when its element of the 2D mesh is registered (before or after, see AddNewFEMesh2)
-  AddNewFE (const char * FEname,Fem2D::TypeOfFE* tfeold);
 };
 
-// Transition (plugins written when the names were the elements of the old 2D mesh):
-//   static AddNewFE      P3old("P3", &myP3old);           // OLD-KERNEL: element of the old 2D mesh
-//   static AddNewFEMesh2 P3new(&myP3old, &myP3);          // OLD-KERNEL: creates the name(s) of myP3old for myP3
-// is the same as   static AddNewFE P3new("P3", &myP3);   plus the element of the old 2D mesh for meshold.
+// Other spelling of AddNewFE(FEname, tfe)
 struct AddNewFEMesh2 {
   AddNewFEMesh2 (const char * FEname,Fem2D::TypeOfFE2d * tfe);    // alias of AddNewFE(FEname, tfe)
-  // OLD-KERNEL: to delete with the old 2D kernel
-  AddNewFEMesh2 (Fem2D::TypeOfFE * tfeold,Fem2D::TypeOfFE2d * tfe);
 };
-
-// OLD-KERNEL: to delete with the old 2D kernel
-// the element of the old 2D mesh associated with a 2D element (0 if none): used only to build a fespace on a meshold
-Fem2D::TypeOfFE * OldKernelFE(const Fem2D::TypeOfFE2d * tfe);
 
 // 3d volume case
 

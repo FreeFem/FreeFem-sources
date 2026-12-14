@@ -168,9 +168,9 @@ class GlgBoundaryElement { public:
     void init() { k=0;pTh.init();}
     void destroy() {pTh.destroy();}
     GlgBoundaryElement(const Mesh * Th,long kk): pTh(Th),k( &(*Th).be(lgCheckIndex(Th,kk,Th ? Th->nbe : 0,"Out of bound in boundary element Th.be(k)"))) {}
-    GlgBoundaryElement(const Mesh * Th,Fem2D::BoundaryEdge * kk): pTh(Th),k(kk) {}
+    GlgBoundaryElement(const Mesh * Th,const BorderElement * kk): pTh(Th),k(kk) {}
     GlgBoundaryElement(const BE & be,long kk): pTh(be.p),k( &(*be.p).be(lgCheckIndex(be.p,kk,be.p ? be.p->nbe : 0,"Out of bound in boundary element Th.be(k)"))) {}
-    GlgBoundaryElement(const BE & be,Fem2D::BoundaryEdge * kk): pTh(be.p),k(kk) {}
+    GlgBoundaryElement(const BE & be,const BorderElement * kk): pTh(be.p),k(kk) {}
     operator int() const { Check(); return (* pTh)(k);} 
     GlgVertex<Mesh> operator [](const long & i) const { Check();
         if (i < 0 || i >= BorderElement::nv) {
@@ -188,56 +188,22 @@ class GlgBoundaryElement { public:
 
 };
 
-// ---- generic 2D mesh (mesh2) and old 2D mesh
-// conversion with the same numbering of the vertices, elements and boundary elements (lgmesh3.cpp)
-const Fem2D::Mesh2 * Mesh2FromMesh(const Fem2D::Mesh & Th);
-const Fem2D::Mesh * MeshFromMesh2(const Fem2D::Mesh2 & Th);// TRANSITION: only for a test plugin of the verification suite
-
-// list of old 2D meshes built by  Tha + Thb + ...  (operators in glumesh2D.cpp; glued as a mesh2 in lgmesh2tools.cpp)
-class listMesh {
-public:
-  list<Fem2D::Mesh const  *> *lth;
-  void init()  { lth=new list<Fem2D::Mesh const  *>;}
-  void destroy() { delete lth;}
-  listMesh(Stack s,Fem2D::Mesh const*th) : lth(Add2StackOfPtr2Free(s,new list<Fem2D::Mesh const*>)) { lth->push_back(th);}
-  listMesh(Stack s,Fem2D::Mesh const*const tha,Fem2D::Mesh const* const thb) : lth(Add2StackOfPtr2Free(s,new list<Fem2D::Mesh const*>)) { lth->push_back(tha);lth->push_back(thb);}
-  listMesh(Stack s,const listMesh &l,Fem2D::Mesh const*const th) : lth(Add2StackOfPtr2Free(s,new list<Fem2D::Mesh const*>(*l.lth))) { lth->push_back(th);}
-};
-
-// gluemesh([Tha, Thb, ...]) when one of the meshes is a mesh2: the result is a mesh2 (lgmesh2tools.cpp);
-// true if an item of the array is a mesh2
-bool GlueMeshArrayHasMesh2(const basicAC_F0 & args);
-C_F0 GlueMesh2dOfArray(const basicAC_F0 & args);
-
 // ---- kernel tools on the generic 2D mesh shared with the plugins ------------------------------------------
-// The expression of a function which builds a new 2D mesh (square, buildmesh, vtkload, gmshload, ...): it builds
-// the generic 2D mesh (result type const Fem2D::Mesh2 *).
-// TRANSITION (until the old 2D mesh is deleted; only for the tests which compare the two kernels).  The expression
-// class derives from E_F0_OldMeshTwin: CodeOldMesh( ) is the expression of the old producer with the same arguments
-// (result type const Fem2D::Mesh *).  It replaces the expression, at compile time, when the result is assigned to
-// an old mesh or given to mesh2old( ) (src/fflib/lgmesh.cpp):
-//    meshold To = vtkload("f.vtk");   // the old vtkload, no generic mesh
-class E_F0_OldMeshTwin {
- public:
-  virtual E_F0 *CodeOldMesh( ) const = 0;    // the expression of type const Fem2D::Mesh * of the old producer
-  virtual ~E_F0_OldMeshTwin( ) {}
-};
-
 // Gibbs renumbering kernel of src/femlib/gibbs.cpp
 int gibbsa_(long *n, long *ptvois, long *vois, long *r, long *m, long *nv, long *nx, long *ny, long *nn,
             long *w1, long *w2, long *pfold, long *pfnew, long *impre, long *nfout);
-// Same as Mesh::renum (src/femlib/gibbs.cpp): Gibbs renumbering of the nv vertices of the nt triangles given by
-// their vertex numbers tri[3*k+j].  Returns true and r (r[old number] = new number) when the renumbering has to
-// be applied (the skyline does not increase: same test as Mesh::renum), false otherwise (r is then meaningless).
+// Gibbs renumbering of the nv vertices of the nt triangles given by their vertex numbers tri[3*k+j].  Returns
+// true and r (r[old number] = new number) when the renumbering has to be applied (the skyline does not increase),
+// false otherwise (r is then meaningless).
 // (lgmesh2bamg.cpp)
 bool GibbsRenumbering2d(long nv, long nt, const int *tri, std::vector< long > &r);
 
-// Mesh2 <-> bamg::Triangles, same algorithms and numbering as bamg2msh / msh2bamg of BamgFreeFem.cpp (lgmesh2bamg.cpp)
+// Mesh2 <-> bamg::Triangles (lgmesh2bamg.cpp)
 namespace bamg { class Triangles; }
 const Fem2D::Mesh2 *bamg2mesh2(bamg::Triangles *tTh, bool renumbering = false);
 bamg::Triangles *mesh2tobamg(const Fem2D::Mesh2 &Th, double cutoffradian, long *reqedgeslab, int nreqedgeslab,
                              bool periodic = false, int nbdfe = 0, const int *ndfv = 0, const int *ndfe = 0);
-// the periodic vertices and boundary edges of a mesh2, as BuildPeriodic2 of lgfem.cpp for the old mesh (lgmesh2bamg.cpp)
+// the periodic vertices and boundary edges of a 2D mesh (lgmesh2bamg.cpp)
 bool BuildPeriodic2(int nbcperiodic, Expression *periodic, const Fem2D::Mesh2 &Th, Stack stack, int &nbdfv,
                     KN< int > &ndfv, int &nbdfe, KN< int > &ndfe);
 // what splitmesh(Th, n) does: the triangle k is cut in split[k]^2 triangles (removed if split[k] == 0) (lgmesh2tools.cpp)

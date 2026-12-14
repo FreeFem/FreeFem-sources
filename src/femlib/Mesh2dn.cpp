@@ -300,7 +300,6 @@ void GSave2(FILE * ff,const Mesh & Th)
 	f << Gsend;
     }
 
- template   void GSave2<Mesh>(FILE * ff,const Mesh & Th) ;
  template   void GSave2<Mesh2>(FILE * ff,const Mesh2 & Th) ;    // used by PlotStream << Mesh2 (Mesh2::GSave)
 
 

@@ -620,7 +620,7 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpaceS> & mat,
 #endif
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the MeshS version ----
+// case 2d
 template<class R>
 void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
                    const FElement2 & Ku,const FElement2 & KKu,
@@ -806,7 +806,6 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
     
 #endif
     }
-// ---- end of the Mesh2 version ----
 
 
     template<class R>
@@ -977,513 +976,12 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
         
     }
 
-    template<class R>
-    void  Element_OpVF(MatriceElementairePleine<R,FESpace> & mat,
-                       const FElement & Ku,const FElement & KKu,
-                       const FElement & Kv,const FElement & KKv,
-                       double * p,int ie,int iie, int label,void *bstack,R2 *B)
-    {
-        ffassert(B==0);
-        pair_stack_double * bs=static_cast<pair_stack_double *>(bstack);
-        Stack stack= bs->first;
-        double binside = *bs->second; // truc FH pour fluide de grad2 (decentrage bizard)
-        assert(mat.onFace); //   Finite Volume or discontinuous Galerkin
-        assert(ie>=0 && ie < 3); //  int on edge
-        MeshPoint mp= *MeshPointStack(stack);
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-
-        bool same = &Ku == & Kv;
-
-        const Triangle & T  = Ku.T;
-        int nTonEdge =  &Ku == &KKu ? 1 : 2;
-        double cmean = 1./nTonEdge;
-
-        throwassert(&T == &Kv.T);
-        // const QuadratureFormular & FI = mat.FIT;
-        const QuadratureFormular1d & FIb = mat.FIE;
-        long npi;
-        R *a=mat.a;
-        R *pa=a;
-        long i,j;
-        long n= mat.n,m=mat.m,nx=n*m;
-        assert(nx<=mat.lga);
-        long N= Kv.N;
-        long M= Ku.N;
-
-        long mu=Ku.NbDoF();
-        long mmu=KKu.NbDoF();
-        long nv=Kv.NbDoF();
-        long nnv=Kv.NbDoF();
-        assert(mu==mmu && nv == nnv) ;
-        if(verbosity>9999) cout << " Element_OpVF S:" <<" edge between " << Ku.number << " , " <<  KKu.number   << endl;
-
-
-        const Opera &Op(*mat.bilinearform);
-        bool classoptm = copt && Op.optiexpK;
-        //  if (Ku.number<1 && verbosity/100 && verbosity % 10 == 2)
-        if (Ku.number<1 && ( verbosity > 1 ) )
-        cout << "Element_OpVF S P: copt = " << copt << " " << classoptm << " binside (For FH) =" << binside << " opt: " << mat.optim << endl;
-
-
-        KN<bool> Dop(last_operatortype); //  sinon ca plate bizarre
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        //assert(lastop<=3);
-        int lffv = nv*N*last_operatortype;
-        int lffu = mu*M*last_operatortype;
-        int loffset =  same ? 0 :  (nv+nnv)*N*last_operatortype;
-
-        RNMK_ fv(p,nv,N,lastop); //  the value for basic fonction in K
-        RNMK_ ffv(p + lffv ,nnv,N,lastop); //  the value for basic fonction in KK
-        RNMK_ fu(  (double*) fv   + loffset  ,mu,M,lastop); //  the value for basic fonction
-        RNMK_ ffu( (double*) fu  +  loffset+ lffu  ,mmu,M,lastop); //  the value for basic fonction
-        if( verbosity>99999)
-        {
-            cout << " nv " << nv << " " << nnv << " mu = " <<  mu << " " << mmu << " / n " << n << " m " << m << endl;
-            cout << " fv " << fv << endl;
-            cout << "ffv " << ffv << endl;
-            cout << " fu " << fu << endl;
-            cout << "ffu " << ffu << endl;
-        }
-        R2 E=T.Edge(ie);
-        double le = sqrt((E,E));
-        R2 PA(TriangleHat[VerticesOfTriangularEdge[ie][0]]),
-        PB(TriangleHat[VerticesOfTriangularEdge[ie][1]]),
-        PC(TriangleHat[OppositeVertex[ie]]);
-        // warning the to edge are in opposite sens
-        R2 PP_A(TriangleHat[VerticesOfTriangularEdge[iie][1]]),
-        PP_B(TriangleHat[VerticesOfTriangularEdge[iie][0]]),
-        PP_C(TriangleHat[OppositeVertex[ie]]);
-        R2 Normal(E.perp()/-le);
-        for (npi=0;npi<FIb.n;npi++) // loop on the integration point
-        {
-            pa =a;
-            QuadratureFormular1dPoint pi( FIb[npi]);
-            double coef = le*pi.a;
-            double sa=pi.x,sb=1-sa;
-            R2 Pt(PA*sa+PB*sb ); //
-            R2 PP_t(PP_A*sa+PP_B*sb ); //
-            if (binside) {
-                Pt   = (1-binside)*Pt + binside*PC;
-                PP_t  = (1-binside)*PP_t + binside*PP_C; }
-            Ku.BF(Dop,Pt,fu);
-            KKu.BF(Dop,PP_t,ffu);
-            if (!same) { Kv.BF(Dop,Pt,fv); KKv.BF(Dop,PP_t,ffv); }
-            // int label=-999999; // a passer en argument
-            MeshPointStack(stack)->set(T(Pt),Pt,Kv,label, Normal,ie);
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-
-
-            for ( i=0;  i<n;   i++ )
-            {
-                int ik= mat.nik[i];
-                int ikk=mat.nikk[i];
-
-                RNM_ wi(fv(Max(ik,0),'.','.'));
-                RNM_ wwi(ffv(Max(ikk,0),'.','.'));
-
-                for ( j=0;  j<m;   j++,pa++ )
-                {
-                    int jk= mat.njk[j];
-                    int jkk=mat.njkk[j];
-
-                    RNM_ wj(fu(Max(jk,0),'.','.'));
-                    RNM_ wwj(ffu(Max(jkk,0),'.','.'));
-
-                    int il=0;
-                    for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                    {
-                        BilinearOperator::K ll(*l);
-                        pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                        int iis = ii.second, jjs=jj.second;
-
-                        int iicase  = iis / last_operatortype;
-                        int jjcase  = jjs / last_operatortype;
-
-                        iis %= last_operatortype;
-                        jjs %= last_operatortype;
-                        double w_i=0,w_j=0,ww_i=0,ww_j=0;
-
-                        if(ik>=0) w_i =   wi(ii.first,iis );
-                        if(jk>=0) w_j =   wj(jj.first,jjs );
-
-                        if( iicase>0 && ikk>=0) ww_i =  wwi(ii.first,iis );
-                        if( jjcase>0 && jkk>=0) ww_j =  wwj(jj.first,jjs );
-
-
-                        if       (iicase==Code_Jump) w_i = ww_i-w_i; // jump
-                        else  if (iicase==Code_Mean) {
-
-                            w_i = cmean*  (w_i + ww_i );} // average
-                        else  if (iicase==Code_OtherSide) w_i = ww_i;  // valeur de autre cote
-
-                        if      (jjcase==Code_Jump) w_j = ww_j-w_j; // jump
-                        else if (jjcase==Code_Mean) w_j = cmean*  (w_j +ww_j ); // average
-                        else if (jjcase==Code_OtherSide) w_j = ww_j;  //  valeur de l'autre cote
-
-                        // R ccc = GetAny<R>(ll.second.eval(stack));
-                        if(verbosity>99999) cout << " w_i w_j : " << i << " "<< j << " "<< w_i << " " << ww_i << " " << wi(0,0 ) <<   "/  " << w_j << endl;
-                        R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                        if ( copt && ( mat.optim==1) && Kv.number <1)
-                        {
-                            R cc  =  GetAny<R>(ll.second.eval(stack));
-                            CheckErrorOptimisation(cc,ccc,"Sorry error in Optimization Element_OpVF2d  (b) add:   int2d(Th,optimize=0)(...)");
-                           /* if ( ccc != cc) {
-                                cerr << cc << " != " << ccc << " => ";
-                                cerr << "Sorry error in Optimization Element_OpVF2d  (b) add:  int2d(Th,optimize=0)(...)" << endl;
-                                ExecError("In Optimized version "); }*/
-                        }
-                        *pa += coef * ccc * w_i*w_j;
-                    }
-                }
-            }
-            // else pa += m;
-        }
-
-
-        pa=a;
-        if ( (verbosity > 9999) ||( (verbosity > 55) && (Ku.number <=0 || KKu.number <=0 )))  {
-            cout <<endl  << " edge between " << Ku.number << " , " <<  KKu.number   << " =  "<<  T[0] << ", " << T[1] << ", " << T[2] << " " << nx << endl;
-            cout << " K u, uu =  " << Ku.number << " " << KKu.number << " " <<  " K v, vv =  " << Kv.number << " " << KKv.number << " " <<endl;
-            cout << " nj = " ;
-            for (int j=0;j<m;j++)
-                cout << setw(5)  << mat.nj[j] <<  " ";
-            cout << "\n njk = " ;
-            for (int j=0;j<m;j++)
-                cout << setw(5)  << mat.njk[j] <<  " ";
-            cout << "\n njkk = " ;
-            for (int j=0;j<m;j++)
-                cout << setw(5)  << mat.njkk[j] <<  " ";
-            cout << endl ;
-            for (int i=0;i<n;i++)
-            {
-                cout << setw(2) << i << setw(4) << mat.ni[i] <<  setw(4) << mat.nik[i] << setw(4) << mat.nikk[i]  <<  " :";
-                for (int j=0;j<m;j++)
-                cout << setw(5)  << (*pa++) << " ";
-                cout << endl;
-            } }
-
-        *MeshPointStack(stack) = mp;
-    }
 
     //--------------------------------------------------------------------------------------
 
 
 
 
-    // creating an instance of AssembleBilinearForm with MatriceCreuse
-    // case 2d
-    // --------- FH 120105
-    template<class R>
-    void AssembleBilinearForm(Stack stack,const Mesh & Th,const FESpace & Uh,const FESpace & Vh,bool sym,
-                              MatriceCreuse<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
-
-    {
-        /*FH:  case ..in 2D
-         in varf ...
-         standard case ..
-         */
-        StackOfPtr2Free * sptr = WhereStackOfPtr2Free(stack);
-        bool sptrclean=true;
-        const CDomainOfIntegration & di= *b->di;
-        const Mesh * pThdi = GetAny<pmesh>( (* di.Th)(stack));
-        if ( pThdi != &Th || &Uh.Th !=&Th || &Vh.Th !=&Th) {
-            cout << " --Use matrix formulation ---" << endl;
-            ExecError("No way to compute bilinear form with integrale of on mesh \n"
-                      "  test  or unknown function  defined on another mesh! sorry to hard.   ");
-        }
-        SHOWVERB(cout << " FormBilinear " << endl);
-        double CPU0 = CPUtime();
-        MatriceElementaireSymetrique<R,FESpace> *mates =0;
-        MatriceElementairePleine<R,FESpace> *matep =0;
-        const int useopt=di.UseOpt(stack);
-        double binside=di.binside(stack);
-
-        //const vector<Expression>  & what(di.what);
-        CDomainOfIntegration::typeofkind  kind = di.kind;
-        set<int> setoflab;
-        bool all=true;
-
-        const Mesh & ThI = Th;// * GetAny<pmesh>( (* di.Th)(stack));
-        bool sameMesh = &ThI == &Vh.Th &&  &ThI == &Uh.Th;
-
-        int mpi_rank = mpirankandsize != nullptr ? *mpirankandsize : 0;
-        int mpi_size = mpirankandsize != nullptr ? *(mpirankandsize+1) : 1;
-        int ti0 = mpi_rank*ceil(1.*Th.nt/mpi_size);
-        int ti1 = min(Th.nt,(int)((mpi_rank+1)*ceil(1.*Th.nt/mpi_size)));
-        int bei0 = mpi_rank*ceil(1.*Th.neb/mpi_size);
-        int bei1 = min(Th.neb,(int)((mpi_rank+1)*ceil(1.*Th.neb/mpi_size)));
-
-        //    const QuadratureFormular1d & FIE = di.FIE(stack);
-        //    const QuadratureFormular & FIT = di.FIT(stack);
-        const QuadratureFormular1d & FIEo = di.FIE(stack);
-        const QuadratureFormular & FITo = di.FIT(stack);
-        // const GQuadratureFormular<R3> & FIVo = di.FIV(stack);
-        //  to change the quadrature on element ... may 2014 FH ..
-        QuadratureFormular1d  FIE(FIEo,3);
-        QuadratureFormular FIT(FITo,3);
-        // GQuadratureFormular<R3>  FIV(FIVo,3);
-
-        bool VF=b->VF();  // finite Volume or discontinuous Galerkin
-        if (verbosity>2) cout << "  -- discontinuous Galerkin  =" << VF << " size of Mat =" << A.size()<< " Bytes\n";
-        if (verbosity>3)
-        {
-            if (CDomainOfIntegration::int1d==kind) cout << "  -- boundary int border ( nQP: "<< FIE.n << ") ,"  ;
-            else  if (CDomainOfIntegration::intalledges==kind) cout << "  -- boundary int all edges ( nQP: "<< FIE.n << "),"  ;
-            else  if (CDomainOfIntegration::intallVFedges==kind) cout << "  -- boundary int all VF edges nQP: ("<< FIE.n << ")," ;
-            else cout << "  --  int    (nQP: "<< FIT.n << " ) in "  ;
-        }
-        //if(di.islevelset()) InternalError("So no levelset integration type on this case (6)");
-        if( di.withmap()) { ExecError(" no map  in the case (2)??");}
-        if(di.islevelset() && ( (CDomainOfIntegration::int1d!=kind) && (CDomainOfIntegration::int2d!=kind) )  )
-        InternalError("So no levelset integration type on no int1d case (6)");
-
-        Expandsetoflab(stack,di, setoflab,all);
-        /*
-         for (size_t i=0;i<what.size();i++)
-         {
-         long  lab  = GetAny<long>( (*what[i])(stack));
-         setoflab.insert(lab);
-         if ( verbosity>3) cout << lab << " ";
-         all=false;
-         }*/
-        if (verbosity>3) cout <<" Optimized = "<< useopt << ", ";
-        const E_F0 * poptiexp0=b->b->optiexp0;
-
-        int n_where_in_stack_opt=b->b->where_in_stack_opt.size();
-        R** where_in_stack =0;
-        if (n_where_in_stack_opt && useopt)
-        where_in_stack = new R * [n_where_in_stack_opt];
-        if (where_in_stack)
-        {
-            assert(b->b->v.size()==(size_t) n_where_in_stack_opt);
-            for (int i=0;i<n_where_in_stack_opt;i++)
-            {
-                int offset=b->b->where_in_stack_opt[i];
-                assert(offset>10);
-                where_in_stack[i]= static_cast<R *>(static_cast<void *>((char*)stack+offset));
-                *(where_in_stack[i])=0;
-            }
-
-
-            if(poptiexp0)
-            (*poptiexp0)(stack);
-            KN<bool> ok(b->b->v.size());
-            {  //   remove the zero coef in the liste
-                // R zero=R();
-                int il=0;
-                for (BilinearOperator::const_iterator l=b->b->v.begin();l!=b->b->v.end();l++,il++)
-                ok[il] =  ! (b->b->mesh_indep_stack_opt[il] && ( std::norm(*(where_in_stack[il])) < 1e-100 ) );
-            }
-            BilinearOperator b_nozer(*b->b,ok);
-            if (verbosity % 10 > 3 )
-            cout << "   -- nb term in bilinear form  (!0) : " << b_nozer.v.size()
-            << "  total " << n_where_in_stack_opt << endl;
-
-            if ( (verbosity/100) % 10 >= 2)
-            {
-                int il=0;
-
-                for (BilinearOperator::const_iterator l=b->b->v.begin();l!=b->b->v.end();l++,il++)
-                cout << il << " coef (" << l->first << ") = " << *(where_in_stack[il])
-                << " offset=" << b->b->where_in_stack_opt[il]
-                << " dep mesh " << l->second.MeshIndependent() << b->b->mesh_indep_stack_opt[il] << endl;
-            }
-        }
-        Stack_Ptr<R*>(stack,ElemMatPtrOffset) =where_in_stack;
-        void *paramate=stack;
-        pair_stack_double parammatElement_OpVF(stack,& binside);
-        // parammatElement_OpVF.first = stack;
-        // parammatElement_OpVF.second= & binside;
-
-        if (verbosity >3)
-        {
-            if (all) cout << " all " << endl ;
-            else cout << endl;
-        }
-        if(VF) {
-            if( !sameMesh || sym) {
-                (cout << "To Day in bilinear form with discontinuous Galerkin (2d):   \n"
-                "  test or unknown function must be  defined on the same mesh, \n"
-                "  and the matrix is not symmetric. \n"
-                "To hard to do !!!! ")
-                ;
-               // cput << " " << di.kind  << endl;
-            }
-            if(&Uh == &Vh)
-            matep= new MatriceElementairePleine<R,FESpace>(Uh,VF,FIT,FIE,useopt);
-            else
-            matep= new MatriceElementairePleine<R,FESpace>(Uh,Vh,VF,FIT,FIE,useopt);
-
-
-
-            //      matep= new MatriceElementairePleine<R,FESpace>(Uh,Vh,VF,FIT,FIE);
-            matep->faceelement = Element_OpVF;
-            paramate= &parammatElement_OpVF;
-        }
-        else if (sym) {
-            mates= new MatriceElementaireSymetrique<R,FESpace>(Uh,FIT,FIE,useopt);
-            mates->element = Element_Op<R>;
-        }
-        else {
-            matep= new MatriceElementairePleine<R,FESpace>(Uh,Vh,FIT,FIE,useopt);
-            matep->element = Element_Op<R>;
-        }
-        MatriceElementaireFES<R,FESpace> & mate(*( sym? (MatriceElementaireFES<R,FESpace> *)mates : (MatriceElementaireFES<R,FESpace> *) matep));
-
-
-        mate.bilinearform=b->b;
-
-        Check(*mate.bilinearform,mate.Uh.N,mate.Vh.N);
-        if(verbosity>9) cout << "  -- CPU init assemble mat " <<  CPUtime()-CPU0 << " s\n";
-
-        if (di.kind == CDomainOfIntegration::int1d )
-        {
-            if(di.islevelset())
-            {
-                double uset = HUGE_VAL;
-                R2 Q[3];
-                KN<double> phi(Th.nv);phi=uset;
-                double f[3];
-                for(int t=ti0; t< ti1;++t)
-                {
-                    if ( all || setoflab.find(Th[t].lab) != setoflab.end())
-                    {
-                        double umx=-HUGE_VAL,umn=HUGE_VAL;
-                        for(int i=0;i<3;++i)
-                        {
-                            int j= ThI(t,i);
-                            if( phi[j]==uset)
-                            {
-                                MeshPointStack(stack)->setP(&ThI,t,i);
-                                phi[j]= di.levelset(stack);//zzzz
-                            }
-                            f[i]=phi[j];
-                            umx = std::max(umx,phi[j]);
-                            umn = std::min(umn,phi[j]);
-
-                        }
-                        if( umn <=0 && umx >= 0)
-                        {
-
-                            int np= IsoLineK(f,Q,1e-10);
-                            if(np==2)
-                            {
-                                /* if ( sameMesh)
-                                 {
-
-                                 Element_rhs<R>(Vh[t],*l->l,buf,stack,*B,FIE,Q[0],Q[1]);
-                                 }
-                                 else*/
-                                //   InternalError(" No levelSet on Diff mesh :    to day  int1d of Matrix");
-                                A += mate(t,10,Th[t].lab,stack,Q);
-                            }
-                            if(sptrclean) sptrclean=sptr->clean();
-                        }
-                    }
-                }
-            }
-            else for( int e=bei0;e<bei1;e++)
-            {
-                if (all || setoflab.find(Th.bedges[e].lab) != setoflab.end())
-                {
-                    int ie,i =Th.BoundaryElement(e,ie);
-                    A += mate(i,ie,Th.bedges[e].lab,stack);
-                    if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-
-                }
-            }
-        }
-        else if (di.kind == CDomainOfIntegration::intalledges)
-        {
-            for (int i=ti0;i< ti1; i++)
-            {
-                if ( all || setoflab.find(Th[i].lab) != setoflab.end())
-                for (int ie=0;ie<3;ie++)
-                { // modif F.H to get the correct label in intalledges
-                    int e0=VerticesOfTriangularEdge[ie][0];
-                    int e1=VerticesOfTriangularEdge[ie][1];
-                    int i1 = Th(Th[i][e0]),i2 = Th(Th[i][e1]);
-                    BoundaryEdge * be = Th.TheBoundaryEdge(i1,i2);
-                    int lab = be ? be->lab :  notalabel;
-
-                    A += mate(i,ie,lab,paramate);
-                }
-                if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-
-            }
-
-        }
-        else if (di.kind == CDomainOfIntegration::intallVFedges)
-        {
-            cerr << " a faire intallVFedges " << endl;
-            ffassert(0);
-            for (int i=ti0;i< ti1; i++)
-            {
-                if ( all || setoflab.find(Th[i].lab) != setoflab.end())
-                for (int ie=0;ie<3;ie++)
-                A += mate(i,ie,Th[i].lab,paramate);
-                if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-
-            }
-
-        }
-        else if (di.kind == CDomainOfIntegration::int2d )
-        {
-
-            if(di.islevelset())
-            {
-                double uset = HUGE_VAL;
-                R2 Q[2][3];
-                double vol6[2];
-                KN<double> phi(Th.nv);phi=uset;
-                double f[3];
-                for(int t=ti0; t< ti1;++t)
-                {
-                    if ( all || setoflab.find(Th[t].lab) != setoflab.end())
-                    {
-                        double umx=-HUGE_VAL,umn=HUGE_VAL;
-                        for(int i=0;i<3;++i)
-                        {
-                            int j= ThI(t,i);
-                            if( phi[j]==uset)
-                            {
-                                MeshPointStack(stack)->setP(&ThI,t,i);
-                                phi[j]= di.levelset(stack);//zzzz
-                            }
-                            f[i]=phi[j];
-                            umx = std::max(umx,phi[j]);
-                            umn = std::min(umn,phi[j]);
-
-                        }
-                        int nt= UnderIso(f,Q, vol6,1e-14);
-                        setQF<R2>(FIT,FITo,QuadratureFormular_T_1, Q,vol6,nt);
-                        if(FIT.n)
-                        A += mate(t,-1,Th[t].lab,stack);
-                        if(sptrclean) sptrclean=sptr->clean();
-                    }
-                }
-                FIT =FITo;
-            }
-            else
-
-
-            for (int i=ti0;i< ti1; i++)
-            {            
-                if ( all || setoflab.find(Th[i].lab) != setoflab.end())
-                A += mate(i,-1,Th[i].lab,stack);
-                if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-
-                // AA += mate;
-            }
-        }
-        else
-        InternalError(" kind of CDomainOfIntegration unknown");
-
-        if (where_in_stack) delete [] where_in_stack;
-        delete &mate;
-        if(verbosity>9) cout << "  -- CPU assemble mat " <<  CPUtime()-CPU0 << " s\n";
-    }
 
     // creating an instance of AssembleBilinearForm with MatriceCreuse
     // case 3D volume
@@ -1826,7 +1324,7 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
          standard case ..
          */
 
-        typedef typename  Mesh::RdHat RdHat;
+        typedef R2 RdHat;
         StackOfPtr2Free * sptr = WhereStackOfPtr2Free(stack);
         bool sptrclean=true;
         const CDomainOfIntegration & di= *b->di;
@@ -2126,7 +1624,7 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
         if(verbosity>9) cout << "  -- CPU assemble mat " <<  CPUtime()-CPU0 << " s\n";
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the MeshS version ----
+// case 2d
     template<class R>
     void AssembleBilinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Uh,const FESpace2 & Vh,bool sym,
                               MatriceCreuse<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
@@ -2137,7 +1635,7 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
          standard case ..
          */
 
-        typedef typename  Mesh::RdHat RdHat;
+        typedef R2 RdHat;
         StackOfPtr2Free * sptr = WhereStackOfPtr2Free(stack);
         bool sptrclean=true;
         const CDomainOfIntegration & di= *b->di;
@@ -2437,7 +1935,6 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
         delete &mate;
         if(verbosity>9) cout << "  -- CPU assemble mat " <<  CPUtime()-CPU0 << " s\n";
     }
-// ---- end of the Mesh2 version ----
 
 
 
@@ -2449,7 +1946,7 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
 
     {
 
-        typedef typename  Mesh::RdHat RdHat;
+        typedef R2 RdHat;
         StackOfPtr2Free * sptr = WhereStackOfPtr2Free(stack);
         bool sptrclean=true;
         const CDomainOfIntegration & di= *b->di;
@@ -2609,14 +2106,6 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
         if(verbosity>9) cout << "  -- CPU assemble mat " <<  CPUtime()-CPU0 << " s\n";
     }
 
-    // 3D curve / 2D on meshL
-    template<class R>
-    void AssembleBilinearForm(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpace & Vh,bool sym,
-                          MatriceCreuse<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
-
-    {
-      ffassert(0);
-    }
     // the same with a generic 2D mesh (mesh2): as for the old 2D mesh
     template<class R>
     void AssembleBilinearForm(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpace2 & Vh,bool sym,
@@ -2626,13 +2115,6 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
       ffassert(0);
     }
 
-    // 2D / 3D curve on meshL
-    template<class R>
-    void AssembleBilinearForm(Stack stack,const MeshL & Th,const FESpace & Uh,const FESpaceL & Vh,bool sym,
-                         MatriceCreuse<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
-    {
-      ffassert(0);
-    }
     // the same with a generic 2D mesh (mesh2): as for the old 2D mesh
     template<class R>
     void AssembleBilinearForm(Stack stack,const MeshL & Th,const FESpace2 & Uh,const FESpaceL & Vh,bool sym,
@@ -2681,243 +2163,6 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
     // case 2d
     // --------- FH 170605
 
-    template<class R>
-    void  AddMatElem(MatriceMap<R> & A,const Mesh & Th,const BilinearOperator & Op,bool sym,int it,  int ie,int label,
-                     const FESpace & Uh,const FESpace & Vh,
-                     const QuadratureFormular & FI,
-                     const QuadratureFormular1d & FIb,
-                     double *p,   void *vstack, bool intmortar=false,R2 *Q=0)
-    {
-        //cout << "AddMatElem" << Q << " "  << ie << endl;
-        Stack stack=pvoid2Stack(vstack);
-        MeshPoint mp= *MeshPointStack(stack);
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-        const Mesh & Thu(Uh.Th);
-        const Mesh & Thv(Vh.Th);
-
-        bool same = &Uh == & Vh;
-        const Triangle & T  = Th[it];
-        long npi;
-        long i,j;
-        bool classoptm = copt && Op.optiexpK;
-        assert(Op.MaxOp() <last_operatortype);
-        //
-
-
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        //assert(lastop<=3);
-
-        if (ie<0)
-        {
-            for (npi=0;npi<FI.n;npi++) // loop on the integration point
-            {
-                QuadraturePoint pi(FI[npi]);
-                double coef = T.area*pi.a;
-                R2 Pt(pi),Ptu,Ptv;
-                R2 P(T(Pt));
-                bool outsideu,outsidev;
-                // ici trouve le T
-                int iut=0,ivt=0;
-                const Triangle * tu,*tv;
-                if(&Th == & Thu )
-                {
-                    tu =&T;
-                    Ptu=Pt;
-                }
-                else
-                {
-                    tu= Thu.Find(P,Ptu,outsideu);
-                    if( !tu ||  outsideu) {
-                        if(verbosity>100) cout << " On a pas trouver (u) " << P << " " << endl;
-                        continue;}}
-                if(same)
-                {
-                    tv=tu;
-                    outsidev=outsideu;
-                    Ptv=Ptu;
-                }
-                else
-                {
-                    if(&Th == & Thv )
-                    {
-                        tv =&T;
-                        Ptv=Pt;
-                    }
-                    else
-                    {
-                        tv= Thv.Find(P,Ptv,outsidev);
-                        if( !tv || outsidev) {
-                            if(verbosity>100) cout << " On a pas trouver (v) " << P << " " << endl;
-                            continue;
-                        }}
-                }
-                iut = Thu(tu);
-                ivt = Thv(tv);
-                if( verbosity>1000) cout << " T " << it  << "  iut " << iut << " ivt " << ivt  <<  endl ;
-                FElement Ku(Uh[iut]);
-                FElement Kv(Vh[ivt]);
-                long n= Kv.NbDoF() ,m=Ku.NbDoF();
-                long N= Kv.N;
-                long M= Ku.N;
-                RNMK_ fv(p,n,N,lastop); //  the value for basic fonction
-                RNMK_ fu(p+ (same ?0:n*N*lastop) ,m,M,lastop); //  the value for basic fonction
-
-
-                Ku.BF(Dop,Ptu,fu);
-                MeshPointStack(stack)->set(Th,P,Pt,T,label);
-                if (classoptm) (*Op.optiexpK)(stack); // call optim version
-                if (!same) Kv.BF(Dop,Ptv,fv);
-                for ( i=0;  i<n;   i++ )
-                {
-
-                    // attention la fonction test donne la ligne
-                    //  et la fonction test est en second
-                    int ig = Kv(i);
-                    RNM_ wi(fv(i,'.','.'));
-                    for ( j=0;  j<m;   j++ )
-                    {
-                        RNM_ wj(fu(j,'.','.'));
-                        int il=0;
-                        int jg(Ku(j));
-                        if ( !sym ||  ig <= jg )
-                        for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                        {  // attention la fonction test donne la ligne
-                            //  et la fonction test est en second
-                            BilinearOperator::K ll(*l);
-                            pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                            double w_i =  wi(ii.first,ii.second);
-                            double w_j =  wj(jj.first,jj.second);
-                            R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack))   ;
-                            if( verbosity>1000) cout << ig << " " << jg << " "  <<  " " << ccc << " " <<  coef * ccc * w_i*w_j << " on T \n"   ;
-                            double wij =  w_i*w_j;
-                            if (abs(wij)>= 1e-10)
-                            A[make_pair(ig,jg)] += coef * ccc * wij;
-                        }
-                    }
-                }
-            }
-        }
-        else // int on edge ie
-        {
-            R2 PA,PB,E;
-            if(Q)
-            {
-                PA=Q[0];
-                PB=Q[1];
-                E=T(PB)-T(PA);
-                // cout << " AddMAtElem " <<  PA <<  " " << PB << " "<< sqrt((E,E))<< endl;
-            }
-            else
-            {
-                PA=TriangleHat[VerticesOfTriangularEdge[ie][0]];
-                PB=TriangleHat[VerticesOfTriangularEdge[ie][1]];
-                E=T.Edge(ie);
-            }
-            double le = sqrt((E,E));
-
-            for (npi=0;npi<FIb.n;npi++) // loop on the integration point
-            {
-                QuadratureFormular1dPoint pi( FIb[npi]);
-                double sa=pi.x,sb=1-sa;
-                double coef = le*pi.a;
-
-                R2 Pt(PA*sa+PB*sb ); //
-
-                R2 Ptu,Ptv;
-                R2 P(T(Pt));
-                bool outsideu,outsidev;
-                // ici trouve le T
-                int iut=0,ivt=0;
-                const Triangle * tu, *tv;
-                if(&Th == & Thu )
-                {
-                    tu =&T;
-                    Ptu=Pt;
-                }
-                else
-                {
-                    tu= Thu.Find(P,Ptu,outsideu);
-                    if( !tu ||  (outsideu && !intmortar) )  {
-                        //R dd=-1;
-                        //if(tu) { R2 PP((*tu)(Ptu)),PPP(P,PP) ; cout << PP << " " << sqrt( (PPP,PPP) ) <<"    "; }
-                        if(verbosity>100) cout << " On a pas trouver (u) " << P << " " <<Ptu << " " << tu <<   endl;
-                        continue;}}
-                iut = Thu(tu);
-                if(same)
-                {
-                    tv=tu;
-                    outsidev=outsideu;
-                    Ptv=Ptu;
-                    ivt=iut;
-                }
-                else
-                {
-                    if(&Th == & Thv )
-                    {
-                        tv =&T;
-                        Ptv=Pt;
-                    }
-                    else {
-                        tv= Thv.Find(P,Ptv,outsidev);
-                        if( !tv || (outsidev&& !intmortar))  {
-                            if(verbosity>100) cout << " On a pas trouver (v) " << P << " " << endl;
-                            continue;}}
-                    ivt = Thv(tv);
-                }
-                FElement Ku(Uh[iut]);
-                FElement Kv(Vh[ivt]);
-                long n= Kv.NbDoF() ,m=Ku.NbDoF();
-                long N= Kv.N;
-                long M= Ku.N;
-                //  cout << P << " " <<  Pt << " " <<  iut << " " << ivt  << "  Ptu : " << Ptu << " Ptv: " << Ptv << " n:" << n << " m:" << m << endl;
-                RNMK_ fv(p,n,N,lastop); //  the value for basic fonction
-                RNMK_ fu(p+ (same ?0:n*N*lastop) ,m,M,lastop); //  the value for basic fonction
-
-                Ku.BF(Dop,Ptu,fu);
-                if( !same)
-                Kv.BF(Dop,Ptv,fv);
-
-
-                // int label=-999999; // a passer en argument
-                MeshPointStack(stack)->set(Th,P,Pt,T,label,R2(E.y,-E.x)/le,ie);
-                if (classoptm) (*Op.optiexpK)(stack); // call optim version
-
-
-                for ( i=0;  i<n;   i++ )
-                // if (onWhatIsEdge[ie][Kv.DFOnWhat(i)]) // juste the df on edge bofbof generaly wrong FH dec 2003
-                {
-                    RNM_ wi(fv(i,'.','.'));
-                    int ig=Kv(i);
-                    for ( j=0;  j<m;   j++ )
-                    {
-                        RNM_ wj(fu(j,'.','.'));
-                        int il=0;
-                        int jg=Ku(j);
-                        if( ! sym || ig <= jg )
-                        for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                        {
-                            BilinearOperator::K ll(*l);
-                            pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                            double w_i =  wi(ii.first,ii.second);
-                            double w_j =  wj(jj.first,jj.second);
-                            // R ccc = GetAny<R>(ll.second.eval(stack));
-
-                            R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                            double wij =  w_i*w_j;
-                            if (abs(wij)>= 1e-10&& (verbosity>1000))
-                            cout << " \t\t\t" << ig << " " << jg << " "  <<  ccc <<  " " <<  coef * ccc * w_i*w_j << " on edge \n" ;
-                            if (abs(wij)>= 1e-10)
-                            A[make_pair(ig,jg)] += wij*coef*ccc ;
-                        }
-                    }
-                }
-            }
-        }
-
-        *MeshPointStack(stack) = mp;
-    }
 
 
 template<class Mesh>  using QFMesh= GQuadratureFormular<typename Mesh::RdHat>     ;
@@ -3023,421 +2268,6 @@ bool optfindsame(const ElmU *&K,RdH & Pt,bool &outside, const ElmU *&Ku,RdH & Pt
     }
 */
 
-    template<class R,class Mesh,class FESpaceU,class FESpaceV>
-    void  AddMatElem2(Expression const *const  mapu,Expression const * const mapt, MatriceMap<R> & A,const Mesh & Th,const BilinearOperator & Op,bool sym,int it,  int ie,int label,
-                     const FESpaceU & Uh,const FESpaceV & Vh,
-                     const QFMesh<Mesh> & FI,
-                     const QFMeshB<Mesh> & FIb,
-                     double *p,   void *vstack, bool intmortar=false,typename Mesh::Rd *Q=0)
-    {
-        typedef typename FESpaceU::Mesh MeshU;
-        typedef typename FESpaceV::Mesh MeshV;
-        typedef typename FESpaceU::FElement  FElmU;
-        typedef typename FESpaceV::FElement  FElmV;
-
-        typedef typename Mesh::Element Elm;
-        //cout << "AddMatElem" << Q << " "  << ie << endl;
-        Stack stack=pvoid2Stack(vstack);
-        MeshPoint mp= *MeshPointStack(stack);
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-        const MeshU & Thu(Uh.Th);
-        const MeshV & Thv(Vh.Th);
-        DataQPElm<Mesh> Pq(stack,Th);
-        DataQPElm<MeshU> Pu(stack,Th,mapu);
-        DataQPElm<MeshV> Pv(stack,Th,mapt);
-    
-        bool same = ((const void*) &Uh == (const void*)& Vh) && !mapu && !mapt;
-        bool sameu =  (const void*)&Th == (const void*)& Thu && !mapu ;
-        bool samev =  (const void*)&Th == (const void*)& Thv && !mapt ;
-        
-        const Elm & T  = Th[it];
-        long npi;
-        long i,j;
-        bool classoptm = copt && Op.optiexpK;
-        assert(Op.MaxOp() <last_operatortype);
-        //
-        
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        //assert(lastop<=3);
-
-        if (ie<0)
-        {
-            for (npi=0;npi<FI.n;npi++) // loop on the integration point
-            {
-                auto pi(FI[npi]);
-                Pq.Set(pi);
-                MeshPointStack(stack)->set(Th,Pq.P,Pq.Ph,Pq.T,notalabel);
-                if(!Pu.copy(Pq)) continue;//  no in mesh !!!
-                if(same) Pv.copy(Pu);// simple copy
-                else if(!Pv.copy(Pq)) continue;// refinded !!!
-                 
-                double coef = T.mes()*pi.a;
- 
-                int iut = Pu.it;//Thu(tu);
-                int ivt = Pv.it;
-                if( verbosity>1000) cout << " T " << it  << "  iut " << iut << " ivt " << ivt  <<  endl ;
-                auto Ku=*Pu.pK;
-                auto Kv=*Pv.pK;
-               // FElmV Kv(Vh[ivt]);
-                long n= Kv.NbDoF() ,m=Ku.NbDoF();
-                long N= Kv.N;
-                long M= Ku.N;
-                RNMK_ fv(p,n,N,lastop); //  the value for basic fonction
-                RNMK_ fu(p+ (same ?0:n*N*lastop) ,m,M,lastop); //  the value for basic fonction
-
-
-                Ku.BF(Dop,Pu.Ph,fu);
-                if (classoptm) (*Op.optiexpK)(stack); // call optim version
-                if (!same) Kv.BF(Dop,Pv.Ph,fv);
-                for ( i=0;  i<n;   i++ )
-                {
-
-                    // attention la fonction test donne la ligne
-                    //  et la fonction test est en second
-                    int ig = Kv(i);
-                    RNM_ wi(fv(i,'.','.'));
-                    for ( j=0;  j<m;   j++ )
-                    {
-                        RNM_ wj(fu(j,'.','.'));
-                        int il=0;
-                        int jg(Ku(j));
-                        if ( !sym ||  ig <= jg )
-                        for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                        {  // attention la fonction test donne la ligne
-                            //  et la fonction test est en second
-                            BilinearOperator::K ll(*l);
-                            pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                            double w_i =  wi(ii.first,ii.second);
-                            double w_j =  wj(jj.first,jj.second);
-                            R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack))   ;
-                            if( verbosity>1000) cout << ig << " " << jg << " "  <<  " " << ccc << " " <<  coef * ccc * w_i*w_j << " on T \n"   ;
-                            double wij =  w_i*w_j;
-                            if (abs(wij)>= 1e-10)
-                            A[make_pair(ig,jg)] += coef * ccc * wij;
-                        }
-                    }
-                }
-            }
-        }
-        else // int on edge or face !!! ie
-        {
-            double mes = T.mesBord(ie);
-            auto NN = T.N(ie);
-             for (npi=0;npi<FIb.n;npi++) // loop on the integration point
-            {
-                auto pi( FIb[npi]);
-                double coef = mes*pi.a;
-                auto Pt(T.PBord(ie,pi));
-                MeshPointStack(stack)->set(Th,Pq.P,Pq.Ph,T,label,NN,ie);
-                if(!Pu.copy(Pq)) continue;//  no in mesh !!!
-                if(same) Pv.copy(Pu);// simple copy
-                else if(!Pv.copy(Pq)) continue;// refinded !!!
-                 
-
-                const FElement Ku =*Pu.pK;
-                const FElement Kv =*Pv.pK;
-                long n= Kv.NbDoF() ,m=Ku.NbDoF();
-                long N= Kv.N;
-                long M= Ku.N;
-                //  cout << P << " " <<  Pt << " " <<  iut << " " << ivt  << "  Ptu : " << Ptu << " Ptv: " << Ptv << " n:" << n << " m:" << m << endl;
-                RNMK_ fv(p,n,N,lastop); //  the value for basic fonction
-                RNMK_ fu(p+ (same ?0:n*N*lastop) ,m,M,lastop); //  the value for basic fonction
-
-                Ku.BF(Dop,Pu.Ph,fu);
-                if( !same)
-                Kv.BF(Dop,Pv.Ph,fv);
-
-                if (classoptm) (*Op.optiexpK)(stack); // call optim version
-
-
-                for ( i=0;  i<n;   i++ )
-                 {
-                    RNM_ wi(fv(i,'.','.'));
-                    int ig=Kv(i);
-                    for ( j=0;  j<m;   j++ )
-                    {
-                        RNM_ wj(fu(j,'.','.'));
-                        int il=0;
-                        int jg=Ku(j);
-                        if( ! sym || ig <= jg )
-                        for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                        {
-                            BilinearOperator::K ll(*l);
-                            pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                            double w_i =  wi(ii.first,ii.second);
-                            double w_j =  wj(jj.first,jj.second);
-                            // R ccc = GetAny<R>(ll.second.eval(stack));
-
-                            R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                            double wij =  w_i*w_j;
-                            if (abs(wij)>= 1e-10&& (verbosity>1000))
-                            cout << " \t\t\t" << ig << " " << jg << " "  <<  ccc <<  " " <<  coef * ccc * w_i*w_j << " on edge \n" ;
-                            if (abs(wij)>= 1e-10)
-                            A[make_pair(ig,jg)] += wij*coef*ccc ;
-                        }
-                    }
-                }
-            }
-        }
-
-        *MeshPointStack(stack) = mp;
-    }
-
-template<>
-void  AddMatElem2<R,MeshS,FESpaceS,FESpaceS>(Expression const *const  mapu,Expression const * const mapt, MatriceMap<R> & A,const MeshS & Th,const BilinearOperator & Op,bool sym,int it,  int ie,int label,
-                 const FESpaceS & Uh,const FESpaceS & Vh,
-                 const QFMesh<MeshS> & FI,
-                 const QFMeshB<MeshS> & FIb,
-                                          double *p,   void *vstack, bool intmortar,MeshS::Rd *Q);
-
-// Warning reput F Hecht 3 May 2024 from
-// commit 897a6ed0606d497b043b593e0d7db86448731889 (HEAD -> master, tag: v4.9, origin/master, origin/HEAD)
-    template<class R>
-    void  AddMatElem(Expression const *const  mapu,Expression const * const mapt, MatriceMap<R> & A,const Mesh & Th,const BilinearOperator & Op,bool sym,int it,  int ie,int label,
-                     const FESpace & Uh,const FESpace & Vh,
-                     const QuadratureFormular & FI,
-                     const QuadratureFormular1d & FIb,
-                     double *p,   void *vstack, bool intmortar=false,R2 *Q=0)
- {
-     //cout << "AddMatElem" << Q << " "  << ie << endl;
-     Stack stack=pvoid2Stack(vstack);
-     MeshPoint mp= *MeshPointStack(stack);
-     R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-     const Mesh & Thu(Uh.Th);
-     const Mesh & Thv(Vh.Th);
-
-     bool same = (&Uh == & Vh) && !mapu && !mapt;
-     bool sameu =  &Th == & Thu && !mapu ;
-     bool samev =  &Th == & Thv && !mapt ;
-     const Triangle & T  = Th[it];
-     long npi;
-     long i,j;
-     bool classoptm = copt && Op.optiexpK;
-     assert(Op.MaxOp() <last_operatortype);
-     //
-
-
-     KN<bool> Dop(last_operatortype);
-     Op.DiffOp(Dop);
-     int lastop=1+Dop.last([](bool x){return x;});
-     //assert(lastop<=3);
-
-     if (ie<0)
-     {
-         for (npi=0;npi<FI.n;npi++) // loop on the integration point
-         {
-             QuadraturePoint pi(FI[npi]);
-             double coef = T.area*pi.a;
-             R2 Pt(pi),Ptu,Ptv;
-             R2 P(T(Pt)),Pu(P),Pv(P);
-             MeshPointStack(stack)->set(Th,P,Pt,T,label);
-
-             if(mapu)
-             Pu = R2( GetAny<double>((*mapu[0])(vstack)), GetAny<double>((*mapu[1])(vstack)));
-             if(mapt)
-             Pv = R2( GetAny<double>((*mapt[0])(vstack)), GetAny<double>((*mapt[1])(vstack)));
-             if(verbosity>9999 && (mapu || mapt) )
-             cout << " mapinng: " << P << " AddMatElem + map  -> (u) " << Pu << "  (t) ->"<< Pv << endl;
-             bool outsideu,outsidev;
-             // ici trouve le T
-             int iut=0,ivt=0;
-             const Triangle * tu,*tv;
-             if(sameu )
-             {
-                 tu =&T;
-                 Ptu=Pt;
-             }
-             else
-             {
-                 tu= Thu.Find(Pu,Ptu,outsideu);
-                 if( !tu ||  outsideu) {
-                     if(verbosity>100) cout << " On a pas trouver (u) " << P << " " << endl;
-                     continue;}}
-             if(same )
-             {
-                 tv=tu;
-                 outsidev=outsideu;
-                 Ptv=Ptu;
-             }
-             else if(samev)
-             {
-                 tv =&T;
-                 Ptv=Pt;
-
-             }
-             else
-             {
-                 tv= Thv.Find(Pv,Ptv,outsidev);
-                 if( !tv || outsidev) {
-                     if(verbosity>100) cout << " On a pas trouver (v) " << P << " " << endl;
-                     continue;
-                 }
-             }
-             iut = Thu(tu);
-             ivt = Thv(tv);
-             if( verbosity>1000) cout << " T " << it  << "  iut " << iut << " ivt " << ivt  <<  endl ;
-             FElement Ku(Uh[iut]);
-             FElement Kv(Vh[ivt]);
-             long n= Kv.NbDoF() ,m=Ku.NbDoF();
-             long N= Kv.N;
-             long M= Ku.N;
-             RNMK_ fv(p,n,N,lastop); //  the value for basic fonction
-             RNMK_ fu(p+ (same ?0:n*N*lastop) ,m,M,lastop); //  the value for basic fonction
-
-
-             Ku.BF(Dop,Ptu,fu);
-             if (classoptm) (*Op.optiexpK)(stack); // call optim version
-             if (!same) Kv.BF(Dop,Ptv,fv);
-             for ( i=0;  i<n;   i++ )
-             {
-
-                 // attention la fonction test donne la ligne
-                 //  et la fonction test est en second
-                 int ig = Kv(i);
-                 RNM_ wi(fv(i,'.','.'));
-                 for ( j=0;  j<m;   j++ )
-                 {
-                     RNM_ wj(fu(j,'.','.'));
-                     int il=0;
-                     int jg(Ku(j));
-                     if ( !sym ||  ig <= jg )
-                     for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                     {  // attention la fonction test donne la ligne
-                         //  et la fonction test est en second
-                         BilinearOperator::K ll(*l);
-                         pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                         double w_i =  wi(ii.first,ii.second);
-                         double w_j =  wj(jj.first,jj.second);
-                         R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack))   ;
-                         if( verbosity>1000) cout << ig << " " << jg << " "  <<  " " << ccc << " " <<  coef * ccc * w_i*w_j << " on T \n"   ;
-                         double wij =  w_i*w_j;
-                         if (abs(wij)>= 1e-10)
-                         A[make_pair(ig,jg)] += coef * ccc * wij;
-                     }
-                 }
-             }
-         }
-     }
-     else // int on edge ie
-     {
-         R2 PA,PB,E;
-         if(Q)
-         {
-             PA=Q[0];
-             PB=Q[1];
-             E=T(PB)-T(PA);
-             // cout << " AddMAtElem " <<  PA <<  " " << PB << " "<< sqrt((E,E))<< endl;
-         }
-         else
-         {
-             PA=TriangleHat[VerticesOfTriangularEdge[ie][0]];
-             PB=TriangleHat[VerticesOfTriangularEdge[ie][1]];
-             E=T.Edge(ie);
-         }
-         double le = sqrt((E,E));
-
-         for (npi=0;npi<FIb.n;npi++) // loop on the integration point
-         {
-             QuadratureFormular1dPoint pi( FIb[npi]);
-             double sa=pi.x,sb=1-sa;
-             double coef = le*pi.a;
-
-             R2 Pt(PA*sa+PB*sb ); //
-
-             R2 Ptu,Ptv;
-             R2 P(T(Pt)),Pu(P),Pv(P);
-             MeshPointStack(stack)->set(Th,P,Pt,T,label,R2(E.y,-E.x)/le,ie);
-             if(mapu)
-             Pu = R2( GetAny<double>((*mapu[0])(vstack)), GetAny<double>((*mapu[1])(vstack)));
-             if(mapt)
-             Pv = R2( GetAny<double>((*mapt[0])(vstack)), GetAny<double>((*mapt[1])(vstack)));
-
-             bool outsideu,outsidev;
-             // ici trouve le T
-             int iut=0,ivt=0;
-             const Triangle * tu, *tv;
-             if(sameu )
-             {
-                 tu =&T;
-                 Ptu=Pt;
-             }
-             else
-             {
-                 tu= Thu.Find(Pu,Ptu,outsideu);
-                 if( !tu ||  (outsideu && !intmortar) )  {
-                     //R dd=-1;
-                     //if(tu) { R2 PP((*tu)(Ptu)),PPP(P,PP) ; cout << PP << " " << sqrt( (PPP,PPP) ) <<"    "; }
-                     if(verbosity>100) cout << " On a pas trouver (u) " << P << " " <<Ptu << " " << tu <<   endl;
-                     continue;}}
-             iut = Thu(tu);
-
-
-             if(samev)
-             {
-                 tv =&T;
-                 Ptv=Pt;
-             }
-             else {
-                 tv= Thv.Find(Pv,Ptv,outsidev);
-                 if( !tv || (outsidev&& !intmortar))  {
-                     if(verbosity>100) cout << " On a pas trouver (v) " << P << " " << endl;
-                     continue;}}
-             ivt = Thv(tv);
-
-             FElement Ku(Uh[iut]);
-             FElement Kv(Vh[ivt]);
-             long n= Kv.NbDoF() ,m=Ku.NbDoF();
-             long N= Kv.N;
-             long M= Ku.N;
-             //  cout << P << " " <<  Pt << " " <<  iut << " " << ivt  << "  Ptu : " << Ptu << " Ptv: " << Ptv << " n:" << n << " m:" << m << endl;
-             RNMK_ fv(p,n,N,lastop); //  the value for basic fonction
-             RNMK_ fu(p+ (same ?0:n*N*lastop) ,m,M,lastop); //  the value for basic fonction
-
-             Ku.BF(Dop,Ptu,fu);
-             if( !same)
-             Kv.BF(Dop,Ptv,fv);
-
-
-             // int label=-999999; // a passer en argument
-
-             if (classoptm) (*Op.optiexpK)(stack); // call optim version
-
-
-             for ( i=0;  i<n;   i++ )
-             // if (onWhatIsEdge[ie][Kv.DFOnWhat(i)]) // juste the df on edge bofbof generaly wrong FH dec 2003
-             {
-                 RNM_ wi(fv(i,'.','.'));
-                 int ig=Kv(i);
-                 for ( j=0;  j<m;   j++ )
-                 {
-                     RNM_ wj(fu(j,'.','.'));
-                     int il=0;
-                     int jg=Ku(j);
-                     if( ! sym || ig <= jg )
-                     for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                     {
-                         BilinearOperator::K ll(*l);
-                         pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                         double w_i =  wi(ii.first,ii.second);
-                         double w_j =  wj(jj.first,jj.second);
-                         // R ccc = GetAny<R>(ll.second.eval(stack));
-
-                         R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                         double wij =  w_i*w_j;
-                         if (abs(wij)>= 1e-10&& (verbosity>1000))
-                         cout << " \t\t\t" << ig << " " << jg << " "  <<  ccc <<  " " <<  coef * ccc * w_i*w_j << " on edge \n" ;
-                         if (abs(wij)>= 1e-10)
-                         A[make_pair(ig,jg)] += wij*coef*ccc ;
-                     }
-                 }
-             }
-         }
-     }
-
-     *MeshPointStack(stack) = mp;
- }
 
 
     //3D volume
@@ -3904,7 +2734,7 @@ void  AddMatElem2<R,MeshS,FESpaceS,FESpaceS>(Expression const *const  mapu,Expre
         *MeshPointStack(stack) = mp;
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the old 2D version ----
+// case 2d
     // integral on the triangle it of Th (ie<0), on its edge ie, or on the segment Q[0],Q[1] of the reference
     // triangle (levelset), unknowns and test functions on any mesh2; mapu / mapt: optional maps of the
     // integration point for the unknown / test functions
@@ -4147,7 +2977,6 @@ void  AddMatElem2<R,MeshS,FESpaceS,FESpaceS>(Expression const *const  mapu,Expre
     {
         AddMatElem<R>(0,0,A,Th,Op,sym,it,ie,label,Uh,Vh,FI,FIb,p,vstack,intmortar,Q);
     }
-// ---- end of the Mesh2 version ----
 
 
 
@@ -4373,223 +3202,10 @@ void  AddMatElem2<R,MeshS,FESpaceS,FESpaceS>(Expression const *const  mapu,Expre
     }
 
 
-// 3D curve / 2D on meshL
-template<class R>
-void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,bool sym,int it,int ie,int label,
-                 const FESpaceL & Uh,const FESpace & Vh,const GQuadratureFormular<R1> & FI,const QuadratureFormular1d & FIb,
-                 double *p,void *vstack, bool intmortar=false)
-{
 
-    Stack stack=pvoid2Stack(vstack);
-    MeshPoint mp= *MeshPointStack(stack);
-    R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-    const MeshL & Thu(Uh.Th);
-    const Mesh & Thv(Vh.Th);
-
-    bool same = false;
-    const EdgeL &T = Th[it];
-    long npi;
-    long i,j;
-    bool classoptm = copt && Op.optiexpK;
-    assert(Op.MaxOp() <last_operatortype);
-
-    int lastop=0;
-    What_d Dop = Op.DiffOp(lastop);
-    KN<bool> Dop2(last_operatortype);
-    Op.DiffOp(Dop2);
-    int lastop2=lastop;//1+Dop2.last(binder1st<equal_to<bool> >(equal_to<bool>(),true));
-    double epsP=1e-6; // must be choose
-    
-    if (ie<0)
-    {
-        for (npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            GQuadraturePoint<R1> pi(FI[npi]);
-            double coef = T.mesure()*pi.a;
-            R1 Pt(pi),Ptu;
-            R2 Ptv;
-            R3 P(T(Pt));
-            R2 PP(P.p2());
-            bool outsideu,outsidev;
-            // ici trouve le T
-            int iut=0,ivt=0;
-            const EdgeL * tu;
-            const Triangle *tv;
-            if(&Th == & Thu) {
-                tu =&T;
-                Ptu=Pt;
-            }
-            else {
-                tu= Thu.Find(P,Ptu,outsideu);
-                if( !tu ||  outsideu) {
-                    if(verbosity>100) cout << " On a pas trouver (u) " << P << " " << endl;
-                    continue;
-                }
-            }
-            if(abs(P.z)>epsP) {outsidev=true;tv=0;}
-            else tv= Thv.Find(PP,Ptv,outsidev);
-            if( !tv || outsidev) {
-                if(verbosity>100) cout << " On a pas trouver (v) " << P << " " << endl;
-                continue;
-            }
-            iut = Thu(tu);
-            ivt = Thv(tv);
-            if( verbosity>1000) cout << " T " << it  << "  iut " << iut << " ivt " << ivt  <<  endl ;
-            FElementL Ku(Uh[iut]);
-            FElement Kv(Vh[ivt]);
-            long n= Kv.NbDoF() ,m=Ku.NbDoF();
-            long N= Kv.N, M= Ku.N;
-            RNMK_ fv(p,n,N,lastop2); //  the value for basic fonction       // AXEL  lastop2
-            RNMK_ fu(p+ (same ?0:n*N*lastop) ,m,M,lastop); //  the value for basic fonction     // lastop
-          //  cout << " same ?0:n*N*lastop " << same ?0:n*N*lastop << endl;
-
-            Ku.BF(Dop,Ptu,fu);
-            MeshPointStack(stack)->set(Th,P,Pt,T,label);
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-            if (!same) Kv.BF(Dop2,Ptv,fv);
-            for ( i=0;  i<n;   i++ ) {
-                // attention la fonction test donne la ligne
-                //  et la fonction test est en second
-                int ig = Kv(i);
-                RNM_ wi(fv(i,'.','.'));
-                for ( j=0;  j<m;   j++ ) {
-                    RNM_ wj(fu(j,'.','.'));
-                    int il=0;
-                    int jg(Ku(j));
-                    if ( !sym ||  ig <= jg )
-                        for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++) {
-                            // attention la fonction test donne la ligne
-                            //  et la fonction test est en second
-                            BilinearOperator::K ll(*l);
-                            pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                            double w_i =  wi(ii.first,ii.second);
-                            double w_j =  wj(jj.first,jj.second);
-                            R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                            if( verbosity>1000) cout << ig << " " << jg << " "  <<  " " << ccc << " " <<  coef * ccc * w_i*w_j << " T \n"   ;
-                            double wij =  w_i*w_j;
-                            if (abs(wij)>= 1e-10)
-                                A[make_pair(ig,jg)] += coef * ccc * wij;
-                        }
-                }
-            }
-        }
-    }
-    else // int on point ie
-        ffassert(0);
- 
-    *MeshPointStack(stack) = mp;
-}
-
-// 2D / 3D curve on meshL
-template<class R>
-void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,bool sym,int it,int ie,int label,
-                 const FESpace & Uh,const FESpaceL & Vh,const GQuadratureFormular<R1> & FI,const QuadratureFormular1d & FIb,
-                 double *p,void *vstack, bool intmortar=false)
-{
-
-    Stack stack=pvoid2Stack(vstack);
-    MeshPoint mp= *MeshPointStack(stack);
-    R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-    const Mesh & Thu(Uh.Th);
-    const MeshL & Thv(Vh.Th);
-
-    bool same = false;
-    const EdgeL &T = Th[it];
-    long npi;
-    long i,j;
-    bool classoptm = copt && Op.optiexpK;
-    assert(Op.MaxOp() <last_operatortype);
-
-    int lastop=0;
-    What_d Dop = Op.DiffOp(lastop);
-    KN<bool> Dop2(last_operatortype);
-    Op.DiffOp(Dop2);
-    int lastop2=lastop;//1+Dop2.last(binder1st<equal_to<bool> >(equal_to<bool>(),true));
-    double epsP=1e-6; // must be choose
-    
-    if (ie<0) {
-        for (npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            GQuadraturePoint<R1> pi(FI[npi]);
-            double coef = T.mesure()*pi.a;
-            R1 Pt(pi),Ptv;
-            R2 Ptu;
-            R3 P(T(Pt));
-            R2 PP(P.p2());
-            bool outsideu,outsidev;
-            // ici trouve le T
-            int iut=0,ivt=0;
-            const Triangle * tu;
-            const EdgeL *tv;
-            if(abs(P.z)>epsP) {outsidev=true;tu=0;}
-            else tu= Thu.Find(PP,Ptu,outsideu);
-              if( !tu ||  outsideu) {
-                if(verbosity>100) cout << " On a pas trouver (u) " << P << " " << endl;
-                continue;
-              }
-                        
-            if(&Th == & Thv ) {
-              tv =&T;
-              Ptv=Pt;
-            }
-            else {
-              tv= Thv.Find(P,Ptv,outsideu);
-              if( !tv ||  outsideu) {
-                if(verbosity>100) cout << " On a pas trouver (u) " << P << " " << endl;
-                continue;}
-            }
-            
-            iut = Thu(tu);
-            ivt = Thv(tv);
-            
-            if( verbosity>1000) cout << " T " << it  << "  iut " << iut << " ivt " << ivt  <<  endl ;
-            FElement Ku(Uh[iut]);
-            FElementL Kv(Vh[ivt]);
-            long n= Kv.NbDoF() ,m=Ku.NbDoF();
-            long N= Kv.N, M= Ku.N;
-            RNMK_ fv(p,n,N,lastop2); //  the value for basic fonction       // AXEL  lastop2
-            RNMK_ fu(p+ (same ?0:n*N*lastop) ,m,M,lastop); //  the value for basic fonction     // lastop
-          //  cout << " same ?0:n*N*lastop " << same ?0:n*N*lastop << endl;
-
-            Ku.BF(Dop2,Ptu,fu);
-            MeshPointStack(stack)->set(Th,P,Pt,T,label);
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-            if (!same) Kv.BF(Dop,Ptv,fv);
-            for ( i=0;  i<n;   i++ ) {
-                // attention la fonction test donne la ligne
-                //  et la fonction test est en second
-                int ig = Kv(i);
-                RNM_ wi(fv(i,'.','.'));
-                for ( j=0;  j<m;   j++ ) {
-                    RNM_ wj(fu(j,'.','.'));
-                    int il=0;
-                    int jg(Ku(j));
-                    if ( !sym ||  ig <= jg )
-                        for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++) {
-                            // attention la fonction test donne la ligne
-                            //  et la fonction test est en second
-                            BilinearOperator::K ll(*l);
-                            pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                            double w_i =  wi(ii.first,ii.second);
-                            double w_j =  wj(jj.first,jj.second);
-                            R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                            if( verbosity>1000) cout << ig << " " << jg << " "  <<  " " << ccc << " " <<  coef * ccc * w_i*w_j << " T \n"   ;
-                            double wij =  w_i*w_j;
-                            if (abs(wij)>= 1e-10)
-                                A[make_pair(ig,jg)] += coef * ccc * wij;
-                        }
-                }
-            }
-        }
-    }
-    else // int on point ie
-        ffassert(0);
- 
-    *MeshPointStack(stack) = mp;
-}
 
 // 3D Surf / 3D volume on meshS
-// ---- same functions for the generic 2D mesh (Mesh2), converted from the old 2D versions ----
+// case 2d
 // 3D curve / generic 2D mesh (mesh2) on meshL
 template<class R>
 void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,bool sym,int it,int ie,int label,
@@ -4802,7 +3418,6 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
 }
 
 // 3D Surf / 3D volume on meshS
-// ---- end of the Mesh2 versions ----
 
 template<class R>
 void  AddMatElem(MatriceMap<R> & A,const MeshS & Th,const BilinearOperator & Op,bool sym,int it,int ie,int label,
@@ -5218,306 +3833,6 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
    ////////////////////////////////////////////////
 
 
-    // creating an instance of AssembleBilinearForm with map
-    // case 2d
-    template<class R>
-    void AssembleBilinearForm(Stack stack,const Mesh & Th,const FESpace & Uh,const FESpace & Vh,bool sym,
-                              MatriceMap<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
-
-    {
-        /*FH:  case ..in 2D
-         in varf ...
-         all mesh can can be different ....
-         */
-        StackOfPtr2Free * sptr = WhereStackOfPtr2Free(stack);
-        bool sptrclean=true;
-        //     sptr->clean(); // modif FH mars 2006  clean Ptr
-
-        const CDomainOfIntegration & di= *b->di;
-        const Mesh * pThdi = GetAny<pmesh>( (* di.Th)(stack));
-        SHOWVERB(cout << " FormBilinear () " << endl);
-        //MatriceElementaireSymetrique<R> *mates =0;
-        // MatriceElementairePleine<R> *matep =0;
-        const int useopt=di.UseOpt(stack);
-        //double binside=di.binside(stack);
-        const bool intmortar=di.intmortar(stack);
-
-        if ( verbosity >1)
-        {
-            cout << " Integral(1)   on Th "<< &Th << " nv :  " << Th.nv << " nt : " << Th.nt << endl;
-            cout << "        Th/ u "<< &Uh.Th << " nv : " << Uh.Th.nv << "   nt : " << Uh.Th.nt << endl;
-            cout << "        Th/ v "<< &Vh.Th << " nv : " << Vh.Th.nv << "   nt : " << Vh.Th.nt << endl;
-            cout << "        suppose in mortar " << intmortar << "   levelset=  " << di.islevelset() << " withmap: " << di.withmap() << endl;
-        }
-        Expression  const * const mapt=*di.mapt?di.mapt:0 ;
-        Expression  const * const mapu=*di.mapu?di.mapu:0 ;
-        bool withmap =di.withmap();
-        //   ExecError(" no map  in the case (4) ??");}
-        ffassert(pThdi == & Th);
-
-        int mpi_rank = mpirankandsize != nullptr ? *mpirankandsize : 0;
-        int mpi_size = mpirankandsize != nullptr ? *(mpirankandsize+1) : 1;
-        int ti0 = mpi_rank*ceil(1.*Th.nt/mpi_size);
-        int ti1 = min(Th.nt,(int)((mpi_rank+1)*ceil(1.*Th.nt/mpi_size)));
-        int bei0 = mpi_rank*ceil(1.*Th.neb/mpi_size);
-        int bei1 = min(Th.neb,(int)((mpi_rank+1)*ceil(1.*Th.neb/mpi_size)));
-
-        //const vector<Expression>  & what(di.what);
-        CDomainOfIntegration::typeofkind  kind = di.kind;
-        set<int> setoflab;
-        bool all=true;
-        const QuadratureFormular1d & FIE = di.FIE(stack);
-        const QuadratureFormular & FITo = di.FIT(stack);
-        QuadratureFormular FIT(FITo,3);
-        bool VF=b->VF();  // finite Volume or discontinuous Galerkin
-        if (verbosity>2) cout << "  -- discontinuous Galerkin  =" << VF << " size of Mat =" << A.size()<< " Bytes\n";
-        if (verbosity>3)
-        {
-            if (CDomainOfIntegration::int1d==kind) cout << "  -- boundary int border ( nQP: "<< FIE.n << ") ,"  ;
-            else  if (CDomainOfIntegration::intalledges==kind) cout << "  -- boundary int all edges ( nQP: "<< FIE.n << "),"  ;
-            else  if (CDomainOfIntegration::intallVFedges==kind) cout << "  -- boundary int all VF edges nQP: ("<< FIE.n << ")," ;
-            else cout << "  --  int 2d   (nQP: "<< FIT.n << " ) in "  ;
-        }
-        // if(di.islevelset()) InternalError("Sorry no levelset integration type on this case (1)");
-        if(di.islevelset() && (CDomainOfIntegration::int1d!=kind) &&  (CDomainOfIntegration::int2d!=kind) )
-        InternalError("Sorry no levelset integration type on no int1d case");
-
-        /*
-         if (verbosity>3)
-         if (CDomainOfIntegration::int1d==kind) cout << "  -- boundary int border  " ;
-         else  if (CDomainOfIntegration::intalledges==kind) cout << "  -- boundary int all edges, "   ;
-         else  if (CDomainOfIntegration::intallVFedges==kind) cout << "  -- boundary int all VF edges, "   ;
-         else cout << "  --  int  in  " ; */
-        Expandsetoflab(stack,di, setoflab,all);
-        /*
-         for (size_t i=0;i<what.size();i++)
-         {long  lab  = GetAny<long>( (*what[i])(stack));
-         setoflab.insert(lab);
-         if ( verbosity>3) cout << lab << " ";
-         all=false;
-         }*/
-        if (verbosity>3) cout <<" Optimized = "<< useopt << ", ";
-        const E_F0 * poptiexp0=b->b->optiexp0;
-        // const E_F0 & optiexpK=*b->b->optiexpK;
-        int n_where_in_stack_opt=b->b->where_in_stack_opt.size();
-        R** where_in_stack =0;
-        if (n_where_in_stack_opt && useopt)
-        where_in_stack = new R * [n_where_in_stack_opt];
-        if (where_in_stack)
-        {
-            assert(b->b->v.size()==(size_t) n_where_in_stack_opt);
-            for (int i=0;i<n_where_in_stack_opt;i++)
-            {
-                int offset=b->b->where_in_stack_opt[i];
-                assert(offset>10);
-                where_in_stack[i]= static_cast<R *>(static_cast<void *>((char*)stack+offset));
-                *(where_in_stack[i])=0;
-            }
-
-
-            if(poptiexp0)
-            (*poptiexp0)(stack);
-            KN<bool> ok(b->b->v.size());
-            {  //   remove the zero coef in the liste
-                // R zero=R();
-                int il=0;
-                for (BilinearOperator::const_iterator l=b->b->v.begin();l!=b->b->v.end();l++,il++)
-                ok[il] =  ! (b->b->mesh_indep_stack_opt[il] && ( std::norm(*(where_in_stack[il])) < 1e-100 ) );
-            }
-            BilinearOperator b_nozer(*b->b,ok);
-            if (verbosity % 10 > 3 )
-            cout << "   -- nb term in bilinear form  (!0) : " << b_nozer.v.size()
-            << "  total " << n_where_in_stack_opt << endl;
-
-            if ( (verbosity/100) % 10 >= 2)
-            {
-                int il=0;
-
-                for (BilinearOperator::const_iterator l=b->b->v.begin();l!=b->b->v.end();l++,il++)
-                cout << il << " coef (" << l->first << ") = " << *(where_in_stack[il])
-                << " offset=" << b->b->where_in_stack_opt[il]
-                << " dep mesh " << l->second.MeshIndependent() << b->b->mesh_indep_stack_opt[il] << endl;
-            }
-        }
-        Stack_Ptr<R*>(stack,ElemMatPtrOffset) =where_in_stack;
-
-        KN<double>  p(Vh.esize()+ Uh.esize() );
-
-
-        if (verbosity >3)
-        {
-            if (all) cout << " all " << endl ;
-            else cout << endl;
-        }
-
-        if (di.kind == CDomainOfIntegration::int1d )
-        {
-
-            if(di.islevelset())
-            {
-                double uset = HUGE_VAL;
-                R2 Q[2];
-                double vol6[2];
-                KN<double> phi(Th.nv);phi=uset;
-                double f[3], ll=0;
-                for(int t=ti0; t< ti1;++t)
-                {
-                    if ( all || setoflab.find(Th[t].lab) != setoflab.end())
-                    {
-                        double umx=-HUGE_VAL,umn=HUGE_VAL;
-                        for(int i=0;i<3;++i)
-                        {
-                            int j= Th(t,i);
-                            if( phi[j]==uset)
-                            {
-                                MeshPointStack(stack)->setP(&Th,t,i);
-                                phi[j]= di.levelset(stack);//zzzz
-                            }
-                            f[i]=phi[j];
-                            umx = std::max(umx,phi[j]);
-                            umn = std::min(umn,phi[j]);
-
-                        }
-                        int ntp= IsoLineK(f,Q,1e-10);
-                        if(verbosity>999 && ntp==2)
-                        {
-                            const Triangle &T = Th[t];
-                            R2 E(T(Q[0]),T(Q[1]));
-                            double le=sqrt((E,E));
-                            ll += le;
-                            cout << "\t\t" << ntp <<" :  " << Q[0] << " " << Q[1] << " ;  "
-                            << f[0] << " " << f[1] << " " << f[2] << "  " << le << " / " << ll<<endl;
-                        }
-                        if( ntp==2)
-                        { if( withmap)
-                            AddMatElem(mapu,mapt,A,Th,*b->b,sym,t,10,Th[t].lab,Uh,Vh,FIT,FIE,p,stack,intmortar,Q);
-                            else
-                            AddMatElem(A,Th,*b->b,sym,t,10,Th[t].lab,Uh,Vh,FIT,FIE,p,stack,intmortar,Q);
-                            if(sptrclean) sptrclean=sptr->clean();
-                        }
-                    }
-                }
-                FIT =FITo;
-            }
-
-
-            else
-            {
-                for( int e=bei0;e<bei1;e++)
-                {
-                    if (all || setoflab.find(Th.bedges[e].lab) != setoflab.end())
-                    {
-                        int ie,i =Th.BoundaryElement(e,ie);
-                        if( withmap)
-                        AddMatElem(mapu,mapt,A,Th,*b->b,sym,i,ie,Th.bedges[e].lab,Uh,Vh,FIT,FIE,p,stack,intmortar);
-                        else
-                        AddMatElem(A,Th,*b->b,sym,i,ie,Th.bedges[e].lab,Uh,Vh,FIT,FIE,p,stack,intmortar);
-                        if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-                    }
-                }
-            }}
-        else if (di.kind == CDomainOfIntegration::intalledges)
-        {
-            cerr << " Sorry no implement to hard  "<< endl;
-            ExecError("FH: no intalledges on diff mesh ???");
-            ffassert(0); // a faire
-            if(withmap)
-            for (int i=ti0;i< ti1; i++)
-            {
-                if ( all || setoflab.find(Th[i].lab) != setoflab.end())
-                for (int ie=0;ie<3;ie++)
-                AddMatElem(mapu,mapt,A,Th,*b->b,sym,i,ie,Th[i].lab,Uh,Vh,FIT,FIE,p,stack,intmortar);
-                if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-
-
-            }
-
-            else
-            for (int i=ti0;i< ti1; i++)
-            {
-                if ( all || setoflab.find(Th[i].lab) != setoflab.end())
-                for (int ie=0;ie<3;ie++)
-                AddMatElem(A,Th,*b->b,sym,i,ie,Th[i].lab,Uh,Vh,FIT,FIE,p,stack,intmortar);
-                if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-
-
-            }
-
-        }
-        else if (di.kind == CDomainOfIntegration::intallVFedges)
-        {
-
-            cerr << " a faire intallVFedges " << endl;
-            ffassert(0);
-
-        }
-        else if (di.kind == CDomainOfIntegration::int2d )
-        {
-            // cerr << " a faire CDomainOfIntegration::int2d  " << endl;
-            if(di.islevelset())
-            {
-                double uset = HUGE_VAL;
-                R2 Q[2][3];
-                double vol6[2];
-                KN<double> phi(Th.nv);phi=uset;
-                double f[3];
-                for(int t=ti0; t< ti1;++t)
-                {
-                    if ( all || setoflab.find(Th[t].lab) != setoflab.end())
-                    {
-                        double umx=-HUGE_VAL,umn=HUGE_VAL;
-                        for(int i=0;i<3;++i)
-                        {
-                            int j= Th(t,i);
-                            if( phi[j]==uset)
-                            {
-                                MeshPointStack(stack)->setP(&Th,t,i);
-                                phi[j]= di.levelset(stack);//zzzz
-                            }
-                            f[i]=phi[j];
-                            umx = std::max(umx,phi[j]);
-                            umn = std::min(umn,phi[j]);
-
-                        }
-                        int nt= UnderIso(f,Q, vol6,1e-14);
-                        setQF<R2>(FIT,FITo,QuadratureFormular_T_1, Q,vol6,nt);
-                        if(FIT.n)
-                        {
-                            if(withmap)
-                            AddMatElem(mapu,mapt,A,Th,*b->b,sym,t,-1,Th[t].lab,Uh,Vh,FIT,FIE,p,stack);
-                            else
-                            AddMatElem(A,Th,*b->b,sym,t,-1,Th[t].lab,Uh,Vh,FIT,FIE,p,stack);
-                        }
-                        if(sptrclean) sptrclean=sptr->clean();
-                    }
-                }
-                FIT =FITo;
-            }
-            else
-
-            {
-                if(withmap)
-                for (int i=ti0;i< ti1; i++)
-                {
-                    if ( all || setoflab.find(Th[i].lab) != setoflab.end())
-                    AddMatElem(mapu,mapt,A,Th,*b->b,sym,i,-1,Th[i].lab,Uh,Vh,FIT,FIE,p,stack);
-                    if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-                }
-
-                else
-                for (int i=ti0;i< ti1; i++)
-                {
-                    if ( all || setoflab.find(Th[i].lab) != setoflab.end())
-                    AddMatElem(A,Th,*b->b,sym,i,-1,Th[i].lab,Uh,Vh,FIT,FIE,p,stack);
-                    if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-                }
-
-            }}
-        else
-        InternalError(" kind of CDomainOfIntegration unknown");
-
-        if (where_in_stack) delete [] where_in_stack;
-    }
 
     // creating an instance of AssembleBilinearForm with map
     // case 3D volume
@@ -6051,7 +4366,7 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
         if (where_in_stack) delete [] where_in_stack;
             }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the MeshS version ----
+// case 2d
     template<class R>
     void AssembleBilinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Uh,const FESpace2 & Vh,bool sym,
                               MatriceMap<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
@@ -6327,7 +4642,6 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
 
         if (where_in_stack) delete [] where_in_stack;
             }
-// ---- end of the Mesh2 version ----
 
 
 
@@ -6453,232 +4767,10 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
         if (where_in_stack) delete [] where_in_stack;
     }
 
-   // creating an instance of AssembleBilinearForm with map
-   // case 3D curve / 2D on meshL
-   template<class R>
-   void AssembleBilinearForm(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpace & Vh,bool sym,
-                             MatriceMap<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
 
-   {
-       StackOfPtr2Free * sptr = WhereStackOfPtr2Free(stack);
-       bool sptrclean=true;
-
-       const CDomainOfIntegration & di= *b->di;
-       pmeshL  pThdi = GetAny<pmeshL>((*b->di->Th)(stack));
-
-        int mpi_rank = mpirankandsize != nullptr ? *mpirankandsize : 0;
-        int mpi_size = mpirankandsize != nullptr ? *(mpirankandsize+1) : 1;
-        int ti0 = mpi_rank*ceil(1.*Th.nt/mpi_size);
-        int ti1 = min(Th.nt,(int)((mpi_rank+1)*ceil(1.*Th.nt/mpi_size)));
-        int bei0 = mpi_rank*ceil(1.*Th.nbe/mpi_size);
-        int bei1 = min(Th.nbe,(int)((mpi_rank+1)*ceil(1.*Th.nbe/mpi_size)));
-
-       SHOWVERB(cout << " FormBilinear () " << endl);
-
-       const int useopt=di.UseOpt(stack);
-       //double binside=di.binside(stack);
-       const bool intmortar=di.intmortar(stack);
-       if ( verbosity >1)
-       {
-           cout << " Integral(5)   on Th "<< &Th << " nv :  " << Th.nv << " nt : " << Th.nt << endl;
-           cout << "        Th/ u "<< &Uh.Th << " nv : " << Uh.Th.nv << "   nt : " << Uh.Th.nt << endl;
-           cout << "        Th/ v "<< &Vh.Th << " nv : " << Vh.Th.nv << "   nt : " << Vh.Th.nt << endl;
-           cout << "        suppose in mortar " << intmortar << "   levelset=  " << di.islevelset() << " withmap: " << di.withmap() << endl;
-       }
-       Expression  const * const mapt=*di.mapt?di.mapt:0 ;
-       Expression  const * const mapu=*di.mapu?di.mapu:0 ;
-       bool withmap =di.withmap();
-       assert(pThdi == & Th);
-       CDomainOfIntegration::typeofkind  kind = di.kind;
-       set<int> setoflab;
-       bool all=true;
-
-       const GQuadratureFormular<R1> & FITo = di.FIE(stack);
-       GQuadratureFormular<R1> FIT(FITo,3);
-
-       bool VF=b->VF();  // finite Volume or discontinuous Galerkin
-       if (verbosity>2) cout << "  -- discontinuous Galerkin  =" << VF << " size of Mat =" << A.size()<< " Bytes\n";
-
-       // if(di.islevelset()) InternalError("Sorry no levelset integration type on this case (1)");
-       if(di.islevelset() && (CDomainOfIntegration::int1d!=kind))
-           InternalError("Sorry no levelset integration type on no int1d case");
-
-       Expandsetoflab(stack,di, setoflab,all);
-
-       if (verbosity>3) cout <<" Optimized = "<< useopt << ", ";
-       const E_F0 * poptiexp0=b->b->optiexp0;
-       // const E_F0 & optiexpK=*b->b->optiexpK;
-       int n_where_in_stack_opt=b->b->where_in_stack_opt.size();
-       R** where_in_stack =0;
-       if (n_where_in_stack_opt && useopt)
-           where_in_stack = new R * [n_where_in_stack_opt];
-       if (where_in_stack) {
-           assert(b->b->v.size()==(size_t) n_where_in_stack_opt);
-           for (int i=0;i<n_where_in_stack_opt;i++) {
-               int offset=b->b->where_in_stack_opt[i];
-               assert(offset>10);
-               where_in_stack[i]= static_cast<R *>(static_cast<void *>((char*)stack+offset));
-               *(where_in_stack[i])=0;
-           }
-
-
-           if(poptiexp0)
-               (*poptiexp0)(stack);
-           KN<bool> ok(b->b->v.size());
-           int il=0;
-           for (BilinearOperator::const_iterator l=b->b->v.begin();l!=b->b->v.end();l++,il++)
-             ok[il] =  ! (b->b->mesh_indep_stack_opt[il] && ( std::norm(*(where_in_stack[il])) < 1e-100 ) );
-           
-           BilinearOperator b_nozer(*b->b,ok);
-           if (verbosity % 10 > 3 )
-               cout << "   -- nb term in bilinear form  (!0) : " << b_nozer.v.size()
-               << "  total " << n_where_in_stack_opt << endl;
-
-           if ( (verbosity/100) % 10 >= 2) {
-               int il=0;
-
-               for (BilinearOperator::const_iterator l=b->b->v.begin();l!=b->b->v.end();l++,il++)
-                   cout << il << " coef (" << l->first << ") = " << *(where_in_stack[il])
-                   << " offset=" << b->b->where_in_stack_opt[il]
-                   << " dep mesh " << l->second.MeshIndependent() << b->b->mesh_indep_stack_opt[il] << endl;
-           }
-       }
-       Stack_Ptr<R*>(stack,ElemMatPtrOffset) =where_in_stack;
-
-       KN<double>  p(Vh.esize()+ Uh.esize() );
-
-
-       if (verbosity >3) {
-           if (all) cout << " all " << endl ;
-           else cout << endl;
-       }
-
-       if (di.kind == CDomainOfIntegration::int1d ) {
-           if(di.islevelset())
-               ffassert(0);
-           else {
-                for (int i=ti0;i< ti1; i++) {
-                   if ( all || setoflab.find(Th[i].lab) != setoflab.end())
-                       AddMatElem(A,Th,*b->b,sym,i,-1,Th[i].lab,Uh,Vh,FIT,0,p,stack);
-                   if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-               }
-             }
-       }
-       else { cout << " di.kind " << di.kind << endl;
-           InternalError(" kind of CDomainOfIntegration unknown");
-       }
-       if (where_in_stack) delete [] where_in_stack;
-   }
-
-   // case 2D / 3D curve on meshL
-   template<class R>
-   void AssembleBilinearForm(Stack stack,const MeshL & Th,const FESpace & Uh,const FESpaceL & Vh,bool sym,
-                          MatriceMap<R>  & A, const  FormBilinear * b, int * mpirankandsize = nullptr)
-
-   {
-       StackOfPtr2Free * sptr = WhereStackOfPtr2Free(stack);
-       bool sptrclean=true;
-
-       const CDomainOfIntegration & di= *b->di;
-       pmeshL  pThdi = GetAny<pmeshL>((*b->di->Th)(stack));
-
-        int mpi_rank = mpirankandsize != nullptr ? *mpirankandsize : 0;
-        int mpi_size = mpirankandsize != nullptr ? *(mpirankandsize+1) : 1;
-        int ti0 = mpi_rank*ceil(1.*Th.nt/mpi_size);
-        int ti1 = min(Th.nt,(int)((mpi_rank+1)*ceil(1.*Th.nt/mpi_size)));
-        int bei0 = mpi_rank*ceil(1.*Th.nbe/mpi_size);
-        int bei1 = min(Th.nbe,(int)((mpi_rank+1)*ceil(1.*Th.nbe/mpi_size)));
-
-       SHOWVERB(cout << " FormBilinear () " << endl);
-
-       const int useopt=di.UseOpt(stack);
-       //double binside=di.binside(stack);
-       const bool intmortar=di.intmortar(stack);
-       if ( verbosity >1) {
-        cout << " Integral(6)   on Th "<< &Th << " nv :  " << Th.nv << " nt : " << Th.nt << endl;
-        cout << "        Th/ u "<< &Uh.Th << " nv : " << Uh.Th.nv << "   nt : " << Uh.Th.nt << endl;
-        cout << "        Th/ v "<< &Vh.Th << " nv : " << Vh.Th.nv << "   nt : " << Vh.Th.nt << endl;
-        cout << "        suppose in mortar " << intmortar << "   levelset=  " << di.islevelset() << " withmap: " << di.withmap() << endl;
-       }
-       Expression  const * const mapt=*di.mapt?di.mapt:0 ;
-       Expression  const * const mapu=*di.mapu?di.mapu:0 ;
-       bool withmap =di.withmap();
-       assert(pThdi == & Th);
-       CDomainOfIntegration::typeofkind  kind = di.kind;
-       set<int> setoflab;
-       bool all=true;
-
-       const GQuadratureFormular<R1> & FITo = di.FIE(stack);
-       GQuadratureFormular<R1> FIT(FITo,3);
-
-       bool VF=b->VF();  // finite Volume or discontinuous Galerkin
-       if (verbosity>2) cout << "  -- discontinuous Galerkin  =" << VF << " size of Mat =" << A.size()<< " Bytes\n";
-
-       // if(di.islevelset()) InternalError("Sorry no levelset integration type on this case (1)");
-       if(di.islevelset() && (CDomainOfIntegration::int1d!=kind))
-         InternalError("Sorry no levelset integration type on no int1d case");
-
-       Expandsetoflab(stack,di, setoflab,all);
-
-       if (verbosity>3) cout <<" Optimized = "<< useopt << ", ";
-       const E_F0 * poptiexp0=b->b->optiexp0;
-    // const E_F0 & optiexpK=*b->b->optiexpK;
-       int n_where_in_stack_opt=b->b->where_in_stack_opt.size();
-       R** where_in_stack =0;
-       if (n_where_in_stack_opt && useopt)
-         where_in_stack = new R * [n_where_in_stack_opt];
-       if (where_in_stack) {
-         assert(b->b->v.size()==(size_t) n_where_in_stack_opt);
-         for (int i=0;i<n_where_in_stack_opt;i++) {
-           int offset=b->b->where_in_stack_opt[i];
-           assert(offset>10);
-           where_in_stack[i]= static_cast<R *>(static_cast<void *>((char*)stack+offset));
-           *(where_in_stack[i])=0;
-         }
-         if(poptiexp0)
-           (*poptiexp0)(stack);
-         KN<bool> ok(b->b->v.size());
-         int il=0;
-         for (BilinearOperator::const_iterator l=b->b->v.begin();l!=b->b->v.end();l++,il++)
-           ok[il] =  ! (b->b->mesh_indep_stack_opt[il] && ( std::norm(*(where_in_stack[il])) < 1e-100 ) );
-        
-         BilinearOperator b_nozer(*b->b,ok);
-         if (verbosity % 10 > 3 ) cout << "   -- nb term in bilinear form  (!0) : " << b_nozer.v.size() << "  total " << n_where_in_stack_opt << endl;
-
-         if ( (verbosity/100) % 10 >= 2) {
-           int il=0;
-           for (BilinearOperator::const_iterator l=b->b->v.begin();l!=b->b->v.end();l++,il++)
-              cout << il << " coef (" << l->first << ") = " << *(where_in_stack[il]) << " offset=" << b->b->where_in_stack_opt[il]
-              << " dep mesh " << l->second.MeshIndependent() << b->b->mesh_indep_stack_opt[il] << endl;
-         }
-       }
-       Stack_Ptr<R*>(stack,ElemMatPtrOffset) =where_in_stack;
-       KN<double>  p(Vh.esize()+ Uh.esize() );
-
-       if (verbosity >3) {
-         if (all) cout << " all " << endl ;
-         else cout << endl;
-       }
-
-       if (di.kind == CDomainOfIntegration::int1d ) {
-         if(di.islevelset())
-           ffassert(0);
-         else {
-           for (int i=ti0;i< ti1; i++) {
-             if ( all || setoflab.find(Th[i].lab) != setoflab.end())
-               AddMatElem(A,Th,*b->b,sym,i,-1,Th[i].lab,Uh,Vh,FIT,0,p,stack);
-             if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-            }
-          }
-       }
-       else { cout << " di.kind " << di.kind << endl;
-         InternalError(" kind of CDomainOfIntegration unknown");
-       }
-       if (where_in_stack) delete [] where_in_stack;
-   }
 
 // case 3D Surf / 3D volume on meshS
-// ---- same functions for the generic 2D mesh (Mesh2), converted from the old 2D versions ----
+// case 2d
    // creating an instance of AssembleBilinearForm with map
    // case 3D curve / generic 2D mesh (mesh2) on meshL
    template<class R>
@@ -6904,7 +4996,6 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
    }
 
 // case 3D Surf / 3D volume on meshS
-// ---- end of the Mesh2 versions ----
 
  template<class R>
  void AssembleBilinearForm(Stack stack,const MeshS & Th,const FESpaceS & Uh,const FESpace3 & Vh,bool sym,
@@ -7737,278 +5828,6 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
     ////////////////////////////////////////////////
 
 
-    // xxxxxxxxxxxxxxxxx  modif a faire
-    // creating an instance of Element_Op with MatriceElementairePleine
-    // case 2d
-    template<class R>
-    void  Element_Op(MatriceElementairePleine<R,FESpace> & mat,const FElement & Ku,const FElement & Kv,double * p,int ie,int label,void *vstack,R2 *B)
-    {
-        Stack stack=pvoid2Stack(vstack);
-        typedef  FElement::Element Element;
-        MeshPoint mp= *MeshPointStack(stack);
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-
-        bool same = &Ku == & Kv;
-        const Element & T  = Ku.T;
-        throwassert(&T == &Kv.T);
-        const QuadratureFormular & FI = mat.FIT;
-        const QuadratureFormular1d & FIb = mat.FIE;
-        long npi;
-        R *a=mat.a;
-        R *pa=a;
-        long i,j;
-        long n= mat.n,m=mat.m,nx=n*m;
-        long N= Kv.N;
-        long M= Ku.N;
-
-
-
-
-
-        const Opera &Op(*mat.bilinearform);
-        bool classoptm = copt && Op.optiexpK;
-        bool oldopt=1;  // juin 2007 FH ???? a voir
-        int  iloop=0;
-        KN<bool> unvarexp(classoptm ? Op.optiexpK->sizevar() : 1);
-        if (Ku.number<1 && verbosity/100 && verbosity % 10 == 2)
-        cout << "Element_Op P: copt = " << copt << " " << classoptm << " opt: " << mat.optim << endl;
-        assert(Op.MaxOp() <last_operatortype);
-
-
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-  //      int lastop=1+Dop.last(binder1st<equal_to<bool> >(equal_to<bool>(),true);
-        int lastop=1+Dop.last([](bool x){return x;});
-        //assert(lastop<=3);
-        RNMK_ fv(p,n,N,lastop); //  the value for basic fonction
-        RNMK_ fu(p+ (same ?0:n*N*lastop) ,m,M,lastop); //  the value for basic fonction
-
-        for (i=0;i< nx;i++)
-        *pa++ = 0.;
-        if (ie<0 )//&& B==0)
-        for (npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            QuadraturePoint pi(FI[npi]);
-            R mes = B ? B->x : T.area;
-            R coef = mes *pi.a;
-            R2 Pt(pi);
-            pa =a;
-            Ku.BF(Dop,Pt,fu);
-            MeshPointStack(stack)->set(T(Pt),Pt,Kv);
-            if (classoptm) {
-                if( oldopt) (*Op.optiexpK)(stack); // call old optim version
-                else Op.optiexpK->eval(stack,iloop++,unvarexp); // new optim version
-            }
-            if (!same) Kv.BF(Dop,Pt,fv);
-            int il=0;
-            for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-            {  // attention la fonction test donne la ligne
-                //  et la fonction test est en second
-                BilinearOperator::K ll(*l);
-                //          pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                long jcomp= ll.first.first.first,jop=ll.first.first.second;
-                long icomp= ll.first.second.first,iop=ll.first.second.second;
-
-                R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                if ( copt && ( mat.optim==1) && Kv.number <1)
-                {
-                    R cc  =  GetAny<R>(ll.second.eval(stack));
-                    //cout << *(copt[il]) << " == " <<  cc << endl;
-                    CheckErrorOptimisation(cc,ccc,"Sorry error in Optimization (e) add:  int2d(Th,optimize=0)(...)");
-                   /* if ( ccc != cc) {
-                        cerr << cc << " != " << ccc << " => ";
-                        cerr << "Sorry error in Optimization (e) add:  int2d(Th,optimize=0)(...)" << endl;
-                        ExecError("In Optimized version "); }*/
-                }
-                int fi=Kv.dfcbegin(icomp);
-                int li=Kv.dfcend(icomp);
-                int fj=Ku.dfcbegin(jcomp);
-                int lj=Ku.dfcend(jcomp);
-                ccc *= coef;
-
-                // attention la fonction test donne la ligne
-                //  et la fonction test est en second
-                for ( i=fi;  i<li;   i++ )
-                {
-                    for ( j=fj;  j<lj;   j++ )
-                    {
-                        R w_i =  fv(i,icomp,iop);
-                        R w_j =  fu(j,jcomp,jop);
-                        mat(i,j) += ccc * w_i*w_j;
-                    }
-                }
-            }
-        }
-        else if(B)
-        {  // int on isovalue ...
-            R2 PA(B[0]),PB(B[1]);
-            R2 A=T(PA),B=T(PB);
-            R2 E(A,B);
-            double le = sqrt((E,E));
-            //  cout << " xxxx "<< le << " "<< A << " " << B << endl;
-            if(le > 1e-15) // bofbof ????
-            for (npi=0;npi<FIb.n;npi++) // loop on the integration point
-            {
-                pa =a;
-                QuadratureFormular1dPoint pi( FIb[npi]);
-                double coef = le*pi.a;
-                double sa=pi.x,sb=1-sa;
-                R2 Pt(PA*sa+PB*sb ); //
-                Ku.BF(Dop,Pt,fu);
-                if (!same) Kv.BF(Dop,Pt,fv);
-                // int label=-999999; // a passer en argument
-                MeshPointStack(stack)->set(T(Pt),Pt,Kv,-1,R2(-E.y,E.x)/le,-1); // normal exterior to {levelset<0}, as in the scalar int1d and in 3d
-                if (classoptm) (*Op.optiexpK)(stack); // call optim version
-                int il=0;
-                for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                {  // attention la fonction test donne la ligne
-                    //  et la fonction test est en second
-                    BilinearOperator::K ll(*l);
-                    //          pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                    long jcomp= ll.first.first.first,jop=ll.first.first.second;
-                    long icomp= ll.first.second.first,iop=ll.first.second.second;
-
-
-                    R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                    if ( copt && ( mat.optim==1) && Kv.number <1)
-                    {
-                        R cc  =  GetAny<R>(ll.second.eval(stack));
-                        //cout << *(copt[il]) << " == " <<  cc << endl;
-                        CheckErrorOptimisation(cc,ccc,"Sorry error in Optimization (f) add:  int2d(Th,optimize=0)(...)");
-                       /* if ( ccc != cc) {
-                            cerr << cc << " != " << ccc << " => ";
-                            cerr << "Sorry error in Optimization (f) add:  int2d(Th,optimize=0)(...)" << endl;
-                            ExecError("In Optimized version "); }*/
-                    }
-                    int fi=Kv.dfcbegin(icomp);
-                    int li=Kv.dfcend(icomp);
-                    int fj=Ku.dfcbegin(jcomp);
-                    int lj=Ku.dfcend(jcomp);
-                    ccc *= coef;
-
-                    // attention la fonction test donne la ligne
-                    //  et la fonction test est en second
-
-                    for ( i=fi;  i<li;   i++ )
-                    {
-                        for ( j=fj;  j<lj;   j++ )
-                        {
-                            R w_i =  fv(i,icomp,iop);
-                            R w_j =  fu(j,jcomp,jop);
-                            mat(i,j) += ccc * w_i*w_j;
-                        }
-                    }
-                }
-            }
-        }
-        else // int on edge ie
-        for (npi=0;npi<FIb.n;npi++) // loop on the integration point
-        {
-            pa =a;
-            QuadratureFormular1dPoint pi( FIb[npi]);
-            R2 E=T.Edge(ie);
-            double le = sqrt((E,E));
-            double coef = le*pi.a;
-            double sa=pi.x,sb=1-sa;
-            R2 PA(TriangleHat[VerticesOfTriangularEdge[ie][0]]),
-            PB(TriangleHat[VerticesOfTriangularEdge[ie][1]]);
-            R2 Pt(PA*sa+PB*sb ); //
-            Ku.BF(Dop,Pt,fu);
-            if (!same) Kv.BF(Dop,Pt,fv);
-            // int label=-999999; // a passer en argument
-            MeshPointStack(stack)->set(T(Pt),Pt,Kv,label,R2(E.y,-E.x)/le,ie);
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-            int il=0;
-            for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-            {  // attention la fonction test donne la ligne
-                //  et la fonction test est en second
-                BilinearOperator::K ll(*l);
-                //          pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                long jcomp= ll.first.first.first,jop=ll.first.first.second;
-                long icomp= ll.first.second.first,iop=ll.first.second.second;
-
-
-                R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                if ( copt && ( mat.optim==1) && Kv.number <1)
-                {
-                    R cc  =  GetAny<R>(ll.second.eval(stack));
-                    //cout << *(copt[il]) << " == " <<  cc << endl;
-                    CheckErrorOptimisation(cc,ccc,"Sorry error in Optimization (g) add:  int2d(Th,optimize=0)(...)");
-                   /* if ( ccc != cc) {
-                        cerr << cc << " != " << ccc << " => ";
-                        cerr << "Sorry error in Optimization (g) add:  int2d(Th,optimize=0)(...)" << endl;
-                        ExecError("In Optimized version "); }*/
-                }
-                int fi=Kv.dfcbegin(icomp);
-                int li=Kv.dfcend(icomp);
-                int fj=Ku.dfcbegin(jcomp);
-                int lj=Ku.dfcend(jcomp);
-                ccc *= coef;
-
-                // attention la fonction test donne la ligne
-                //  et la fonction test est en second
-
-                for ( i=fi;  i<li;   i++ )
-                {
-                    for ( j=fj;  j<lj;   j++ )
-                    {
-                        R w_i =  fv(i,icomp,iop);
-                        R w_j =  fu(j,jcomp,jop);
-                        mat(i,j) += ccc * w_i*w_j;
-                    }
-                }
-            }
-
-            /*
-             for ( i=0;  i<n;   i++ )
-             // if (onWhatIsEdge[ie][Kv.DFOnWhat(i)]) // juste the df on edge bofbof generaly wrong FH dec 2003
-             {
-             RNM_ wi(fv(i,'.','.'));
-             for ( j=0;  j<m;   j++,pa++ )
-             {
-             RNM_ wj(fu(j,'.','.'));
-             int il=0;
-             for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-             // if (onWhatIsEdge[ie][Kv.DFOnWhat(j)]) // juste the df on edge bofbof generaly wrong FH dec 2003
-             {
-             BilinearOperator::K ll(*l);
-             pair<int,int> jj(ll.first.first),ii(ll.first.second);
-
-             double w_i =  wi(ii.first,ii.second);
-             double w_j =  wj(jj.first,jj.second);
-             // R ccc = GetAny<R>(ll.second.eval(stack));
-
-             R ccc = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-             if ( copt && ( mat.optim==1) && Kv.number <1)
-             {
-             R cc  =  GetAny<R>(ll.second.eval(stack));
-             if ( ccc != cc) {
-             cerr << cc << " != " << ccc << " => ";
-             cerr << "Sorry error in Optimization (h) add:  int2d(Th,optimize=0)(...)" << endl;
-             ExecError("In Optimized version "); }
-             }
-             *pa += coef * ccc * w_i*w_j;
-             }
-             }
-             }
-             // else pa += m;  FH dec 2003
-             */
-        }
-
-
-        /*  pa=a;
-         if (Ku.Vh.Th(T) >=0 ) {
-         cout <<endl  << " Triangle " << Ku.Vh.Th(T) << " =  "<<  T[0] << ", " << T[1] << ", " << T[2] << " " << nx << endl;
-         for (int i=0;i<n;i++)
-         {
-         cout << setw(2) << i << setw(4) << mat.ni[i] << " :";
-         for (int j=0;j<m;j++)
-         cout << setw(5)  << (*pa++) << " ";
-         cout << endl;
-         } }
-         */
-        *MeshPointStack(stack) = mp;
-    }
 
 
 
@@ -8473,7 +6292,7 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
         *MeshPointStack(stack) = mp;
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the MeshS version ----
+// case 2d
     template<class R>
     void  Element_Op(MatriceElementairePleine<R,FESpace2> & mat,const FElement2 & Ku,const FElement2 & Kv,double * p,int ie,int label,void *vstack,R2 *B)
     {
@@ -8744,7 +6563,6 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
          */
         *MeshPointStack(stack) = mp;
     }
-// ---- end of the Mesh2 version ----
 
 
     // creating an instance of Element_Op with MatriceElementairePleine
@@ -8913,323 +6731,6 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
     ////////////////////////////////////////////////
     // using to define new solver
 
-    // creating an instance of Element_Op with MatriceElementaireSymetrique
-    // case 2d
-    // xxxxxxxxxxxxxxxxx  modif a faire
-    template<class R>
-    void  Element_Op(MatriceElementaireSymetrique<R,FESpace> & mat,const FElement & Ku,double * p,int ie,int label, void * vstack,R2*B)
-    {
-        Stack stack=pvoid2Stack(vstack);
-        MeshPoint mp= *MeshPointStack(stack);
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-        const Triangle & T  = Ku.T;
-        //  const QuadratureFormular & FI = QuadratureFormular_T_2;
-        //  const QuadratureFormular1d & FIb = QF_GaussLegendre2;
-        const QuadratureFormular & FI = mat.FIT;
-        const QuadratureFormular1d & FIb = mat.FIE;
-        long npi;
-        R *a=mat.a;
-        R *pa=a;
-        long i,j;
-        long n= mat.n,m=mat.m,nx=n*(m+1)/2;
-        long N= Ku.N;
-        //long M=N;
-        // bool show = Ku.Vh.Th(T)==0;
-        //    char * xxx[] ={" u"," v"," p"," q"," r"};
-        //char * xxxx[] ={" u'"," v'"," p'"," q'"," r'"};
-        //char * yyy[] ={" ","_x ","_y "};
-
-
-        throwassert(mat.bilinearform);
-
-        const Opera &Op(*mat.bilinearform);
-        bool classoptm = copt && Op.optiexpK;
-        // assert(  (copt !=0) ||  (Op.where_in_stack_opt.size() !=0) );
-        if (Ku.number<1  && verbosity/100 && verbosity % 10 == 2 )
-        cout << "Element_Op S: copt = " << copt << " " << classoptm << " opt "<< mat.optim << endl;
-        assert(Op.MaxOp() <last_operatortype);
-
-
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        // assert(lastop<=3);
-
-        RNMK_ fu(p,n,N,lastop); //  the value for basic fonction
-
-        pa =a;
-        for (i=0;i< nx;i++)
-        *pa++ = 0.;
-
-        if (ie<0)
-        for (npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            QuadraturePoint pi(FI[npi]);
-            double mes= B ? B->x :T.area;
-            double coef = mes*pi.a;
-            R2 Pt(pi);
-            pa =a;
-            Ku.BF(Dop,Pt,fu);
-            MeshPointStack(stack)->set(T(pi),pi,Ku);
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-            int il=0;
-            for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-            {  // attention la fonction test donne la ligne
-                //  et la fonction test est en second
-                BilinearOperator::K ll(*l);
-                //          pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                long jcomp= ll.first.first.first,jop=ll.first.first.second;
-                long icomp= ll.first.second.first,iop=ll.first.second.second;
-
-                R c = copt ? *(copt[il]): GetAny<R>(ll.second.eval(stack));
-                if ( copt && Ku.number <1)
-                {
-                    R cc  =  GetAny<R>(ll.second.eval(stack));
-                    // cout << *(copt[il]) << " == " <<  cc << endl;
-                    CheckErrorOptimisation(c,cc,"Sorry error in Optimization (l) add:  int2d(Th,optimize=0)(...)");
-                    /*
-                    if ( c != cc) {
-                        cerr << c << " != " << cc << " => ";
-                        cerr << "Sorry error in Optimization (l) add:  int2d(Th,optimize=0)(...)" << endl;
-                        ExecError("In Optimized version "); }*/
-                }
-                c *= coef ;
-                long fi=Ku.dfcbegin(icomp);
-                long li=Ku.dfcend(icomp);
-                long fj=Ku.dfcbegin(jcomp);
-                long lj=Ku.dfcend(jcomp);
-                if (verbosity>10 && Ku.Vh.Th(T) < 1 && npi < 1)
-                cout << " ic "<< icomp << fi<< " "<< lj << " "<< " c "<< jcomp << " " <<fj << " "<< lj << endl;
-                for ( i=fi;  i<li;   i++ )
-                for ( j=fj;  j<min(lj,i+1);  j++ ) //
-                {
-                    R w_i =  fu(i,icomp,iop);
-                    R w_j =  fu(j,jcomp,jop);
-
-                    mat(i,j)  +=  c * w_i*w_j;
-
-                }
-
-            }
-
-            /*
-             for ( i=0;  i<n;   i++ )
-             {
-             RNM_ wi(fu(i,'.','.'));
-             //    if (Ku.Vh.Th(T) < 1) cout << i <<" " <<Pt<< "wi =" << wi ;
-             for ( j=0;  j<=i;  j++,pa++ ) //
-             {
-
-             RNM_ wj(fu(j,'.','.'));
-             //   if (Ku.Vh.Th(T) < 1) cout << j <<" " <<Pt<< "wj =" << wj ;
-             int il=0;
-             for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-             {
-             const  BilinearOperator::K & ll(*l);
-             pair<int,int> ii(ll.first.first),jj(ll.first.second);
-             double w_i =  wi(ii.first,ii.second);
-             double w_j =  wj(jj.first,jj.second);
-
-             R c = copt ? *(copt[il]): GetAny<R>(ll.second.eval(stack));
-             if ( copt && Ku.number <1)
-             {
-             R cc  =  GetAny<R>(ll.second.eval(stack));
-             // cout << *(copt[il]) << " == " <<  cc << endl;
-             if ( c != cc) {
-             cerr << c << " != " << cc << " => ";
-             cerr << "Sorry error in Optimization (m) add:  int2d(Th,optimize=0)(...)" << endl;
-             ExecError("In Optimized version "); }
-             }
-
-             *pa += coef * c * w_i*w_j;
-             }
-             }
-
-             }*/
-
-        }
-        else if(B)
-        {
-            R2 PA(B[0]),PB(B[1]);
-            R2 A=T(PA),B=T(PB);
-            R2 E(A,B);
-            double le = sqrt((E,E));
-            if(le > 1e-15)
-            for (npi=0;npi<FIb.n;npi++) // loop on the integration point
-            {
-
-                pa =a;
-                QuadratureFormular1dPoint pi( FIb[npi]);
-
-                double coef = le*pi.a;
-                double sa=pi.x,sb=1-sa;
-                R2 Pt(PA*sa+PB*sb ); //
-                Ku.BF(Dop,Pt,fu);
-                // int label=-999999; // a passer en argument
-                MeshPointStack(stack)->set(T(Pt),Pt,Ku,0,R2(-E.y,E.x)/le,0); // normal exterior to {levelset<0}, as in the scalar int1d and in 3d
-                if (classoptm) (*Op.optiexpK)(stack); // call optim version
-
-                int il=0;
-                for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                {  // attention la fonction test donne la ligne
-                    //  et la fonction test est en second
-                    BilinearOperator::K ll(*l);
-                    //          pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                    long jcomp= ll.first.first.first,jop=ll.first.first.second;
-                    long icomp= ll.first.second.first,iop=ll.first.second.second;
-
-                    R c = copt ? *(copt[il]): GetAny<R>(ll.second.eval(stack));
-                    if ( copt && Ku.number <1)
-                    {
-                        R cc  =  GetAny<R>(ll.second.eval(stack));
-                        // cout << *(copt[il]) << " == " <<  cc << endl;
-                        CheckErrorOptimisation(c,cc,"Sorry error in Optimization (n) add:  int2d(Th,optimize=0)(...)");
-                        /*
-                        if ( c != cc) {
-                            cerr << c << " != " << cc << " => ";
-                            cerr << "Sorry error in Optimization (n) add:  int2d(Th,optimize=0)(...)" << endl;
-                            ExecError("In Optimized version "); }*/
-                    }
-                    c *= coef ;
-                    long fi=Ku.dfcbegin(icomp);
-                    long li=Ku.dfcend(icomp);
-                    long fj=Ku.dfcbegin(jcomp);
-                    long lj=Ku.dfcend(jcomp);
-
-                    for ( i=fi;  i<li;   i++ )
-                    for ( j=fj;  j<min(lj,i+1);  j++,pa++ ) //
-                    {
-                        R w_i =  fu(i,icomp,iop);
-                        R w_j =  fu(j,jcomp,jop);
-
-                        mat(i,j)  +=  c * w_i*w_j;
-                        /*
-                         if (Ku.Vh.Th(T) < 1 && npi < 1 && i < 1 && j < 1 )
-                         cout <<" + " << c << " (" <<coef << " " << w_i << " " << w_j << " " << jj.first << " " << jj.second << ") " ;
-                         */
-                    }
-
-                }
-            }
-        }
-        else    // int on edge ie
-        for (npi=0;npi<FIb.n;npi++) // loop on the integration point
-        {
-
-            pa =a;
-            QuadratureFormular1dPoint pi( FIb[npi]);
-            R2 E=T.Edge(ie);
-            double le = sqrt((E,E));
-            double coef = le*pi.a;
-            double sa=pi.x,sb=1-sa;
-            R2 PA(TriangleHat[VerticesOfTriangularEdge[ie][0]]),
-            PB(TriangleHat[VerticesOfTriangularEdge[ie][1]]);
-            R2 Pt(PA*sa+PB*sb ); //
-            Ku.BF(Dop,Pt,fu);
-            // int label=-999999; // a passer en argument
-            MeshPointStack(stack)->set(T(Pt),Pt,Ku,label,R2(E.y,-E.x)/le,ie);
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-
-            int il=0;
-            for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-            {  // attention la fonction test donne la ligne
-                //  et la fonction test est en second
-                BilinearOperator::K ll(*l);
-                //          pair<int,int> jj(ll.first.first),ii(ll.first.second);
-                long jcomp= ll.first.first.first,jop=ll.first.first.second;
-                long icomp= ll.first.second.first,iop=ll.first.second.second;
-
-                R c = copt ? *(copt[il]): GetAny<R>(ll.second.eval(stack));
-                if ( copt && Ku.number <1)
-                {
-                    R cc  =  GetAny<R>(ll.second.eval(stack));
-                    // cout << *(copt[il]) << " == " <<  cc << endl;
-                    CheckErrorOptimisation(c,cc,"Sorry error in Optimization (o) add:  int2d(Th,optimize=0)(...)");
-                    /*
-                    if ( c != cc) {
-                        cerr << c << " != " << cc << " => ";
-                        cerr << "Sorry error in Optimization (o) add:  int2d(Th,optimize=0)(...)" << endl;
-                        ExecError("In Optimized version "); }*/
-                }
-                c *= coef ;
-                long fi=Ku.dfcbegin(icomp);
-                long li=Ku.dfcend(icomp);
-                long fj=Ku.dfcbegin(jcomp);
-                long lj=Ku.dfcend(jcomp);
-
-                for ( i=fi;  i<li;   i++ )
-                for ( j=fj;  j<min(lj,i+1);  j++,pa++ ) //
-                {
-                    R w_i =  fu(i,icomp,iop);
-                    R w_j =  fu(j,jcomp,jop);
-
-                    mat(i,j)  +=  c * w_i*w_j;
-                    /*
-                     if (Ku.Vh.Th(T) < 1 && npi < 1 && i < 1 && j < 1 )
-                     cout <<" + " << c << " (" <<coef << " " << w_i << " " << w_j << " " << jj.first << " " << jj.second << ") " ;
-                     */
-                }
-
-            }
-
-            /*
-             for ( i=0;  i<n;   i++ )
-             // if ( onWhatIsEdge[ie][Ku.DFOnWhat(i)]) // generaly wrong FH dec 2003
-             {
-             RNM_ wi(fu(i,'.','.'));
-             for ( j=0;  j<=i;   j++,pa++ )
-             {
-             RNM_ wj(fu(j,'.','.'));
-             int il=0;
-             for (BilinearOperator::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-             // if (onWhatIsEdge[ie][Ku.DFOnWhat(j)]) // generaly wrong FH dec 2003
-             {
-             BilinearOperator::K ll(*l);
-             pair<int,int> ii(ll.first.first),jj(ll.first.second);
-             double w_i =  wi(ii.first,ii.second);
-             double w_j =  wj(jj.first,jj.second);
-             // R ccc = GetAny<R>(ll.second.eval(stack));
-             R ccc = copt ? *(copt[il]): GetAny<R>(ll.second.eval(stack));
-             if ( copt && Ku.number <1)
-             {
-             R cc  =  GetAny<R>(ll.second.eval(stack));
-             if ( ccc != cc) {
-             cerr << ccc << " != " << cc << ", xy = "<< T(Pt) << " => ";
-             cerr << "Sorry error in Optimization (d)  add:  int2d(Th,optimize=0)(...)" << endl;
-             ExecError("In Optimized version "); }
-             }
-
-             *pa += coef * ccc * w_i*w_j;
-             }
-             }
-             } //else pa+= i+1;
-             */
-        }
-
-        /*
-         pa=a;
-         if (Ku.Vh.Th(T) <=0 ) {
-         cout <<endl  << " Triangle " << Ku.Vh.Th(T) << " =  "<<  T[0] << ", " << T[1] << ", " << T[2] << " " << nx << endl;
-         for (int i=0;i<n;i++)
-         {
-         cout << setw(2) << i << setw(4) << mat.ni[i] << " :";
-         for (int j=0;j<=i;j++)
-         cout << setw(5)  << (*pa++) << " ";
-         cout << endl;
-         } }
-         pa=a;
-         for (int i=0;i<n;i++)
-         cout << mat.ni[i] << " " ;
-         for (int i=0;i<n;i++)
-         for (int j=0;j<n;j++,pa++)
-         if ( mat.ni[i]==150 && mat.nj[j] == 150)
-         cout << "a_150,150 = "<< *pa ;
-         cout << endl;
-         */
-
-        *MeshPointStack(stack) = mp;
-
-    }
 
 
 
@@ -9768,7 +7269,7 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
 
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the MeshS version ----
+// case 2d
     template<class R>
     void  Element_Op(MatriceElementaireSymetrique<R,FESpace2> & mat,const FElement2 & Ku,double * p,int ie,int label, void * vstack,R2 *B)
     {
@@ -10085,7 +7586,6 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
 
 
     }
-// ---- end of the Mesh2 version ----
 
 
     // creating an instance of Element_Op with MatriceElementaireSymetrique
@@ -10102,84 +7602,6 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
    // Element_rhs
    //////////////////////////////////
 
-    // #pragma optimization_level 0
-    // creating an instance of Element_rhs
-    // case 2d
-    template<class R>
-    void  Element_rhs(const FElement & Kv,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
-                      const QuadratureFormular & FI = QuadratureFormular_T_2,int optim=1)
-    {
-        Stack stack=pvoid2Stack(vstack);
-        MeshPoint mp=*MeshPointStack(stack) ;
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-        const Triangle & T  = Kv.T;
-        //  const QuadratureFormular & FI = QuadratureFormular_T_2;
-        //  const QuadratureFormular & FI = QuadratureFormular_T_2;
-        long npi;
-        long i,n=Kv.NbDoF(),N=Kv.N;
-
-        //  bool show = Kv.Vh.Th(T)==0;
-        //  char * xxx[] ={" u"," v,"," p"," q"," r"};
-        // char * xxxx[] ={" u'"," v',"," p'"," q'"," r'"};
-        // char * yyy[] ={" ","_x ","_y "};
-
-        bool classoptm = copt && Op.optiexpK;
-        // assert(  (copt !=0) ==  (Op.where_in_stack_opt.size() !=0) );
-        if (Kv.number<1  && verbosity/100 && verbosity % 10 == 2)
-        cout << "Element_rhs S0: copt = " << copt << " " << classoptm << " opt " << optim << endl;
-
-
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        assert(Op.MaxOp() <last_operatortype);
-
-        //  assert(lastop<=3);
-
-
-        RNMK_ fu(p,n,N,lastop); //  the value for basic fonction
-
-        for (npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            QuadraturePoint pi(FI[npi]);
-            double coef = T.area*pi.a;
-            R2 Pt(pi);
-            Kv.BF(Dop,Pt,fu);
-            MeshPointStack(stack)->set(T(Pt),Pt,Kv);
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-            for ( i=0;  i<n;   i++ )
-            {
-                RNM_ wi(fu(i,'.','.'));
-                int il=0;
-                for (LOperaD::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                {
-                    LOperaD::K ll(*l);
-                    pair<int,int> ii(ll.first);
-                    double w_i =  wi(ii.first,ii.second);
-                    //copt=0;
-                    R c = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack)); //GetAny<double>(ll.second.eval(stack));
-                    if ( copt && ( optim==1) && Kv.number <1)
-                    {
-                        R cc  =  GetAny<R>(ll.second.eval(stack));
-                        CheckErrorOptimisation(c,cc, "Sorry error in Optimization add:  (p) int2d(Th,optimize=0)(...)" );
-                        /*
-                        if ( c != cc) {
-                            cerr << c << " != " << cc << " => ";
-                            cerr << "Sorry error in Optimization add:  (p) int2d(Th,optimize=0)(...)" << endl;
-                            ExecError("In Optimized version "); }*/
-                    }
-                    //if (Kv.number<5) cout << il<< " " << i << "  c== " <<  c << endl;
-                    R a = coef * c * w_i;
-                    B[Kv(i)] += a;
-                }
-            }
-
-
-        }
-        *MeshPointStack(stack) = mp;
-
-
-    }
 
     // creating an instance of Element_rhs
     // case 3D volume
@@ -10328,7 +7750,7 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
         *MeshPointStack(stack) = mp;
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the MeshS version ----
+// case 2d
     template<class R>
     void  Element_rhs(const FElement2 & Kv,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
                       const QuadratureFormular & FI = QuadratureFormular_T_2,int optim=1)
@@ -10399,7 +7821,6 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
         }
         *MeshPointStack(stack) = mp;
     }
-// ---- end of the Mesh2 version ----
 
 
     // case 3D curve YYYY
@@ -10587,84 +8008,6 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
 
     // #pragma optimization_level 0
 
-    // creating an instance of Element_rhs
-    // case 2d
-    template<class R>
-    void  Element_rhs(const  Mesh & ThI,const Triangle & KI,
-                      const FESpace & Vh,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
-                      const QuadratureFormular & FI = QuadratureFormular_T_2,int optim=1)
-    {
-        Stack stack=pvoid2Stack(vstack);
-        MeshPoint mp=*MeshPointStack(stack) ;
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-        //    int maxd = Op.MaxOp();
-        //    assert(maxd<last_operatortype);
-        const Triangle * Kp=0;
-
-        bool classoptm = copt && Op.optiexpK;
-        // assert(  (copt !=0) ==  (Op.where_in_stack_opt.size() !=0) );
-        if (ThI(KI)<1 && verbosity/100 && verbosity % 10 == 2)
-
-        cout << "Element_rhs 3: copt = " << copt << " " << classoptm <<" opt " << optim<< endl;
-
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        assert(Op.MaxOp() <last_operatortype);
-
-        // assert(lastop<=3);
-
-        for (long npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            QuadraturePoint pi(FI[npi]);
-            R2 PI(KI(pi));
-            double coef = KI.area*pi.a;
-            MeshPointStack(stack)->set(ThI,PI,pi,KI,KI.lab);
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-            bool outside;
-            R2 Pt;
-            const Triangle & K  = *Vh.Th.Find(PI,Pt,outside,Kp);
-            if ( ! outside)
-            {
-                const  FElement  Kv= Vh[K];
-                long i,n=Kv.NbDoF(),N=Kv.N;
-                RNMK_ fu(p,n,N,lastop); //  the value for basic fonction
-                Kv.BF(Dop,Pt,fu);
-
-                for ( i=0;  i<n;   i++ )
-                {
-                    RNM_ wi(fu(i,'.','.'));
-                    int il=0;
-                    for (LOperaD::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                    {
-                        LOperaD::K ll(*l);
-                        pair<int,int> ii(ll.first);
-
-                        double w_i =  wi(ii.first,ii.second);
-
-                        R c = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));;//GetAny<double>(ll.second.eval(stack));
-                        if ( copt && ThI(KI) <1)
-                        {
-                            R cc  =  GetAny<R>(ll.second.eval(stack));
-                            CheckErrorOptimisation(c,cc,"Sorry error in Optimization (s) add:  int2d(Th,optimize=0)(...)");
-                            /*
-                            if ( c != cc) {
-                                cerr << c << " != " << cc << " => ";
-                                cerr << "Sorry error in Optimization (s) add:  int2d(Th,optimize=0)(...)" << endl;
-                                ExecError("In Optimized version "); }*/
-                        }
-
-                        R a = coef * c * w_i;
-                        B[Kv(i)] += a;
-                    }
-                }
-            }
-            Kp = & K;
-        }
-        *MeshPointStack(stack) = mp;
-
-
-    }
 
 
     // creating an instance of Element_rhs
@@ -10763,7 +8106,7 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
         ffassert(0);
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the old 2D version ----
+// case 2d
     template<class R>
     void  Element_rhs(Expression const * const mapt,const  Mesh2 & ThI,const Triangle2 & KI,
                       const FESpace2 & Vh,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
@@ -10775,7 +8118,6 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
     {   // integration 2d on 2 diff mesh: the version with a map, without map
         Element_rhs<R>(0,ThI,KI,Vh,Op,p,vstack,B,FI,optim);
     }
-// ---- end of the Mesh2 version ----
 
 
     // creating an instance of Element_rhs
@@ -10788,88 +8130,6 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
         ffassert(0);
     }
 
-    // creating an instance of Element_rhs
-    // case 2d
-    template<class R>
-    void  Element_rhs(Expression const * const mapt,const  Mesh & ThI,const Triangle & KI,
-                      const FESpace & Vh,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
-                      const QuadratureFormular & FI = QuadratureFormular_T_2,int optim=1)
-    {
-
-        Stack stack=pvoid2Stack(vstack);
-        MeshPoint mp=*MeshPointStack(stack) ;
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-        //    int maxd = Op.MaxOp();
-        //    assert(maxd<last_operatortype);
-        const Triangle * Kp=0;
-
-        bool classoptm = copt && Op.optiexpK;
-        // assert(  (copt !=0) ==  (Op.where_in_stack_opt.size() !=0) );
-        if (ThI(KI)<1 && verbosity/100 && verbosity % 10 == 2)
-
-        cout << "Element_rhs 3: copt = " << copt << " " << classoptm <<" opt " << optim<< endl;
-
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        assert(Op.MaxOp() <last_operatortype);
-
-        // assert(lastop<=3);
-
-        for (long npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            QuadraturePoint pi(FI[npi]);
-            R2 PIo(KI(pi)),PI(PIo);
-            double coef = KI.area*pi.a;
-            MeshPointStack(stack)->set(ThI,PI,pi,KI,KI.lab);
-            if(mapt)
-            { // move poit
-                PI= R2( GetAny<double>((*mapt[0])(vstack)), GetAny<double>((*mapt[1])(vstack)));
-                if(verbosity>9999) cout << "  Element_rhs mapt =" << PIo << " -> " <<PI << endl;
-            }
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-            bool outside;
-            R2 Pt;
-            const Triangle & K  = *Vh.Th.Find(PI,Pt,outside,Kp);
-            if ( ! outside)
-            {
-                const  FElement  Kv= Vh[K];
-                long i,n=Kv.NbDoF(),N=Kv.N;
-                RNMK_ fu(p,n,N,lastop); //  the value for basic fonction
-                Kv.BF(Dop,Pt,fu);
-
-                for ( i=0;  i<n;   i++ )
-                {
-                    RNM_ wi(fu(i,'.','.'));
-                    int il=0;
-                    for (LOperaD::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                    {
-                        LOperaD::K ll(*l);
-                        pair<int,int> ii(ll.first);
-
-                        double w_i =  wi(ii.first,ii.second);
-
-                        R c = copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));;//GetAny<double>(ll.second.eval(stack));
-                        if ( copt && ThI(KI) <1)
-                        {
-                            R cc  =  GetAny<R>(ll.second.eval(stack));
-                            if ( c != cc) {
-                                cerr << c << " != " << cc << " => ";
-                                cerr << "Sorry error in Optimization (s) add:  int2d(Th,optimize=0)(...)" << endl;
-                                ExecError("In Optimized version "); }
-                        }
-
-                        R a = coef * c * w_i;
-                        B[Kv(i)] += a;
-                    }
-                }
-            }
-            Kp = & K;
-        }
-        *MeshPointStack(stack) = mp;
-
-
-    }
     // creating an instance of Element_rhs
     // case 3D volume
     template<class R>
@@ -10955,7 +8215,7 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
         ffassert(0);
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the old 2D version ----
+// case 2d
     // integral on the triangle KI of ThI, test functions on another mesh; with mapt the test functions are
     // taken at the mapped point
     template<class R>
@@ -11025,7 +8285,6 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
         }
         *MeshPointStack(stack) = mp;
     }
-// ---- end of the Mesh2 version ----
 
     // creating an instance of Element_rhs
     // case 3D curve
@@ -11038,84 +8297,6 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
     }
 
 
-    // creating an instance of Element_rhs
-    // case 2d
-    template<class R>
-    void  Element_rhs(const FElement & Kv,int ie,int label,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
-                      const QuadratureFormular1d & FI = QF_GaussLegendre2,bool alledges=false,int optim=1)
-    {
-        Stack stack=pvoid2Stack(vstack);
-        MeshPoint mp=*MeshPointStack(stack) ;
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-        const Triangle & T  = Kv.T;
-        // const QuadratureFormular1d & FI = QF_GaussLegendre2;
-        long npi;
-        long i,n=Kv.NbDoF(),N=Kv.N;
-
-        //  bool show = Kv.Vh.Th(T)==0;
-        // char * xxx[] ={" u"," v,"," p"," q"," r"};
-        // char * xxxx[] ={" u'"," v',"," p'"," q'"," r'"};
-        // char * yyy[] ={" ","_x ","_y "};
-
-        bool classoptm = copt && Op.optiexpK;
-        // assert(  (copt !=0) ==  (Op.where_in_stack_opt.size() !=0) );
-        if (Kv.number<1 && verbosity/100 && verbosity % 10 == 2)
-        cout << "Element_rhs S: copt = " << copt << " " << classoptm << "opt " << optim << endl;
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        assert(Op.MaxOp() <last_operatortype);
-        // assert(lastop<=3);
-
-        RNMK_ fu(p,n,N,lastop); //  the value for basic fonction
-
-        for (npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            QuadratureFormular1dPoint pi( FI[npi]);
-            R2 E=T.Edge(ie);
-            double le = sqrt((E,E));
-            double coef = le*pi.a;
-            double sa=pi.x,sb=1-sa;
-            R2 PA(TriangleHat[VerticesOfTriangularEdge[ie][0]]),
-            PB(TriangleHat[VerticesOfTriangularEdge[ie][1]]);
-            R2 Pt(PA*sa+PB*sb ); //
-            Kv.BF(Dop,Pt,fu);
-            MeshPointStack(stack)->set(T(Pt),Pt,Kv,label,R2(E.y,-E.x)/le,ie);
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-
-            for ( i=0;  i<n;   i++ )
-            // if (alledges || onWhatIsEdge[ie][Kv.DFOnWhat(i)]) // bofbof faux si il y a des derives ..
-            {
-                RNM_ wi(fu(i,'.','.'));
-                int il=0;
-                for (LOperaD::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                {
-                    LOperaD::K ll(*l);
-                    pair<int,int> ii(ll.first);
-                    double w_i =  wi(ii.first,ii.second);
-                    R c =copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                    // FFCS - removing what is probably a small glitch
-                    if ( copt && ( optim==1) && Kv.number<1)
-                    {
-                        R cc  =  GetAny<R>(ll.second.eval(stack));
-                        if ( c != cc) {
-                            cerr << c << " =! " << cc << endl;
-                            cerr << "Sorry error in Optimization (v) add:  int2d(Th,optimize=0)(...)" << endl;
-                            ExecError("In Optimized version "); }
-                    }
-
-
-                    //= GetAny<double>(ll.second.eval(stack));
-
-                    B[Kv(i)] += coef * c * w_i;
-                }
-            }
-
-
-        }
-        *MeshPointStack(stack) = mp;
-
-    }
 
 
     // creating an instance of Element_rhs
@@ -11293,7 +8474,7 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
         *MeshPointStack(stack) = mp;
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the MeshS version ----
+// case 2d
     template<class R>
     void  Element_rhs(const FElement2 & Kv,int ie,int label,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
                       const QuadratureFormular1d & FI = QF_GaussLegendre2,bool alledges=false,int optim=1)
@@ -11372,7 +8553,6 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
         }
         *MeshPointStack(stack) = mp;
     }
-// ---- end of the Mesh2 version ----
 
 
     // creating an instance of Element_rhs
@@ -11446,85 +8626,6 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
     // end 3d
 
 
-    // creating an instance of Element_rhs
-    // case 2d
-    template<class R>
-    void  Element_rhs(const FElement & Kv,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
-                      const QuadratureFormular1d & FI ,const R2 & PPA,const R2 &PPB,int optim)
-    {
-        Stack stack=pvoid2Stack(vstack);
-        MeshPoint mp=*MeshPointStack(stack) ;
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-        const Triangle & T  = Kv.T;
-        R2 PA=T(PPA),PB=T(PPB);
-        // const QuadratureFormular1d & FI = QF_GaussLegendre2;
-        long npi;
-        long i,n=Kv.NbDoF(),N=Kv.N;
-
-        //  bool show = Kv.Vh.Th(T)==0;
-        // char * xxx[] ={" u"," v,"," p"," q"," r"};
-        // char * xxxx[] ={" u'"," v',"," p'"," q'"," r'"};
-        // char * yyy[] ={" ","_x ","_y "};
-
-        bool classoptm = copt && Op.optiexpK;
-        // assert(  (copt !=0) ==  (Op.where_in_stack_opt.size() !=0) );
-        if (Kv.number<1 && verbosity/100 && verbosity % 10 == 2)
-        cout << "Element_rhs(levelset) S: copt = " << copt << " " << classoptm <<" opt " << optim << endl;
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        assert(Op.MaxOp() <last_operatortype);
-        // assert(lastop<=3);
-
-        RNMK_ fu(p,n,N,lastop); //  the value for basic fonction
-
-        R2 E(PA,PB);
-        double le = sqrt((E,E));
-
-        //cout << " Element_rhs 2d " << PA << " " << PB << " " << le << " " << Kv.number <<  endl;
-        for (npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            QuadratureFormular1dPoint pi( FI[npi]);
-            double coef = le*pi.a;
-            double sa=pi.x,sb=1-sa;
-            R2 Pt(PPA*sa+PPB*sb ); //
-            Kv.BF(Dop,Pt,fu);
-            MeshPointStack(stack)->set(T(Pt),Pt,Kv,0,R2(-E.y,E.x)/le,0); // normal exterior to {levelset<0}, as in the scalar int1d and in 3d
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-
-            for ( i=0;  i<n;   i++ )
-            // if (alledges || onWhatIsEdge[ie][Kv.DFOnWhat(i)]) // bofbof faux si il y a des derives ..
-            {
-                RNM_ wi(fu(i,'.','.'));
-                int il=0;
-                for (LOperaD::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                {
-                    LOperaD::K ll(*l);
-                    pair<int,int> ii(ll.first);
-                    double w_i =  wi(ii.first,ii.second);
-                    R c =copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                    // FFCS - removing what is probably a small glitch
-                    if ( copt && ( optim==1) && Kv.number<1)
-                    {
-                        R cc  =  GetAny<R>(ll.second.eval(stack));
-                        if ( c != cc) {
-                            cerr << c << " =! " << cc << endl;
-                            cerr << "Sorry error in Optimization (w)  add:  int2d(Th,optimize=0)(...)" << endl;
-                            ExecError("In Optimized version "); }
-                    }
-
-
-                    //= GetAny<double>(ll.second.eval(stack));
-                  //  cout << "         " << coef<< " " << c << " " << w_i << " " << Kv(i) << " | " << Pt <<  endl;
-                    B[Kv(i)] += coef * c * w_i;
-                }
-            }
-
-
-        }
-        *MeshPointStack(stack) = mp;
-
-    }
 
 
     // case 3D surface
@@ -11535,7 +8636,7 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
         ffassert(0);
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the MeshS version ----
+// case 2d
     // level set: integral on the segment [PPA, PPB] of the reference triangle (from the old 2D version)
     template<class R>
     void  Element_rhs(const FElement2 & Kv,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
@@ -11613,7 +8714,6 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
         *MeshPointStack(stack) = mp;
 
     }
-// ---- end of the Mesh2 version ----
 
 
     // case 3D curve
@@ -11626,142 +8726,8 @@ void  Element_rhsVF(const FElementL & Kv,const FElementL & KKv,int ie,int iie,in
 
 
 
-    // creating an instance of Element_rhsVF
-    // case 2d
-    template<class R>
-    void  Element_rhsVF(const FElement & Kv,const FElement & KKv,int ie,int iie,int label,const LOperaD &Op,double * p,int *ip,void  * bstack,KN_<R> & B,
-                        const QuadratureFormular1d & FI = QF_GaussLegendre2,int optim=1)
-    // sier of ip
-    //  version correct the  29 april 2015 by. FH
-    //  missing before in case of jump, mean , .. in test functions
-    //  Thank to Lucas Franceschini <lucas.franceschini@ensta-paristech.fr>
-    {
-        pair_stack_double * bs=static_cast<pair_stack_double *>(bstack);
-        Stack stack= bs->first;
-        double binside = *bs->second; // truc FH pour fluide de grad2 (decentrage bizard)
-        bool onborder= &Kv.T == &KKv.T;
-        const FElement *pKKv= !onborder ?  & KKv : 0;
-        MeshPoint mp=*MeshPointStack(stack) ;
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-        const Triangle & T  = Kv.T;
-        // const QuadratureFormular1d & FI = QF_GaussLegendre2;
-        long npi;
-        long i,nv=Kv.NbDoF(),N=Kv.N;
-        long nnv=KKv.NbDoF();
-        assert(nv==nnv);
-        //  bool show = Kv.Vh.Th(T)==0;
-        // char * xxx[] ={" u"," v,"," p"," q"," r"};
-        // char * xxxx[] ={" u'"," v',"," p'"," q'"," r'"};
-        // char * yyy[] ={" ","_x ","_y "};
 
-        bool classoptm = copt && Op.optiexpK;
-        // assert(  (copt !=0) ==  (Op.where_in_stack_opt.size() !=0) );
-        if (Kv.number<1 && verbosity/100 && verbosity % 10 == 2)
-        cout << "Element_rhs S: copt = " << copt << " " << classoptm << " opt " << optim << endl;
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        //assert(Op.MaxOp() <last_operatortype);
-        // assert(lastop<=3);
-        int lffv = nv*N*last_operatortype;
-        int lp =nv*2;
-        KN_<int> pp(ip,lp),pk(ip+lp,lp),pkk(ip+2*lp,lp);
-        int n = BuildMEK_KK(lp,pp,pk,pkk,&Kv,pKKv);
-        RNMK_ fu(p,nv,N,lastop); //  the value for basic fonction
-        RNMK_ ffu( (double*) p  + lffv  ,nv,N,lastop); //  the value for basic fonction
-
-        R2 E=T.Edge(ie);
-        double le = sqrt((E,E));
-        R2 PA(TriangleHat[VerticesOfTriangularEdge[ie][0]]),
-        PB(TriangleHat[VerticesOfTriangularEdge[ie][1]]),
-        PC(TriangleHat[OppositeVertex[ie]]);
-        // warning the to edge are in opposite sens
-        R2 PP_A(TriangleHat[VerticesOfTriangularEdge[iie][1]]),
-        PP_B(TriangleHat[VerticesOfTriangularEdge[iie][0]]),
-        PP_C(TriangleHat[OppositeVertex[ie]]);
-        R2 Normal(E.perp()/-le);
-        double cmean = onborder ? 1. : 0.5;
-        for (npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            QuadratureFormular1dPoint pi( FI[npi]);
-            R2 E=T.Edge(ie);
-            double le = sqrt((E,E));
-            double coef = le*pi.a;
-            double sa=pi.x,sb=1-sa;
-            R2 PA(TriangleHat[VerticesOfTriangularEdge[ie][0]]),
-            PB(TriangleHat[VerticesOfTriangularEdge[ie][1]]);
-            R2 Pt(PA*sa+PB*sb ); //
-            R2 PP_t(PP_A*sa+PP_B*sb ); //
-            if (binside) {
-                Pt   = (1-binside)*Pt + binside*PC;
-                PP_t  = (1-binside)*PP_t + binside*PP_C; }
-            Kv.BF(Dop,Pt,fu);
-            if(onborder)
-            ffu=0;
-            else
-            KKv.BF(Dop,PP_t,ffu);
-
-            MeshPointStack(stack)->set(T(Pt),Pt,Kv,label,R2(E.y,-E.x)/le,ie);
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-
-            for ( i=0;  i<n;   i++ )
-            // if (alledges || onWhatIsEdge[ie][Kv.DFOnWhat(i)]) // bofbof faux si il y a des derives ..
-            {
-                int ik= pk[i];
-                int ikk=pkk[i];
-
-                RNM_ wi(fu(Max(ik,0),'.','.'));
-                RNM_ wwi(ffu(Max(ikk,0),'.','.'));
-                int il=0;
-                int dofik=ik>=0? Kv(ik):-1;
-                int dofikk=ikk>=0? KKv(ikk):-1;
-
-                for (LOperaD::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                {
-
-
-                    LOperaD::K ll(*l);
-                    pair<int,int> ii(ll.first);
-                    int iis = ii.second;
-                    int iicase  = iis / last_operatortype;
-                    iis %= last_operatortype;
-                    double w_i=0,ww_i=0;
-                    if(ik>=0) w_i =   wi(ii.first,iis );
-                    if( iicase>0 )
-                    {
-                        if( ikk>=0) ww_i =  wwi(ii.first,iis );
-                        if       (iicase==Code_Jump)      w_i = -w_i; ///(w_i = ww_i-w_i); // jump
-                        else  if (iicase==Code_Mean)      ww_i=w_i = cmean*  (w_i + ww_i ); // average
-                        else  if (iicase==Code_OtherSide) std::swap(w_i,ww_i);  // valeur de autre cote
-                        else ffassert(0);
-                    }
-                    R c =copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                    // FFCS - removing what is probably a small glitch
-                    if ( copt && ( optim==1) && Kv.number<1)
-                    {
-                        R cc  =  GetAny<R>(ll.second.eval(stack));
-                        if ( c != cc) {
-                            cerr << c << " =! " << cc << endl;
-                            cerr << "Sorry error in Optimization (x) add:  int2d(Th,optimize=0)(...)" << endl;
-                            ExecError("In Optimized version "); }
-                    }
-
-
-                    //= GetAny<double>(ll.second.eval(stack));
-
-                    if(dofik>=0) B[dofik] += coef * c * w_i;
-                    if(dofikk>=0) B[dofikk] += coef * c * ww_i;
-
-                }
-            }
-
-
-        }
-        *MeshPointStack(stack) = mp;
-
-    }
-
-// ---- same function for the generic 2D mesh (Mesh2), converted from the old 2D version ----
+// case 2d
 template<class R>
     void  Element_rhsVF(const FElement2 & Kv,const FElement2 & KKv,int ie,int iie,int label,const LOperaD &Op,double * p,int *ip,void  * bstack,KN_<R> & B,
                         const QuadratureFormular1d & FI = QF_GaussLegendre2,int optim=1)
@@ -11893,7 +8859,6 @@ template<class R>
         *MeshPointStack(stack) = mp;
 
     }
-// ---- end of the Mesh2 version (from the old 2D) ----
 
 
 // creating an instance of Element_rhs
@@ -12217,7 +9182,7 @@ void  Element_rhs(const  Mesh3 & ThI,const Mesh3::Element & KI, const FESpace3 &
         ffassert(0);
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the old 2D version ----
+// case 2d
     template<class R>
     void  Element_rhs(Expression const * const mapt,const  Mesh2 & ThI,const Triangle2 & KI, const FESpace2 & Vh,
                       int ie,int label,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
@@ -12231,7 +9196,6 @@ void  Element_rhs(const  Mesh3 & ThI,const Mesh3::Element & KI, const FESpace3 &
     {   // integration 1d on 2 diff mesh: the version with a map, without map
         Element_rhs<R>(0,ThI,KI,Vh,ie,label,Op,p,vstack,B,FI,alledges,intmortar,Q,optim);
     }
-// ---- end of the Mesh2 version ----
 
 
     // creating an instance of Element_rhs
@@ -12245,211 +9209,6 @@ void  Element_rhs(const  Mesh3 & ThI,const Mesh3::Element & KI, const FESpace3 &
         ffassert(0);
     }
 
-    // creating an instance of Element_rhs
-    // case 2d
-    template<class R>
-    void  Element_rhs(const  Mesh & ThI,const Triangle & KI, const FESpace & Vh,
-                      int ie,int label,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
-                      const QuadratureFormular1d & FI = QF_GaussLegendre2,bool alledges=false,bool intmortar=false,
-                      R2 *Q=0,int optim=1)
-    {
-        // integration 1d on 2 diff mesh
-
-        Stack stack=pvoid2Stack(vstack);
-        MeshPoint mp=*MeshPointStack(stack) ;
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-
-
-        bool classoptm = copt && Op.optiexpK;
-        //assert(  (copt !=0) ==  (Op.where_in_stack_opt.size() !=0) );
-        if (ThI.number(KI)<1 && verbosity/100 && verbosity % 10 == 2)
-        cout << "Element_rhs S: copt = " << copt << " " << classoptm << " opt " << optim << endl;
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        assert(Op.MaxOp() <last_operatortype);
-        // assert(lastop<=3);
-        const Triangle & T  = KI;
-        long npi;
-
-        const Triangle * Kp=0;
-        R2 PA,PB,E;
-        if( Q==0)
-        {
-            PA=TriangleHat[VerticesOfTriangularEdge[ie][0]];
-            PB=TriangleHat[VerticesOfTriangularEdge[ie][1]];
-            E=T.Edge(ie);
-        }
-        else
-        {
-            PA=Q[0];
-            PB=Q[1];
-            E=T(PB)-T(PA);
-        }
-        double le = sqrt((E,E));
-
-        for (npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            QuadratureFormular1dPoint pi( FI[npi]);
-
-
-            double coef = le*pi.a;
-            double sa=pi.x,sb=1-sa;
-            R2 Pt(PA*sa+PB*sb ); //
-            R2 PI(KI(Pt));
-            //   Kv.BF(Dop,Pt,fu);
-            MeshPointStack(stack)->set(ThI,PI,Pt,KI,label,R2(E.y,-E.x)/le,ie);
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-            bool outside;
-            R2 PIt;
-            const Triangle & K  = *Vh.Th.Find(PI,PIt,outside,Kp);
-            if ( ! outside || intmortar) //  FH march 2009 ???
-            {
-                const  FElement  Kv= Vh[K];
-                long i,n=Kv.NbDoF(),N=Kv.N;
-                RNMK_ fu(p,n,N,lastop); //  the value for basic fonction
-                Kv.BF(Dop,PIt,fu);
-
-                for ( i=0;  i<n;   i++ )
-                // if (alledges || onWhatIsEdge[ie][Kv.DFOnWhat(i)]) // bofbof faux si il y a des derives ..
-                {
-                    RNM_ wi(fu(i,'.','.'));
-                    int il=0;
-                    for (LOperaD::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                    {
-                        LOperaD::K ll(*l);
-                        pair<int,int> ii(ll.first);
-                        double w_i =  wi(ii.first,ii.second);
-                        R c =copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                        // FFCS - removing what is probably a small glitch
-                        if ( copt && ( optim==1) && Kv.number<1)
-                        {
-                            R cc  =  GetAny<R>(ll.second.eval(stack));
-                            if ( abs(c-cc) >   abs(c)*1e-10) {
-                                cerr << c << " =! " << cc << " diff " << c -cc << endl;
-                                cerr << "Sorry error in Optimization (z) add:  int1d(Th,optimize=0)(...)" << endl;
-                                cerr << " PI = " << PI << " in K v " << Vh.Th(K) << " " << " K in Th " <<ThI.number(KI) <<  " "<< PIt << endl;
-                                ExecError("In Optimized version "); }
-                        }
-
-
-                        //= GetAny<double>(ll.second.eval(stack));
-
-                        B[Kv(i)] += coef * c * w_i;
-                    }
-                }
-
-            }
-        }
-        *MeshPointStack(stack) = mp;
-
-    }
-    // creating an instance of Element_rhs
-    // case 2d
-    template<class R>
-    void  Element_rhs(Expression const * const mapt,const  Mesh & ThI,const Triangle & KI, const FESpace & Vh,
-                      int ie,int label,const LOperaD &Op,double * p,void * vstack,KN_<R> & B,
-                      const QuadratureFormular1d & FI = QF_GaussLegendre2,bool alledges=false,bool intmortar=false,
-                      R2 *Q=0,int optim=1)
-    {
-        // integration 1d on 2 diff mesh
-        //  ffassert(0);
-        Stack stack=pvoid2Stack(vstack);
-        MeshPoint mp=*MeshPointStack(stack) ;
-        R ** copt = Stack_Ptr<R*>(stack,ElemMatPtrOffset);
-
-
-        bool classoptm = copt && Op.optiexpK;
-        //assert(  (copt !=0) ==  (Op.where_in_stack_opt.size() !=0) );
-        if (ThI.number(KI)<1 && verbosity/100 && verbosity % 10 == 2)
-        cout << "Element_rhs S: copt = " << copt << " " << classoptm << " opt " << optim << endl;
-        KN<bool> Dop(last_operatortype);
-        Op.DiffOp(Dop);
-        int lastop=1+Dop.last([](bool x){return x;});
-        assert(Op.MaxOp() <last_operatortype);
-        // assert(lastop<=3);
-        const Triangle & T  = KI;
-        long npi;
-
-        const Triangle * Kp=0;
-        R2 PA,PB,E;
-        if( Q==0)
-        {
-            PA=TriangleHat[VerticesOfTriangularEdge[ie][0]];
-            PB=TriangleHat[VerticesOfTriangularEdge[ie][1]];
-            E=T.Edge(ie);
-        }
-        else
-        {
-            PA=Q[0];
-            PB=Q[1];
-            E=T(PB)-T(PA);
-        }
-        double le = sqrt((E,E));
-
-        for (npi=0;npi<FI.n;npi++) // loop on the integration point
-        {
-            QuadratureFormular1dPoint pi( FI[npi]);
-
-
-            double coef = le*pi.a;
-            double sa=pi.x,sb=1-sa;
-            R2 Pt(PA*sa+PB*sb ); //
-            R2 PIo(KI(Pt)),PI(PIo);
-            //   Kv.BF(Dop,Pt,fu);
-            MeshPointStack(stack)->set(ThI,PI,Pt,KI,label,R2(E.y,-E.x)/le,ie);
-            if(mapt)
-            { // move poit
-                PI= R2( GetAny<double>((*mapt[0])(vstack)), GetAny<double>((*mapt[1])(vstack)));
-                if(verbosity>9999) cout << "  Element_rhs(2) mapt =" << PIo << " -> " <<PI << endl;
-            }
-
-            if (classoptm) (*Op.optiexpK)(stack); // call optim version
-            bool outside;
-            R2 PIt;
-            const Triangle & K  = *Vh.Th.Find(PI,PIt,outside,Kp);
-            if ( ! outside || intmortar) //  FH march 2009 ???
-            {
-                const  FElement  Kv= Vh[K];
-                long i,n=Kv.NbDoF(),N=Kv.N;
-                RNMK_ fu(p,n,N,lastop); //  the value for basic fonction
-                Kv.BF(Dop,PIt,fu);
-
-                for ( i=0;  i<n;   i++ )
-                // if (alledges || onWhatIsEdge[ie][Kv.DFOnWhat(i)]) // bofbof faux si il y a des derives ..
-                {
-                    RNM_ wi(fu(i,'.','.'));
-                    int il=0;
-                    for (LOperaD::const_iterator l=Op.v.begin();l!=Op.v.end();l++,il++)
-                    {
-                        LOperaD::K ll(*l);
-                        pair<int,int> ii(ll.first);
-                        double w_i =  wi(ii.first,ii.second);
-                        R c =copt ? *(copt[il]) : GetAny<R>(ll.second.eval(stack));
-                        // FFCS - removing what is probably a small glitch
-                        if ( copt && ( optim==1) && Kv.number<1)
-                        {
-                            R cc  =  GetAny<R>(ll.second.eval(stack));
-                            if ( abs(c-cc) >   abs(c)*1e-10) {
-                                cerr << c << " =! " << cc << " diff = " << c-cc << endl;
-                                cerr << "Sorry error in Optimization (z) add:  int1d(Th,optimize=0)(...)" << endl;
-                                cerr << " Pt = " << Pt << " in Kv " << Vh.Th(K) << "K in Th " << ThI.number(KI) << " "<< PIt << endl;
-
-                                ExecError("In Optimized version "); }
-                        }
-
-
-                        //= GetAny<double>(ll.second.eval(stack));
-
-                        B[Kv(i)] += coef * c * w_i;
-                    }
-                }
-
-            }
-        }
-        *MeshPointStack(stack) = mp;
-
-    }
 
 
     // creating an instance of Element_rhs
@@ -12463,7 +9222,7 @@ void  Element_rhs(const  Mesh3 & ThI,const Mesh3::Element & KI, const FESpace3 &
      ffassert(0);
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the old 2D version ----
+// case 2d
     // integral on an edge (or on the segment Q[0],Q[1] of the reference triangle) of the triangle KI of ThI,
     // test functions on another mesh; with mapt the test functions are taken at the mapped point
     template<class R>
@@ -12557,7 +9316,6 @@ void  Element_rhs(const  Mesh3 & ThI,const Mesh3::Element & KI, const FESpace3 &
         }
         *MeshPointStack(stack) = mp;
     }
-// ---- end of the Mesh2 version ----
 
     // creating an instance of Element_rhs
     // case 3D curve
@@ -12719,164 +9477,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
    // AssembleBC
    //////////////////////////////////
 
-  // creating an instance of AssembleBC
-    // case 2d
-    template<class R>
-    void AssembleBC(Stack stack,const Mesh & Th,const FESpace & Uh,const FESpace & Vh,bool sym,
-                    MatriceCreuse<R>  * A,KN_<R> * B,KN_<R> * X, const  BC_set * bc, double tgv, int * mpirankandsize)
-
-    {
-        MeshPoint *mps= MeshPointStack(stack),mp=*mps;
-        StackOfPtr2Free * sptr = WhereStackOfPtr2Free(stack);
-        bool sptrclean=true;
-        //     sptr->clean(); // modif FH mars 2006  clean Ptr
-
-        int ktbc=0, nbon =0;
-        bool Aii = A && A->n == A->m;
-
-        int Nbcomp=Vh.N;
-        Check(bc,Nbcomp);
-        ffassert(Vh.N == Uh.N);
-        TabFuncArg tabexp(stack,Vh.N);
-        KN<double> buf((long int)Vh.MaximalNbOfDF() * (long int)last_operatortype * (long int)Vh.N);
-        int ndofBC = Aii ?  A->n : 1;
-        KN<char> onBC(ndofBC);
-        onBC= '\0';
-
-        if (mpirankandsize && mpirankandsize[0] != 0) { // if tgv < 0, the diagonal term is handled by rank 0
-            if (std::abs(tgv+1.0) < 1.0e-10)
-            tgv = -10;
-            else if (std::abs(tgv+2.0) < 1.0e-10)
-            tgv = -20;
-            else if (std::abs(tgv+3.0) < 1.0e-10)
-            tgv = -30;
-        }
-
-        KN<R> gg(buf);
-        if ( B && B->N() != Vh.NbOfDF) ExecError("AssembleBC size rhs and nb of DF of Vh");
-        if(verbosity>99) cout << " Problem : BC_set "<< typeid(R).name() << " " ;
-        nbon =bc->on.size();
-        set<long> on;
-        Expandsetoflab(stack,*bc, on);
-        /*
-         for (int i=0;i<nbon;i++)
-         {
-         long  lab  = GetAny<long>( (*bc->on[i])(stack));
-         if(verbosity>99) cout << lab << " " ;
-         on.insert(lab);
-         }
-         if(verbosity>99)
-         cout << endl;
-         */
-        int kk=bc->bc.size();
-
-        const int dim=Vh.N;
-        FElement::aIPJ ipj(Vh[0].Pi_h_ipj());
-        FElement::aR2  PtHat(Vh[0].Pi_h_R2());
-
-        KN<int> PtonB(PtHat.N());
-
-        KN<double>   Aipj(ipj.N());
-        KNM<R>  Vp(dim,PtHat.N());
-        double tgv1=tgv <0? ((mpirankandsize && mpirankandsize[0] != 0) ? 0 : 1): tgv; // change 21 dec 2010 FH (Hack of ILU)
-
-        // if(mpirank==0) cout << "Th.neb=" << Th.neb << ",tgv = " << tgv << ", kk="<< kk  << endl;
-        for (int ib=0;ib<Th.neb;ib++)
-        {
-            int ie;
-            int it = Th.BoundaryElement(ib,ie);
-            int r =Th.bedges[ib].lab;
-            if (on.find(r) != on.end() )
-            {
-                
-                const FElement K(Uh[it]);
-                R2 E=K.T.Edge(ie);
-                double le = sqrt((E,E));
-
-                ktbc++;
-                if(verbosity>99)   cout << "BC " << it << " " << ie << " lab=" << r <<  ":\t"
-                << K.T[VerticesOfTriangularEdge[ie][0]] << "; "
-                << K.T[VerticesOfTriangularEdge[ie][1]] << " E=" << K.T.Edge(ie) << endl;
-
-                for (int k=0;k<kk;k++)
-                {
-                    gg=R();
-                    pair<int,Expression> xx=bc->bc[k];
-                    tabexp=0;
-                    int comp = xx.first;
-                    tabexp[comp]=xx.second;
-                    // while  (comp+1 <Nbcomp && which_uh[comp+1] == which_uh[comp])
-                    while  (comp+1 <Nbcomp && Uh.dim_which_sub_fem[comp+1] == Uh.dim_which_sub_fem[comp])
-                    {  // the right
-                        k++; // NEXT COMP
-                        comp++;
-                        if (k<kk && (comp == bc->bc[k].first) )
-                        tabexp[comp]=bc->bc[k].second;
-                        else
-                        CompileError("In Boundary condition the vector FESpace , we must have:"
-                                     " all componant, in the right order");
-
-                    }
-                    // cout << " k "<< k << " " << comp << " " << " Nbcomp=" << Nbcomp << " " << Uh.dim_which_sub_fem[comp] << " " << Uh.dim_which_sub_fem[comp+1] <<  endl;
-#ifdef OLDPih
-                    K.Pi_h(gg,F_Pi_h,buf,&tabexp);
-
-#else
-                    K.Pi_h(Aipj);
-                    PtonB = 0;
-                    for (int i=0;i<Aipj.N();i++)
-                    PtonB[ipj[i].p] += onWhatIsEdge[ie][K.DFOnWhat(ipj[i].i)] ;
-                    // cout << "   bc->complextype:  " << bc->complextype << endl;
-                    for (int p=0;p<PtHat.N();p++)
-                    if (PtonB[p]) // in on boundary
-                    {
-                        mps->set(K.T(PtHat[p]),PtHat[p],K,r,R2(E.y,-E.x)/le,ie); // la normal bofbof ?
-                        KN_<R> Vpp(Vp('.',p));
-                        Vpp=R();
-                        for (int j=0;j<dim;j++)
-                        if (tabexp[j])
-                        {
-                            if(bc->complextype) // FH may 2007  MatriceCreuse
-                            Vpp[j]=GetAny<R>( (*tabexp[j])(stack) );
-                            else
-                            Vpp[j]=GetAny<double>( (*tabexp[j])(stack) );
-                        }
-                        else Vpp[j]=0.;
-                    }
-                    //cout << " ..... Vp " << Vp << " " << bc->complextype << " " << bc << endl;
-                    for (int i=0;i<Aipj.N();i++)
-                    {
-                        const FElement::IPJ &ipj_i(ipj[i]);
-                        gg[ipj_i.i] += Aipj[i]*Vp(ipj_i.j,ipj_i.p);
-                    }
-#endif
-                    int nbdf = K.NbDoF();
-                    for (int df=0;df<nbdf;df++)
-                    // if (K.FromFE(df)==which_uh[xx.first] && onWhatIsEdge[ie][K.DFOnWhat(df)] )
-                    {
-                        //  cout << df << " from = " << K.FromFE(df) << "   dim .. " << Uh.dim_which_sub_fem[xx.first] << "  first " << xx.first << " " << onWhatIsEdge[ie][K.DFOnWhat(df)] << endl;
-                        if (K.FromASubFE(df)==Uh.dim_which_sub_fem[xx.first] && onWhatIsEdge[ie][K.DFOnWhat(df)] )
-                        {
-                            // cout << k << " df=" << df <<  " g= " << gg[df] <<" " << gg(FromTo(0,2)) << endl;
-                            int ddf=K(df);
-                            // AA(ddf,ddf) =tgv;
-                            if (Aii)  onBC[ddf]='1'; ;//A->SetBC(ddf, tgv);// change 21 dec 2010 FH (Hack of ILU)
-                            if (B) (*B)[ddf]=tgv1*gg[df];
-                            if (X) (*X)[ddf]=gg[df];
-                        }
-                    }
-                    if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-                }
-            }
-        }
-        if( Aii) A->SetBC(onBC,tgv);
-        static int countW = 0;
-        if (! ktbc  && nbon && verbosity && countW++ < 2)
-        {
-            cout << " Warning: -- Your set of boundary condition is incompatible with the mesh label." << endl;
-        }
-        *mps =mp;
-    }
 
     // creating an instance of AssembleBC
     // case 3D volume
@@ -13207,7 +9807,7 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
         *mps =mp;
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the MeshS version ----
+// case 2d
     template<class R>
     void AssembleBC(Stack stack,const Mesh2 & Th,const FESpace2 & Uh,const FESpace2 & Vh,bool sym,
                     MatriceCreuse<R>  * A,KN_<R> * B,KN_<R> * X, const  BC_set * bc, double tgv, int * mpirankandsize)
@@ -13370,7 +9970,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
         }
         *mps =mp;
     }
-// ---- end of the Mesh2 version ----
 
 
     // creating an instance of AssembleBC
@@ -13512,13 +10111,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
         *mps =mp;
     }
 
-   // case 3D curve / 2D on meshL
-   template<class R>
-   void AssembleBC(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpace & Vh,bool sym,
-                   MatriceCreuse<R>  * A,KN_<R> * B,KN_<R> * X, const  BC_set * bc, double tgv, int * mpirankandsize)
-   {
-       ffassert(0);
-   }
    // the same with a generic 2D mesh (mesh2): as for the old 2D mesh
    template<class R>
    void AssembleBC(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpace2 & Vh,bool sym,
@@ -13527,13 +10119,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
        ffassert(0);
    }
 
-   // case 2D / 3D curve on meshL
-   template<class R>
-   void AssembleBC(Stack stack,const MeshL & Th,const FESpace & Uh,const FESpaceL & Vh,bool sym,
-                   MatriceCreuse<R>  * A,KN_<R> * B,KN_<R> * X, const  BC_set * bc, double tgv, int * mpirankandsize)
-   {
-       ffassert(0);
-   }
    // the same with a generic 2D mesh (mesh2): as for the old 2D mesh
    template<class R>
    void AssembleBC(Stack stack,const MeshL & Th,const FESpace2 & Uh,const FESpaceL & Vh,bool sym,
@@ -13577,318 +10162,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
     // AssembleLinearForm
     //////////////////////////////////
 
-    // creating an instance of AssembleLinearForm
-    // case 2d
-    template<class R>
-    void AssembleLinearForm(Stack stack,const Mesh & Th,const FESpace & Vh,KN_<R> * B,const  FormLinear * l, int * mpirankandsize)
-    {
-        StackOfPtr2Free * sptr = WhereStackOfPtr2Free(stack);
-        bool sptrclean=true;
-        //     sptr->clean(); // modif FH mars 2006  clean Ptr
-        Check(l->l,Vh.N);
-        if ( B && B->N() != Vh.NbOfDF) ExecError("AssembleLinearForm size rhs and nb of DF of Vh");
-        // if ( & Th != &Vh.Th ) ExecError("AssembleLinearForm on different meshes  ( not implemented FH).");
-        KN<double> buf(Vh.MaximalNbOfDF()*last_operatortype*Vh.N*2);
-
-        //            const  FormLinear * l=dynamic_cast<const  FormLinear *>(e);
-        const CDomainOfIntegration & di= *l->di;
-        const Mesh & ThI = Th;// * GetAny<pmesh>( (* di.Th)(stack));
-        bool sameMesh = &ThI == &Vh.Th;
-
-        int mpi_rank = mpirankandsize != nullptr ? *mpirankandsize : 0;
-        int mpi_size = mpirankandsize != nullptr ? *(mpirankandsize+1) : 1;
-        int ti0 = mpi_rank*ceil(1.*ThI.nt/mpi_size);
-        int ti1 = min(ThI.nt,(int)((mpi_rank+1)*ceil(1.*ThI.nt/mpi_size)));
-        int bei0 = mpi_rank*ceil(1.*ThI.neb/mpi_size);
-        int bei1 = min(ThI.neb,(int)((mpi_rank+1)*ceil(1.*ThI.neb/mpi_size)));
-
-        const bool intmortar=di.intmortar(stack);
-
-        SHOWVERB(cout << " FormLinear " << endl);
-        // const vector<Expression>  & what(di.what);
-
-        CDomainOfIntegration::typeofkind  kind = di.kind;
-        const QuadratureFormular1d & FIE = di.FIE(stack);
-        const QuadratureFormular & FIT = di.FIT(stack);
-        const int useopt=di.UseOpt(stack);
-        double binside=di.binside(stack);  // truc FH pour fluide de grad2 (decentrage bizard)
-        //  cout << "AssembleLinearForm " << l->l->v.size() << endl;
-        set<int> setoflab;
-        bool all=true;
-        bool VF=l->VF();  // finite Volume or discontinuous Galerkin
-        if (verbosity>2) cout << "  -- AssembleLinearForm 2, discontinuous Galerkin  =" << VF << " binside = "<< binside
-        << " levelset integration " <<di.islevelset()<< " withmap: "<<  di.withmap() << "\n";
-
-        if(verbosity>2) cout << mpirank <<" ti0= " << ti0 << ", ti1 =" << ti1 << endl;
-        if(verbosity>2) cout << mpirank <<" bei0=" << bei0 <<", bei1=" << bei1 << endl;
-        //  if( di.withmap()) { ExecError(" no map  in the case (6)??");}
-        Expression  const * const mapt=di.mapt[0] ? di.mapt:0;
-        sameMesh = sameMesh && !mapt; //
-
-        if (verbosity>3)
-        {
-
-            if (CDomainOfIntegration::int1d==kind) cout << "  -- boundary int border ( nQP: "<< FIE.n << ") ";
-            else  if (CDomainOfIntegration::intalledges==kind) cout << "  -- boundary int all edges ( nQP: "<< FIE.n << "),"  ;
-            else  if (CDomainOfIntegration::intallVFedges==kind) cout << "  -- boundary int all VF edges nQP: ("<< FIE.n << ")," ;
-            else cout << "  --  int 2d  (nQP: "<< FIT.n << " ) in "  ;
-            cout << ", samemesh :"<< sameMesh<< " int mortar: " << intmortar ;
-        }
-        /*
-         if ( verbosity>3)
-         if (kind==CDomainOfIntegration::int1d) cout << "  -- boundary int border " ;
-         else if (kind==CDomainOfIntegration::intalledges) cout << "  -- boundary int all edges " ;
-         else if (kind==CDomainOfIntegration::intallVFedges) cout << "  -- boundary int all edges " ;
-         else cout << "  -- boundary int  " ;
-         */
-        if(di.islevelset() && ( (CDomainOfIntegration::int1d!=kind) && (CDomainOfIntegration::int2d!=kind) )  )
-        InternalError("So no levelset integration type on no int1d/int2d case (4)");
-        Expandsetoflab(stack,di, setoflab,all);
-        /*
-         for (size_t i=0;i<what.size();i++)
-         {long  lab  = GetAny<long>( (*what[i])(stack));
-         setoflab.insert(lab);
-         if ( verbosity>3) cout << lab << " ";
-         all=false;
-         } */
-        if (verbosity>3) cout << " Optimized = "<< useopt << ", ";
-
-        const E_F0 * poptiexp0=l->l->optiexp0;
-        // const E_F0 & optiexpK=*l->l->optiexpK;
-        int n_where_in_stack_opt=l->l->where_in_stack_opt.size();
-        R** where_in_stack =0;
-        if (n_where_in_stack_opt && useopt)
-        where_in_stack = new R * [n_where_in_stack_opt];
-        if (where_in_stack)
-        {
-            assert(l->l->v.size()==(size_t) n_where_in_stack_opt);
-            for (int i=0;i<n_where_in_stack_opt;i++)
-            {
-                int offset=l->l->where_in_stack_opt[i];
-                assert(offset>10);
-                where_in_stack[i]= static_cast<R *>(static_cast<void *>((char*)stack+offset));
-                *(where_in_stack[i])=0;
-            }
-            if(poptiexp0) (*poptiexp0)(stack);
-
-            if( (verbosity/100) && verbosity % 10 == 2)
-            {
-                int il=0;
-
-                for (LinearOperatorD::const_iterator ll=l->l->v.begin();ll!=l->l->v.end();ll++,il++)
-                cout << il << " coef (" << ll->first << ") = " << *(where_in_stack[il]) << " offset=" << l->l->where_in_stack_opt[il] <<endl;
-
-                for (int i=0;i<n_where_in_stack_opt;i++)
-                cout << "const coef " << i << " = " << *(where_in_stack[i]) << endl;
-            }
-        }
-        Stack_Ptr<R*>(stack,ElemMatPtrOffset) =where_in_stack;
-
-        KN<int>   ip(Vh.MaxNbDFPerElement*6);
-        if (verbosity >3)
-        {
-            if (all) cout << " all " << endl ;
-            else cout << endl;
-        }
-        if(di.islevelset() && (kind !=CDomainOfIntegration::int1d)&& (kind !=CDomainOfIntegration::int2d))
-        InternalError(" Sorry No levelSet integral for is case ..(5)");
-
-
-        if (kind==CDomainOfIntegration::int1d)
-        {
-
-
-            if(VF) InternalError(" no jump or average in int1d of RHS");
-            if(di.islevelset())
-            {
-                double uset = HUGE_VAL;
-                R2 Q[3];
-                KN<double> phi(ThI.nv);phi=uset;
-                double f[3];
-                for(int t=ti0; t< ti1;++t)
-                {
-                    double umx=-HUGE_VAL,umn=HUGE_VAL;
-                    for(int i=0;i<3;++i)
-                    {
-                        int j= ThI(t,i);
-                        if( phi[j]==uset)
-                        {
-                            MeshPointStack(stack)->setP(&ThI,t,i);
-                            phi[j]= di.levelset(stack);//zzzz
-                        }
-                        f[i]=phi[j];
-                        umx = std::max(umx,phi[j]);
-                        umn = std::min(umn,phi[j]);
-
-                    }
-                    if( umn <=0 && umx >= 0)
-                    {
-
-                        int np= IsoLineK(f,Q,1e-10);
-                        if(np==2)
-                        {
-                            if ( sameMesh )
-                            {/*
-                              void  Element_rhs(const FElement & Kv,const LOperaD &Op,double * p,void * stack,KN_<R> & B,
-                              const QuadratureFormular1d & FI ,const R2 & PA,const R2 &PB)
-
-                              */
-                                Element_rhs<R>(Vh[t],*l->l,buf,stack,*B,FIE,Q[0],Q[1],useopt);
-                            }
-                            else if(!mapt)
-                            Element_rhs<R>(ThI,ThI[t],Vh,0,ThI[t].lab,*l->l,buf,stack,*B,FIE,false,intmortar,Q,useopt);
-                            else
-                            Element_rhs<R>(mapt,ThI,ThI[t],Vh,0,ThI[t].lab,*l->l,buf,stack,*B,FIE,false,intmortar,Q,useopt);
-
-                            //InternalError(" No levelSet on Diff mesh :    to day  int1d of RHS");
-                        }
-                        if(sptrclean) sptrclean=sptr->clean();
-                    }
-                }
-
-            }
-            else
-            for( int e=bei0;e<bei1;e++)
-            {
-                if (all || setoflab.find(ThI.bedges[e].lab) != setoflab.end())
-                {
-                    int ie,i =ThI.BoundaryElement(e,ie);
-                    if ( sameMesh )
-                    Element_rhs<R>(Vh[i],ie,Th.bedges[e].lab,*l->l,buf,stack,*B,FIE,false,useopt);
-                    else if(!mapt)
-                    Element_rhs<R>(ThI,ThI[i],Vh,ie,Th.bedges[e].lab,*l->l,buf,stack,*B,FIE,false,intmortar,0,useopt);
-                    else
-                    Element_rhs<R>(mapt,ThI,ThI[i],Vh,ie,Th.bedges[e].lab,*l->l,buf,stack,*B,FIE,false,intmortar,0,useopt);
-                    if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-                }
-            }
-        }
-        else if (kind==CDomainOfIntegration::intalledges)
-        {
-            ffassert(mapt==0);
-            if(VF)
-            {
-                pair_stack_double bstack(stack,& binside);
-
-                //bstack.first = stack;
-                //bstack.second= & binside;
-
-                //InternalError(" Today no jump or average in intalledges of RHS ");
-                for (int i=ti0;i< ti1; i++)
-                if (all || setoflab.find(ThI[i].lab) != setoflab.end())
-                {
-
-                    for (int ie=0;ie<3;ie++)
-                    if ( sameMesh)
-                    {
-                        int iie=ie,ii=Th.ElementAdj(i,iie);
-                        if(ii<0) ii=i;//  sur le bord
-                        const Triangle & K(ThI[i]);
-                        int e0=VerticesOfTriangularEdge[ie][0];
-                        int e1=VerticesOfTriangularEdge[ie][1];
-                        int i1 = ThI(K[e0]),i2 = ThI(K[e1]);
-                        BoundaryEdge * be = ThI.TheBoundaryEdge(i1,i2);
-                        int lab = be ? be->lab :  notalabel;
-
-                        Element_rhsVF<R>(Vh[i],Vh[ii],ie,iie,lab,*l->l,buf,ip,&bstack,*B,FIE,useopt);
-                    }
-                    else
-                    InternalError("To Do") ;
-                    if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-                }
-
-            }
-            else
-            for (int i=ti0;i< ti1; i++)
-            if (all || setoflab.find(ThI[i].lab) != setoflab.end())
-            {
-                for (int ie=0;ie<3;ie++)
-                if ( sameMesh)
-                Element_rhs<R>(Vh[i],ie,Th[i].lab,*l->l,buf,stack,*B,FIE,true,useopt);
-                else
-                InternalError("To Do") ;
-                if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-            }
-        }
-        else if (kind==CDomainOfIntegration::intallVFedges)
-        {
-            cerr << " intallVFedges a faire" << endl;
-
-            InternalError(" intallVFedges a faire ");
-
-            ffassert(0);
-            for (int i=ti0;i< ti1; i++)
-            {
-                if (all || setoflab.find(ThI[i].lab) != setoflab.end())
-                for (int ie=0;ie<3;ie++)
-                {
-                    if ( sameMesh)
-                    Element_rhs<R>(Vh[i],ie,Th[i].lab,*l->l,buf,stack,*B,FIE,true,useopt);
-                    else
-                    InternalError("To Do") ;
-                }
-                if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-            }
-        }
-
-        else if (kind==CDomainOfIntegration::int2d){
-            if(di.islevelset())
-            {
-                QuadratureFormular FITM(FIT,3); // room for the 2 sub-triangles of {levelset<0}
-                double uset = HUGE_VAL;
-                R2 Q[2][3];
-                double vol6[2];
-                KN<double> phi(Th.nv);phi=uset;
-                double f[3];
-                for(int t=ti0; t< ti1;++t)
-                {
-                    if ( all || setoflab.find(ThI[t].lab) != setoflab.end())
-                    {
-                        double umx=-HUGE_VAL,umn=HUGE_VAL;
-                        for(int i=0;i<3;++i)
-                        {
-                            int j= ThI(t,i);
-                            if( phi[j]==uset)
-                            {
-                                MeshPointStack(stack)->setP(&ThI,t,i);
-                                phi[j]= di.levelset(stack);//zzzz
-                            }
-                            f[i]=phi[j];
-                            umx = std::max(umx,phi[j]);
-                            umn = std::min(umn,phi[j]);
-
-                        }
-                        if( umx <=0 )
-                        {Element_rhs<R>(Vh[t],*l->l,buf,stack,*B,FIT,useopt);}
-                        else if( umn <0 )
-                        { // cut element: quadrature on the sub-triangles where levelset<0 (as in the bilinear form)
-                            int nt= UnderIso(f,Q, vol6,1e-14);
-                            setQF<R2>(FITM,FIT,QuadratureFormular_T_1, Q,vol6,nt);
-                            ffassert(mapt==0);
-                            if(FITM.n)
-                            Element_rhs<R>(Vh[t],*l->l,buf,stack,*B,FITM,useopt);
-                        }
-                        if(sptrclean) sptrclean=sptr->clean();
-                    }
-                }
-            }
-            else
-            for (int i=ti0;i< ti1; i++)
-            if (all || setoflab.find(ThI[i].lab) != setoflab.end())
-            {
-                if ( sameMesh )
-                Element_rhs<R>(Vh[i],*l->l,buf,stack,*B,FIT,useopt);
-                else if(!mapt)
-                Element_rhs<R>(ThI,ThI[i],Vh,*l->l,buf,stack,*B,FIT,useopt);
-                else
-                Element_rhs<R>(mapt,ThI,ThI[i],Vh,*l->l,buf,stack,*B,FIT,useopt);
-                if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
-            }
-        }
-
-        if (n_where_in_stack_opt) delete [] where_in_stack;
-
-    }
 
 
     // creating an instance of AssembleLinearForm
@@ -14553,7 +10826,7 @@ void AssembleLinearForm(Stack stack,const MeshS & Th,const FESpaceS & Vh,KN_<R> 
 
     }
 
-// ---- same function for the generic 2D mesh (Mesh2), converted from the MeshS version ----
+// case 2d
 template<class R>
 void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> * B,const  FormLinear * l, int * mpirankandsize)
     {
@@ -14892,7 +11165,6 @@ void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> 
         if (n_where_in_stack_opt) delete [] where_in_stack;
 
     }
-// ---- end of the Mesh2 version ----
 
 
     // creating an instance of AssembleLinearForm
@@ -15087,13 +11359,6 @@ void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> 
     }
 
 
-   // creating an instance of AssembleLinearForm
-   // 3D curve / 2D on meshL
-   template<class R>
-   void AssembleLinearForm(Stack stack,const MeshL & Th,const FESpace & Vh,KN_<R> * B,const  FormLinear * l, int * mpirankandsize)
-   {
-       ffassert(0);
-   }
    // 3D curve / generic 2D mesh (mesh2) on meshL: as for the old 2D mesh
    template<class R>
    void AssembleLinearForm(Stack stack,const MeshL & Th,const FESpace2 & Vh,KN_<R> * B,const  FormLinear * l, int * mpirankandsize)
@@ -15322,23 +11587,7 @@ void  InitCompositeProblem( vector<int> &typeUh, vector<long> & offsetUh,
             X = new KN<R>(offsetUh[NpUh]);
         }
         for(int I=0; I<NpUh; I++ ){
-            if( typeUh[I] == 2){
-                const FESpace * PUh = (FESpace *) pfesUh[I]->getpVh();
-                const FESpace & Uh= *PUh;
-                FEbase<R,v_fes> * u_h_loc = (FEbase<R,v_fes> *) u_h[I];
-
-                KN<R> *Bbloc=new KN<R>(PUh->NbOfDF); // local B
-                KN<R> *Xbloc=Bbloc;                  // local X
-
-                InitProblem<R,FESpace,v_fes>(  1,  Uh, Bbloc, Xbloc, u_h_loc, initx);
-
-                for(int i=0; i<PUh->NbOfDF; i++){
-                    (*X)[i+offsetUh[I]] = (*Xbloc)[i];
-                }
-                delete Bbloc;
-                delete Xbloc;
-            }
-            else if( typeUh[I] == 3){
+            if( typeUh[I] == 3){
 
                 const FESpace3 * PUh = (FESpace3 *) pfesUh[I]->getpVh();
                 const FESpace3 & Uh= *PUh;
@@ -15512,17 +11761,7 @@ void  DispatchSolution( vector<int> &typeUh, vector<long> & offsetUh,
     const int NpUh = typeUh.size();
 
     for(int I=0; I<NpUh; I++ ){
-        if( typeUh[I] == 2){
-
-            const FESpace * PUh = (FESpace *) pfesUh[I]->getpVh();
-            const FESpace & Uh= *PUh;
-            FEbase<R,v_fes> * u_h_loc = (FEbase<R,v_fes> *) u_h[I];
-
-            KN<R> *Xbloc=new KN<R>(PUh->NbOfDF); // local X
-            for(int i=0; i<PUh->NbOfDF; i++){ (*Xbloc)[i] = (*X)[i+offsetUh[I]]; } 
-            (*u_h_loc)=Xbloc;
-        }       
-        else if( typeUh[I] == 3){
+        if( typeUh[I] == 3){
 
             const FESpace3 * PUh = (FESpace3 *) pfesUh[I]->getpVh();
             const FESpace3 & Uh= *PUh;
@@ -15865,15 +12104,7 @@ void FEbaseToCompositeFESpaceInfo(const int &first_component,const int & size_co
     int max_i = min_i+size_component;
 
     for (int i=min_i; i<max_i; i++){
-        if( type_varFE[i]== 2){
-            FEbase<R, v_fes> * tyty = (FEbase<R, v_fes> *) u_h[i];
-            FESpace * tmpVarToUpdateUh = tyty->newVh(); // get FESpace and update FESpace
-            sizeUh[kkk] = tmpVarToUpdateUh->NbOfDF;
-            UhNbItem[kkk] = tmpVarToUpdateUh->N;
-            typeUh[kkk] = type_varFE[i];
-            pfesUh[kkk] = (pfes) *(tyty->pVh);
-        }
-        else if( type_varFE[i]== 3){
+        if( type_varFE[i]== 3){
             FEbase<R, v_fes3> * tyty = (FEbase<R, v_fes3> *) u_h[i];
             FESpace3 *tmpVarToUpdateUh = tyty->newVh(); // get FESpace3 and update FESpace3
             sizeUh[kkk] = tmpVarToUpdateUh->NbOfDF;
@@ -15980,11 +12211,7 @@ AnyType Problem::evalComposite(Stack stack, DataComposite  * data, CountPointer<
                 // verifies that we have all component of a given FESpace
                 if( which_comp[i-1] >0){
                     // check if the vectorial FESpace have exactly the good dimension
-                    if( type_var[i-1]== 2){
-                        FEbase<R, v_fes> * tyty = (FEbase<R, v_fes> *) u_hh[i-1].first;
-                        ffassert( (tyty->newVh()->N == u_hh[i-1].second+1) );
-                    }
-                    else if( type_var[i-1]== 3){
+                    if( type_var[i-1]== 3){
                         FEbase<R, v_fes3> * tyty = (FEbase<R, v_fes3> *) u_hh[i-1].first;
                         ffassert( (tyty->newVh()->N == u_hh[i-1].second+1) );
                     }
@@ -16093,11 +12320,7 @@ AnyType Problem::evalComposite(Stack stack, DataComposite  * data, CountPointer<
 
     for(int i=0; i<NpUh; i++){
         // if one mesh have changed, we recompute all the matrix
-        if( typeUh[i]== 2){ 
-            FESpace * fes = (FESpace *) pfesUh[i]->getpVh();
-            if ( &(fes->Th) != (Mesh*) (*data->pThU)[i] ){ ds.initmat=true; (*data->pThU)[i]=(void*) &fes->Th; }
-        }
-        else if(typeUh[i]== 3){
+        if(typeUh[i]== 3){
             FESpace3 * fes = (FESpace3 *) pfesUh[i]->getpVh();
             if ( &(fes->Th) != (Mesh3*) (*data->pThU)[i] ){ ds.initmat=true; (*data->pThU)[i]=(void*) &fes->Th; }
         }
@@ -16132,11 +12355,7 @@ AnyType Problem::evalComposite(Stack stack, DataComposite  * data, CountPointer<
     // ??? A voir comment faire ???
     for(int i=0; i<NpVh; i++){
         // if one mesh have changed, we recompute all the matrix
-        if( typeVh[i]== 2){ 
-            FESpace * fes = (FESpace *) pfesVh[i]->getpVh();
-            if ( &(fes->Th) != (Mesh*) (*data->pThV)[i] ){ ds.initmat=true; (*data->pThV)[i]=(void*) &(fes->Th); }
-        }
-        else if( typeVh[i]== 3){ 
+        if( typeVh[i]== 3){ 
             FESpace3 * fes = (FESpace3 *) pfesVh[i]->getpVh();
             if ( &(fes->Th) != (Mesh3*) (*data->pThV)[i] ){ ds.initmat=true; (*data->pThV)[i]=(void*) &(fes->Th); }
         }
@@ -16309,11 +12528,7 @@ AnyType Problem::evalComposite(Stack stack, DataComposite  * data, CountPointer<
     if (verbosity)
     {cout << "  -- Solve : \n" ;
         for (int i=0;i<Nb;i++){
-            if( typeUh[i] == 2){          
-                FEbase<R,v_fes> * u_h_loc = (FEbase<R,v_fes> *) u_h[i];
-                cout  << "          min " << (u_h_loc)->x()->min() << "  max " << (u_h_loc)->x()->max() << endl ;
-            }
-            else if( typeUh[i] == 3){          
+            if( typeUh[i] == 3){          
                 FEbase<R,v_fes3> * u_h_loc = (FEbase<R,v_fes3> *) u_h[i];
                 cout  << "          min " << (u_h_loc)->x()->min() << "  max " << (u_h_loc)->x()->max() << endl ;
             }
@@ -16406,17 +12621,6 @@ std::pair< bool,bool> isSameDimAndComplexTypeProblem(const ListOfId &l){
                 if (idi.r == 0 && idi.re  == 0 && idi.array==0 )
                 {
                     C_F0 c=::Find( idi.id);
-                    // mesh
-                    if(BCastTo<pfec>(c) ){
-                        complextype = true;
-                        if(dim==0 || dim==2){ dim=2;}
-                        else{ return_samedim = false;  }
-                    }
-                    if(BCastTo<pfer>(c) ){
-                        realtype = true;
-                        if(dim==0 || dim==2){ dim=2;}
-                        else{ return_samedim = false; }
-                    }
                     // mesh3
                     if(BCastTo<pf3c>(c) ){ 
                         complextype = true;
@@ -16469,17 +12673,6 @@ std::pair< bool,bool> isSameDimAndComplexTypeProblem(const ListOfId &l){
         else
         {
             C_F0 c=::Find(l[i].id);
-            // mesh
-            if(BCastTo<pfec>(c) ){
-                complextype = true;
-                if(dim==0 || dim==2){ dim=2;}
-                else{ return_samedim = false;  }
-            }
-            if(BCastTo<pfer>(c) ){
-                realtype = true;
-                if(dim==0 || dim==2){ dim=2;}
-                else{ return_samedim = false; }
-            }
             // mesh3
             if(BCastTo<pf3c>(c) ){ 
                 complextype = true;
@@ -16563,8 +12756,6 @@ int dimProblem(const ListOfId &l)
                 if (idi.r == 0 && idi.re  == 0 && idi.array==0 )
                 {
                     C_F0 c=::Find( idi.id);
-                    if(BCastTo<pfec>(c) ) ffassert(dim==0 || dim==2),dim=2;
-                    if(BCastTo<pfer>(c) ) ffassert(dim==0 || dim==2),dim=2;
                     if(BCastTo<pf3c>(c) ) ffassert(dim==0 || dim==3),dim=3;
                     if(BCastTo<pf3r>(c) ) ffassert(dim==0 || dim==3),dim=3;
                     if(BCastTo<pfSr>(c) ) ffassert(dim==0 || dim==4),dim=4;
@@ -16580,8 +12771,6 @@ int dimProblem(const ListOfId &l)
         else
         {
             C_F0 c=::Find(l[i].id);
-            if(BCastTo<pfec>(c) ) ffassert(dim==0 || dim==2),dim=2;
-            if(BCastTo<pfer>(c) ) ffassert(dim==0 || dim==2),dim=2;
             if(BCastTo<pf3c>(c) ) ffassert(dim==0 || dim==3),dim=3;
             if(BCastTo<pf3r>(c) ) ffassert(dim==0 || dim==3),dim=3;
             if(BCastTo<pfSr>(c) ) ffassert(dim==0 || dim==4),dim=4;
@@ -16600,14 +12789,7 @@ int dimProblem(const ListOfId &l)
 
 AnyType Problem::operator()(Stack stack) const
 {
-    if(dim==2) {
-        Data<FESpace> *data= dataptr(stack);
-        if (complextype)
-            return eval<Complex,FESpace,v_fes>(stack,data,data->AC,data->AcadnaC);
-        else
-            return eval<double,FESpace,v_fes>(stack,data,data->AR,data->AcadnaR);
-    }
-    else if(dim==3) {
+    if(dim==3) {
         Data<FESpace3> *data= dataptr3(stack);
         if (complextype)
             return eval<Complex,FESpace3,v_fes3>(stack,data,data->AC,data->AcadnaC);
@@ -16877,10 +13059,7 @@ void GetBilinearParamCompositeFESpace(const ListOfId &l,basicAC_F0::name_and_typ
             if (idi.r == 0 && idi.re  == 0 && idi.array==0 )
             { C_F0 c=::Find( idi.id);
             
-                if(BCastTo<pfec>(c) )       var[j]=CastTo<pfec>(c),type_var[j++]=2;
-                else if(BCastTo<pfer>(c) )  var[j]=CastTo<pfer>(c),type_var[j++]=2;
-
-                else if(BCastTo<pf3c>(c) )  var[j]=CastTo<pf3c>(c),type_var[j++]=3;
+                if(BCastTo<pf3c>(c) )  var[j]=CastTo<pf3c>(c),type_var[j++]=3;
                 else if(BCastTo<pf3r>(c) )  var[j]=CastTo<pf3r>(c),type_var[j++]=3;
 
                 else if(BCastTo<pfSc>(c) )  var[j]=CastTo<pfSc>(c),type_var[j++]=4;
@@ -16918,13 +13097,7 @@ void GetBilinearParamCompositeFESpace(const ListOfId &l,basicAC_F0::name_and_typ
         if( k<first_index_compo[1] ){ UhNbItem[(long)k] = NbLocalitem;}
         else{ VhNbItem[(long)(k-first_index_compo[1])] = NbLocalitem;}
 
-        if(typeFEbase == 2){
-            if(complextype)
-                verified_E_FEcompo_ForProblem<Complex,v_fes>( typeFEbase, k, NbLocalitem, local_var, local_type_var );
-            else
-                verified_E_FEcompo_ForProblem<double,v_fes>( typeFEbase, k, NbLocalitem, local_var, local_type_var );
-        }
-        else if(typeFEbase == 3){
+        if(typeFEbase == 3){
             if(complextype)
                 verified_E_FEcompo_ForProblem<Complex,v_fes3>( typeFEbase, k, NbLocalitem, local_var, local_type_var );
             else
@@ -17108,13 +13281,11 @@ dim( isCompositeProblem(l) ? 6 :  ( isSameDimAndComplexTypeProblem(l).first ? di
         top = offset + sizeof( DataComposite );
     }
     else{
-        top = offset + max(sizeof(Data<FESpace>),sizeof(Data<FESpace>));
+        top = offset + max(sizeof(Data<FESpace2>),sizeof(Data<FESpace2>));
     }
     bool iscomplex=isSameDimAndComplexTypeProblem(l).second; // iscomplex of the type of argument u1,u2, ... of : problem myproblem([u1,u2],[v1,v2]), ...
 
-    if(dim==2)
-        iscomplex=GetBilinearParam<pfer,pfec>(l,name_param,n_name_param,nargs, Nitem,Mitem,var);
-    else if (dim==3)
+    if (dim==3)
         iscomplex=GetBilinearParam<pf3r,pf3c>(l,name_param,n_name_param,nargs, Nitem,Mitem,var);
     else if (dim==4)  // dim = 4 for a 3D surface problem
         iscomplex=GetBilinearParam<pfSr,pfSc>(l,name_param,n_name_param,nargs, Nitem,Mitem,var);
@@ -17229,24 +13400,6 @@ dim( isCompositeProblem(l) ? 6 :  ( isSameDimAndComplexTypeProblem(l).first ? di
         cout << "  -- Problem type  ( complex : " << complextype << " )  "  <<endl;
 }
 
-Expression IsFebaseArray(Expression f)
-{
-    assert(f);
-    size_t N=f->nbitem();
-    E_Array * vvi(dynamic_cast< E_Array *>(f));
-    if ( ! vvi) return 0;
-    E_Array & vi(*vvi);
-    Expression febase=0;
-    for (size_t i=0;i<N;i++)
-    {
-        assert(vi[i].left() == atype<pfer>() );
-        const E_FEcomp<R,v_fes> * comp=dynamic_cast<const E_FEcomp<R,v_fes> *>( vi[i].LeftValue()) ;
-        if (!(comp && comp->comp == (int) i  && comp->N == (int) N)) return 0;
-        if (!febase) febase = comp->a0;
-        else if(comp->a0 != febase) return 0;
-    }
-    return febase;
-}
 template<class VFES1, class VFES2>
 Call_FormBilinear< VFES1, VFES2>::Call_FormBilinear(Expression * na,Expression  BB,Expression fi, Expression fj)
 : nargs(na),largs(),N(fi->nbitem()),M(fj->nbitem()),
@@ -17620,46 +13773,6 @@ const Fem2D::QuadratureFormular1d & CDomainOfIntegration::FIE(Stack stack) const
 namespace Fem2D {
 
 
-    // general template
-    template  void AssembleLinearForm<double>(Stack stack,const Mesh & Th,const FESpace & Vh,KN_<double> * B,const  FormLinear * const l, int * mpirankandsize);
-
-    template   void AssembleBilinearForm<double>(Stack stack,const Mesh & Th,const FESpace & Uh,const FESpace & Vh,bool sym,
-                                                 MatriceCreuse<double>  & A, const  FormBilinear * b, int * mpirankandsize);
-
-    template   void AssembleBilinearForm<double>(Stack stack,const Mesh & Th,const FESpace & Uh,const FESpace & Vh,bool sym,
-                                                 MatriceMap<double> & A, const  FormBilinear * b, int * mpirankandsize);
-
-    template  void AssembleLinearForm<Complex>(Stack stack,const Mesh & Th,const FESpace & Vh,KN_<Complex> * B,const  FormLinear * const l, int * mpirankandsize);
-
-    template   void AssembleBilinearForm<Complex>(Stack stack,const Mesh & Th,const FESpace & Uh,const FESpace & Vh,bool sym,
-                                                  MatriceCreuse<Complex>  & A, const  FormBilinear * b, int * mpirankandsize);
-
-    template   void AssembleBilinearForm<Complex>(Stack stack,const Mesh & Th,const FESpace & Uh,const FESpace & Vh,bool sym,
-                                                  MatriceMap<Complex> & A, const  FormBilinear * b, int * mpirankandsize);
-
-
-
-    /////// 2d case
-    // instantation for type double
-    template  bool AssembleVarForm<double,MatriceCreuse<double>,Mesh,FESpace,FESpace >(Stack stack,const Mesh & Th,
-                                                                          const FESpace & Uh,const FESpace & Vh,bool sym,
-                                                                          MatriceCreuse<double>  * A,KN_<double> * B,const list<C_F0> &largs , int * mpirankandsize);
-    template  bool AssembleVarForm<double,MatriceMap<double>,Mesh,FESpace,FESpace>(Stack stack,const Mesh & Th,
-                                                                                const FESpace & Uh,const FESpace & Vh,bool sym,
-                                                                                MatriceMap<double>  * A,KN_<double> * B,const list<C_F0> &largs , int * mpirankandsize);
-    template   void AssembleBC<double,Mesh,FESpace,FESpace>(Stack stack,const Mesh & Th,const FESpace & Uh,const FESpace & Vh,bool sym,
-                                               MatriceCreuse<double>  * A,KN_<double> * B,KN_<double> * X, const list<C_F0> &largs , double tgv, int * mpirankandsize);
-    // instantation for type complex
-    template  bool AssembleVarForm<Complex,MatriceCreuse<Complex>,Mesh,FESpace,FESpace>(Stack stack,const Mesh & Th,
-                                                                            const FESpace & Uh,const FESpace & Vh,bool sym,
-                                                                            MatriceCreuse<Complex>  * A,KN_<Complex> * B,const list<C_F0> &largs , int * mpirankandsize);
-
-    template  bool AssembleVarForm<Complex,MatriceMap<Complex>,Mesh,FESpace,FESpace >(Stack stack,const Mesh & Th,
-                                                                                  const FESpace & Uh,const FESpace & Vh,bool sym,
-                                                                                  MatriceMap<Complex> * A,KN_<Complex> * B,const list<C_F0> &largs , int * mpirankandsize);
-
-    template   void AssembleBC<Complex,Mesh,FESpace,FESpace>(Stack stack,const Mesh & Th,const FESpace & Uh,const FESpace & Vh,bool sym,
-                                                MatriceCreuse<Complex>  * A,KN_<Complex> * B,KN_<Complex> * X, const list<C_F0> &largs , double tgv, int * mpirankandsize);
 
 
     /////// 3D volume case
@@ -17753,48 +13866,6 @@ namespace Fem2D {
     template   void AssembleBC<Complex,MeshL,FESpaceL,FESpaceL>(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpaceL & Vh,bool sym,
                                                  MatriceCreuse<Complex>  * A,KN_<Complex> * B,KN_<Complex> * X, const list<C_F0> &largs , double tgv, int * mpirankandsize);
 
-    /////// 3D  curve / 2D on meshL
-    // instantation for type double
-
-    template bool AssembleVarForm<double,MatriceCreuse<double>,MeshL,FESpaceL,FESpace>(Stack stack,const MeshL & Th,
-                                                                           const FESpaceL & Uh,const FESpace & Vh,bool sym,
-                                                                           MatriceCreuse<double>  * A,KN_<double> * B,const list<C_F0> &largs , int * mpirankandsize);
-    template bool AssembleVarForm<double,MatriceMap<double>,MeshL,FESpaceL,FESpace>(Stack stack,const  FESpaceL::Mesh & Th,
-                                                                        const FESpaceL & Uh,const FESpace & Vh,bool sym,
-                                                                        MatriceMap<double>  * A,KN_<double> * B,const list<C_F0> &largs , int * mpirankandsize);
-    template void AssembleBC<double,MeshL,FESpaceL,FESpace>(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpace & Vh,bool sym,
-                                                MatriceCreuse<double>  * A,KN_<double> * B,KN_<double> * X, const list<C_F0> &largs , double tgv, int * mpirankandsize);
-
-    // instantation for type complex
-    template bool AssembleVarForm<Complex,MatriceCreuse<Complex>,MeshL,FESpaceL,FESpace>(Stack stack,const MeshL & Th,
-                                                                             const FESpaceL & Uh,const FESpace & Vh,bool sym,
-                                                                             MatriceCreuse<Complex>  * A,KN_<Complex> * B,const list<C_F0> &largs , int * mpirankandsize);
-    template bool AssembleVarForm<Complex,MatriceMap<Complex>,MeshL,FESpaceL,FESpace>(Stack stack,const MeshL & Th,
-                                                                          const FESpaceL & Uh,const FESpace & Vh,bool sym,
-                                                                          MatriceMap<Complex> * A,KN_<Complex> * B,const list<C_F0> &largs , int * mpirankandsize);
-    template void AssembleBC<Complex,MeshL,FESpaceL,FESpace>(Stack stack,const MeshL & Th,const FESpaceL & Uh,const FESpace & Vh,bool sym,
-                                                 MatriceCreuse<Complex>  * A,KN_<Complex> * B,KN_<Complex> * X, const list<C_F0> &largs , double tgv, int * mpirankandsize);
-    /////// 2D / 3D  curve on meshL
-    // instantation for type double
-
-    template bool AssembleVarForm<double,MatriceCreuse<double>,MeshL,FESpace,FESpaceL>(Stack stack,const MeshL & Th,
-                                                                            const FESpace & Uh,const FESpaceL & Vh,bool sym,
-                                                                            MatriceCreuse<double>  * A,KN_<double> * B,const list<C_F0> &largs , int * mpirankandsize);
-    template bool AssembleVarForm<double,MatriceMap<double>,MeshL,FESpace,FESpaceL>(Stack stack,const MeshL & Th,
-                                                                          const FESpace & Uh,const FESpaceL & Vh,bool sym,
-                                                                          MatriceMap<double>  * A,KN_<double> * B,const list<C_F0> &largs , int * mpirankandsize);
-    template void AssembleBC<double,MeshL,FESpace,FESpaceL>(Stack stack,const MeshL & Th,const FESpace & Uh,const FESpaceL & Vh,bool sym,
-                                                 MatriceCreuse<double>  * A,KN_<double> * B,KN_<double> * X, const list<C_F0> &largs , double tgv, int * mpirankandsize);
-
-    // instantation for type complex
-    template bool AssembleVarForm<Complex,MatriceCreuse<Complex>,MeshL,FESpace,FESpaceL>(Stack stack,const MeshL & Th,
-                                                                             const FESpace & Uh,const FESpaceL & Vh,bool sym,
-                                                                             MatriceCreuse<Complex>  * A,KN_<Complex> * B,const list<C_F0> &largs , int * mpirankandsize);
-    template bool AssembleVarForm<Complex,MatriceMap<Complex>,MeshL,FESpace,FESpaceL>(Stack stack,const MeshL & Th,
-                                                                        const FESpace & Uh,const FESpaceL & Vh,bool sym,
-                                                                        MatriceMap<Complex> * A,KN_<Complex> * B,const list<C_F0> &largs , int * mpirankandsize);
-    template void AssembleBC<Complex,MeshL,FESpace,FESpaceL>(Stack stack,const MeshL & Th,const FESpace & Uh,const FESpaceL & Vh,bool sym,
-                                               MatriceCreuse<Complex>  * A,KN_<Complex> * B,KN_<Complex> * X, const list<C_F0> &largs , double tg, int * mpirankandsize);
     /////// 3D  curve / generic 2D mesh (mesh2) on meshL
     // instantation for type double
 
@@ -17925,13 +13996,11 @@ namespace Fem2D {
   
 }
 
-template class Call_FormLinear<v_fes>;
 template class Call_FormLinear<v_fes3>;
 template class Call_FormLinear<v_fesS>;
 template class Call_FormLinear<v_fes2d>;   // generic 2D mesh (mesh2)
 template class Call_FormLinear<v_fesL>;
 
-template class Call_FormBilinear<v_fes,v_fes>;
 template class Call_FormBilinear<v_fes3,v_fes3>;
 template class Call_FormBilinear<v_fesS,v_fesS>;
 template class Call_FormBilinear<v_fes2d,v_fes2d>;   // generic 2D mesh (mesh2)
@@ -17939,13 +14008,10 @@ template class Call_FormBilinear<v_fesL,v_fesL>;
 
 template class Call_FormBilinear<v_fesL, v_fesS>; //  3D curve / 3D Surf on meshL and bem
 template class Call_FormBilinear<v_fesS, v_fesL>; //  3D Surf / 3D curve on meshL
-template class Call_FormBilinear<v_fesL, v_fes>;  //  3D curve / 2D on meshL
-template class Call_FormBilinear<v_fes, v_fesL>;  //  2D / 3D curve on meshL
 template class Call_FormBilinear<v_fesL, v_fes2d>;  //  3D curve / generic 2D mesh (mesh2), bem
 template class Call_FormBilinear<v_fesS, v_fes2d>;  //  3D Surf / generic 2D mesh (mesh2), bem
 template class Call_FormBilinear<v_fes2d, v_fesL>;  //  generic 2D mesh (mesh2) / 3D curve on meshL
 template class Call_FormBilinear<v_fesS, v_fes3>;  //  3D Surf / 3D volume on meshS
 template class Call_FormBilinear<v_fes3, v_fesS>;  //  3D volume / 3D Surf on meshS
-template class Call_FormBilinear<v_fesS, v_fes>;
 
 template class Call_CompositeFormBilinear<vect_generic_v_fes, vect_generic_v_fes>; // Morice: added vector FESpace (composite FESpace)

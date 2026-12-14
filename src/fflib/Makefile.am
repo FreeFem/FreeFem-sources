@@ -33,8 +33,8 @@ libff_a_SOURCES2=  UMFPack_Solver.cpp \
 	CodeAlloc.cpp lgmat.cpp global.cpp \
 	../femlib/Drawing.cpp ../femlib/gibbs.cpp \
 	../femlib/CheckPtr.cpp ../femlib/fem.cpp \
-	../femlib/QuadratureFormular.cpp ../femlib/FESpace.cpp \
-	../femlib/Element_RT.cpp ../femlib/mshptg.cpp ../femlib/FQuadTree.cpp \
+	../femlib/QuadratureFormular.cpp \
+	../femlib/mshptg.cpp ../femlib/FQuadTree.cpp \
 	../bamglib/QuadTree.cpp ../bamglib/R2.cpp ../bamglib/Meshio.cpp \
 	../bamglib/Mesh2.cpp ../bamglib/Metric.cpp ../femlib/BamgFreeFem.cpp \
 	../bamglib/MeshDraw.cpp ../bamglib/MeshGeom.cpp \
@@ -43,7 +43,7 @@ libff_a_SOURCES2=  UMFPack_Solver.cpp \
 	../bamglib/MeshWrite.cpp problem.cpp mt19937ar.cpp \
 	../Graphics/DefColor.cpp \
 	InitFunct.cpp ../Algo/lgalgo.cpp \
-	../femlib/Element_P2h.cpp load.cpp lgfem.cpp AFunction.hpp AnyType.hpp \
+	load.cpp lgfem.cpp AFunction.hpp AnyType.hpp \
 	error.hpp ../femlib/gmres.hpp InitFunct.hpp lex.hpp lgfem.hpp lgmesh3.hpp \
 	lgmesh.hpp lgsolver.hpp \
 	Operator.hpp problem.hpp Serialize.hpp showverb.hpp String.hpp \
@@ -64,7 +64,6 @@ libff_a_SOURCES2=  UMFPack_Solver.cpp \
 	../femlib/MeshLn.cpp \
 	../femlib/GQuadTree.cpp \
 	../femlib/libmeshb7.c \
-	glumesh2D.cpp \
 	PlotStream.hpp \
 	endian.hpp \
 	ff++.hpp \

@@ -105,9 +105,7 @@ using namespace std;
 string typeFEtoString(int typeFE)
 {
   string toto="";
-  if(typeFE == 2){
-    toto= "FESpace2D Vol";
-  }else if(typeFE == 3){
+  if(typeFE == 3){
     toto= "FESpace3D Vol";
   }else if(typeFE == 4){
     toto= "FESpace3D Surf";
@@ -1648,7 +1646,7 @@ void varfBemToCompositeBlockLinearSystem_hmat(const int& iUh, const int &jVh,
       creationHMatrixtoBEMForm<R, MeshL, FESpaceL, FESpaceL> ( PUh, PVh, VFBEM, 
                       b_largs_zz, stack, dsbem, Hmat );
     }
-    else if( typeUh == 5 && (typeVh == 2 || typeVh == 8) ){    // 8: generic 2D mesh (mesh2)
+    else if( typeUh == 5 && typeVh == 8 ){    // 8: 2D mesh
       //ffassert( !(iUh==jVh) );
       // case Uh[i] == MeshL et Vh[j] = Mesh2
                     
@@ -1669,7 +1667,7 @@ void varfBemToCompositeBlockLinearSystem_hmat(const int& iUh, const int &jVh,
       creationHMatrixtoBEMForm<R, MeshS, FESpaceS, FESpaceS> ( PUh, PUh, VFBEM, 
                         b_largs_zz, stack, dsbem, Hmat );
     }
-    else if( (typeUh == 2 || typeUh == 8) && typeVh == 5 ){    // 8: generic 2D mesh (mesh2)
+    else if( typeUh == 8 && typeVh == 5 ){    // 8: 2D mesh
       // case Uh[i] == Mesh2 et Vh[j] = MeshL
       if(verbosity>3) cout << " === creation de la matrice BEM pour un bloc non diagonaux === " << endl;
       if(verbosity>3) cout << " ===      hypothesis:: FESpace become FESpaceL for Uh      === " << endl;
@@ -1749,24 +1747,8 @@ Matrice_Creuse<double> * buildBlockMatrixInterpolation( const int &, const int&,
   
   ffassert( !(LLUh == LLVh) );
 
-  if( typeUh == 5 && typeVh == 2 ){
-    // case Uh[i] == MeshL et Vh[j] = Mesh2 
-    const FESpaceL * PUh = (FESpaceL *) LLUh->getpVh();
-    const FESpace * PVh = (FESpace *) LLVh->getpVh();
-   
-    Matrice_Creuse<double> *  MI_BBB = buildMatrixInterpolationForCompositeFESpace<double,FESpaceL,FESpace>( PUh, PVh );
-    return MI_BBB;
-    // return  MI_BBB->pHM(); // (HashMatrix return) 
-  }
-  else if( typeUh == 2 && typeVh == 5 ){
-    // case Uh[i] == MeshL et Vh[j] = Mesh2
-    const FESpace * PUh = (FESpace *) LLUh->getpVh();
-    const FESpaceL * PVh = (FESpaceL *) LLVh->getpVh();
-
-    Matrice_Creuse<double> *  MI_BBB = buildMatrixInterpolationForCompositeFESpace<double,FESpaceL,FESpace>( PVh, PUh );
-    return MI_BBB;
-  }
-  else if( typeUh == 5 && typeVh == 8 ){
+  if( typeUh == 5 && typeVh == 8 ){
+    // case Uh[i] == MeshL and Vh[j] = 2D mesh  else if( typeUh == 5 && typeVh == 8 ){
     // case Uh[i] == MeshL and Vh[j] = generic 2D mesh (mesh2)
     const FESpaceL * PUh = (FESpaceL *) LLUh->getpVh();
     const FESpace2 * PVh = (FESpace2 *) LLVh->getpVh();
@@ -1814,11 +1796,11 @@ void varfBemToCompositeBlockLinearSystem(const int& i, const int &j,
   bool isNeedInterpolationMatrix = false;
   bool isNeedInterpolationMatrixLeft = false;
 
-  if( typeUh == 5 && (typeVh == 2 || typeVh == 8)){    // 8: generic 2D mesh (mesh2)
+  if( typeUh == 5 && typeVh == 8){    // 8: 2D mesh
     isNeedInterpolationMatrix = true;
     isNeedInterpolationMatrixLeft = true;
   }
-  else if( (typeUh == 2 || typeUh == 8) && typeVh == 5){
+  else if( typeUh == 8 && typeVh == 5){
     isNeedInterpolationMatrix = true;
     isNeedInterpolationMatrixLeft = false;
   }
@@ -1992,14 +1974,7 @@ void varfToCompositeBlockLinearSystemALLCASE_pfes( const int& i, const int &j,
   if( verbosity >3 && mpirank ==0) cout << "PARALLEL :: mpisize=" << mpirankandsize[1] << endl;
   #endif
   #endif
-  if(typeUh == 2 && typeVh == 2){        // Mesh2 -- Mesh2
-    const FESpace * PUh = (FESpace*) pfesUh->getpVh(); // update the FESpace1
-    const FESpace * PVh = (FESpace*) pfesVh->getpVh(); // update the FESpace2
-
-    varfToCompositeBlockLinearSystemALLCASE_pfesT<R,Mesh,v_fes,v_fes>( i, j, offsetUh, offsetVh, PUh, PVh,
-                initmat, initx, sym, tgv, b_largs_zz, stack, B, X, hm_A,mpirankandsize,B_from_varf);
-      
-  }else if(typeUh == 8 && typeVh == 8){   // generic 2D mesh (mesh2) -- generic 2D mesh (mesh2)
+  if(typeUh == 8 && typeVh == 8){   // 2D mesh -- 2D mesh
     const FESpace2 * PUh = (FESpace2*) pfesUh->getpVh(); // update the FESpace1
     const FESpace2 * PVh = (FESpace2*) pfesVh->getpVh(); // update the FESpace2
 
@@ -2042,19 +2017,6 @@ void varfToCompositeBlockLinearSystemALLCASE_pfes( const int& i, const int &j,
 
     varfToCompositeBlockLinearSystemALLCASE_pfesT<R,MeshL,v_fesL,v_fesL>( i, j, offsetUh, offsetVh,   PUh, PVh, initmat, initx, sym, tgv, b_largs_zz, stack, B, X, hm_A,mpirankandsize,B_from_varf);
       
-  }
-  else if(typeUh == 5 && typeVh == 2){    // MeshL -- Mesh
-    const FESpaceL * PUh = (FESpaceL*) pfesUh->getpVh(); // update the FESpace1
-    const FESpace * PVh = (FESpace*) pfesVh->getpVh(); // update the FESpace2
-
-    varfToCompositeBlockLinearSystemALLCASE_pfesT<R,MeshL,v_fesL,v_fes>( i, j, offsetUh, offsetVh, PUh, PVh, initmat, initx, sym, tgv, b_largs_zz, stack, B, X, hm_A,mpirankandsize,B_from_varf);
-      
-  }
-  else if(typeUh == 2 && typeVh == 5){    // Mesh -- MeshL
-    const FESpace * PUh = (FESpace*) pfesUh->getpVh(); // update the FESpace1
-    const FESpaceL * PVh = (FESpaceL*) pfesVh->getpVh(); // update the FESpace2
-
-    varfToCompositeBlockLinearSystemALLCASE_pfesT<R,MeshL,v_fes,v_fesL>( i, j, offsetUh, offsetVh, PUh, PVh, initmat, initx, sym, tgv, b_largs_zz, stack, B, X, hm_A,mpirankandsize,B_from_varf);
   }
   else if(typeUh == 4 && typeVh == 3){    // MeshS -- Mesh3
     const FESpaceS * PUh = (FESpaceS*) pfesUh->getpVh(); // update the FESpace1
@@ -2292,7 +2254,7 @@ if(method == 1){
             
             
             // block non diagonal matrix        
-            if( (*pUh)->typeFE[i] == 5 && (*pVh)->typeFE[j] == 2 ){
+            if( (*pUh)->typeFE[i] == 5 && (*pVh)->typeFE[j] == 8 ){
               // case Uh[i] == MeshL et Vh[j] = Mesh2  // Est ce que cela a un sens?
               
               cout << " === creation de la matrice BEM pour un bloc non diagonaux === " << endl;
@@ -2327,14 +2289,13 @@ if(method == 1){
             ffassert( (*pUh)->vect[i]->getpVh() != (*pVh)->vect[j]->getpVh() ) ;
             
             
-            if( (*pUh)->typeFE[i] == 5 && (*pVh)->typeFE[j] == 2 ){
+            if( (*pUh)->typeFE[i] == 5 && (*pVh)->typeFE[j] == 8 ){
               // case Uh[i] == MeshL et Vh[j] = Mesh2 
               const FESpaceL * PUh = (FESpaceL *) (*pUh)->vect[i]->getpVh();
-              const FESpace * PVh = (FESpace *) (*pVh)->vect[j]->getpVh();
+              const FESpace2 * PVh = (FESpace2 *) (*pVh)->vect[j]->getpVh();
               // construction of the matrix of interpolation
               
-              //Matrice_Creuse<double> *  MI_BBB=new Matrice_Creuse<double>(); // = buildMatrixInterpolationForCompositeFESpace<double,FESpaceL,FESpace>( PUh, PVh  );
-              Matrice_Creuse<double> *  MI_BBB = buildMatrixInterpolationForCompositeFESpace<double,FESpaceL,FESpace>( PUh, PVh  );
+              Matrice_Creuse<double> *  MI_BBB = buildMatrixInterpolationForCompositeFESpace<double,FESpaceL,FESpace2>( PUh, PVh  );
 
               //MI_BBB->resize(356,2922);
               // multiplication matrix*matrix
@@ -2407,17 +2368,7 @@ if(method == 1){
 }
 
 
-// Mesh - Mesh
-template void varfToCompositeBlockLinearSystem< double, Mesh, FESpace, FESpace>
-                              (bool initmat, bool initx, const FESpace * PUh, const FESpace * PVh, 
-                              const int &sym, const double &tgv, const list<C_F0> & largs, Stack stack, 
-                              KN_<double> *B, KN_<double> *X, MatriceCreuse<double> &A,int *mpirankandsize, bool B_from_varf);
-
-template void varfToCompositeBlockLinearSystem< Complex, Mesh, FESpace, FESpace>
-                              (bool initmat, bool initx, const FESpace * PUh, const FESpace * PVh, 
-                              const int &sym, const double &tgv, const list<C_F0> & largs, Stack stack, 
-                              KN_<Complex> *B, KN_<Complex> *X, MatriceCreuse<Complex> &A,int *mpirankandsize, bool B_from_varf);
-// generic 2D mesh (mesh2) - generic 2D mesh (mesh2)
+// 2D mesh - 2D mesh
 template void varfToCompositeBlockLinearSystem< double, Mesh2, FESpace2, FESpace2>
                               (bool initmat, bool initx, const FESpace2 * PUh, const FESpace2 * PVh,
                               const int &sym, const double &tgv, const list<C_F0> & largs, Stack stack,
@@ -2435,28 +2386,6 @@ template void varfToCompositeBlockLinearSystem< double, MeshL, FESpaceL, FESpace
 
 template void varfToCompositeBlockLinearSystem< Complex, MeshL, FESpaceL, FESpaceL>
                               (bool initmat, bool initx, const FESpaceL * PUh, const FESpaceL * PVh, 
-                              const int &sym, const double &tgv, const list<C_F0> & largs, Stack stack, 
-                              KN_<Complex> *B, KN_<Complex> *X, MatriceCreuse<Complex> &A,int *mpirankandsize, bool B_from_varf);
-
-// Mesh - MeshL
-template void varfToCompositeBlockLinearSystem< double, MeshL, FESpace, FESpaceL>
-                              (bool initmat, bool initx, const FESpace * PUh, const FESpaceL * PVh, 
-                              const int &sym, const double &tgv, const list<C_F0> & largs, Stack stack, 
-                              KN_<double> *B, KN_<double> *X, MatriceCreuse<double> &A,int *mpirankandsize, bool B_from_varf);
-
-template void varfToCompositeBlockLinearSystem< Complex, MeshL, FESpace, FESpaceL>
-                              (bool initmat, bool initx, const FESpace * PUh, const FESpaceL * PVh, 
-                              const int &sym, const double &tgv, const list<C_F0> & largs, Stack stack, 
-                              KN_<Complex> *B, KN_<Complex> *X, MatriceCreuse<Complex> &A,int *mpirankandsize, bool B_from_varf);
-
-// MeshL - Mesh
-template void varfToCompositeBlockLinearSystem< double, MeshL, FESpaceL, FESpace>
-                              (bool initmat, bool initx, const FESpaceL * PUh, const FESpace * PVh, 
-                              const int &sym, const double &tgv, const list<C_F0> & largs, Stack stack, 
-                              KN_<double> *B, KN_<double> *X, MatriceCreuse<double> &A,int *mpirankandsize, bool B_from_varf);
-
-template void varfToCompositeBlockLinearSystem< Complex, MeshL, FESpaceL, FESpace>
-                              (bool initmat, bool initx, const FESpaceL * PUh, const FESpace * PVh, 
                               const int &sym, const double &tgv, const list<C_F0> & largs, Stack stack, 
                               KN_<Complex> *B, KN_<Complex> *X, MatriceCreuse<Complex> &A,int *mpirankandsize, bool B_from_varf);
 
