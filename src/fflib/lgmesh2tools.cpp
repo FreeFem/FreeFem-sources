@@ -619,8 +619,9 @@ basicAC_F0::name_and_type Op_trunc_mesh2d::Op::name_param[Op_trunc_mesh2d::Op::n
 
 // the labels of the boundary edges (flab) and the regions (freg) of the mesh M (= BuildMesh2(R)) are computed as the
 // trunc of the 2D mesh does (the expressions are evaluated at the middle of the edge / at the barycentre, on the
-// new mesh) and stored in R and in the mesh; mape / mapt are the changes of labels / regions seen by the expressions,
-// and the new labels / regions without expression
+// new mesh) and stored in R and in the mesh; mape / mapt are the changes of labels / regions: flab sees the label
+// changed by mape (the region is the old one), freg sees the old region (as the trunc of develop); without expression
+// the new labels / regions are those of mape / mapt
 static bool SetLabelsByExpr(Stack stack, RawMesh2 &R, Mesh2 &Th, const map< int, int > &mape, const map< int, int > &mapt,
                             Expression flab, Expression freg) {
   if (!flab && !freg && mape.empty( ) && mapt.empty( )) return false;
@@ -708,7 +709,7 @@ AnyType Op_trunc_mesh2d::Op::operator( )(Stack stack) const {
   Mesh2 *pmsh = BuildMesh2(R);
   if (!renumbered) SetFindBoxOfSplit(*pmsh, Th);    // after a renumbering the quadtree is on the new mesh
   if ((flab || freg || nre.N( ) || nrt.N( )) && pmsh->nt) {
-    ffassert(nre.N( ) % 2 == 0 && nrt.N( ) % 2 == 0);
+    if (nre.N( ) % 2 || nrt.N( ) % 2) ExecError("trunc: labels= and region= must have an even size (pairs old, new)");
     map< int, int > mape, mapt;
     for (int i = 0; i < nre.N( ); i += 2) mape[nre[i]] = nre[i + 1];
     for (int i = 0; i < nrt.N( ); i += 2) mapt[nrt[i]] = nrt[i + 1];
