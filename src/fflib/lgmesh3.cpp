@@ -168,6 +168,8 @@ bool BuildPeriodic3(
 		{
 		    map<pair<int,int>,int> m; // abscissa -> index in cand
 		    vector<vector<int> > cand; // the vertices of label1 at one abscissa (several for disjoint boundaries)
+		    map<int,R2> par1; // the abscissas of the vertices of label1
+		    vector<bool> used1; // the border elements of label1 already matched (one-to-one pairing)
 		    const int kkx1=1,kky1=2,kkx2=dhat1+1,kky2=dhat1+2;
 		    int label1=lab1[ip],label2=lab2[ip];
 		    int n1=nlk1[ip],n2=nlk2[ip];
@@ -260,6 +262,7 @@ bool BuildPeriodic3(
                                 if(dhat>=1) xx=GetAny<double>((*periodic[k+kkx1])(stack));
                                 if(dhat==2) yy=GetAny<double>((*periodic[k+kky1])(stack));
 				pair<int,int> ij((int) ((xx-x0)*coef),(int) ((yy-y0)*coef));				    
+				par1[kv]=R2(xx,yy);
 				map<pair<int,int>,int>::iterator im=closeto(m,ij);
 				if (im==m.end())
 				  {
@@ -332,19 +335,56 @@ bool BuildPeriodic3(
 				  
 			      }
 			    
-			    // the border element of label1 with one vertex of each abscissa (one choice if the
-			    // abscissas are not shared by several vertices)
+			    // the border element of label1 with one vertex of each abscissa: among the candidates (several if an
+			    // abscissa is shared by several vertices), the one whose abscissas are the closest to those of e;
+			    // an ambiguous choice or a border element matched twice is an error
 			    HTiterator ht=0;
-			    int sel[BE::nv];
+			    double best=1e300;
+			    bool ambiguous=false;
+			    const double tie=1e-9*hmn;
+			    int sel[BE::nv], ibest[BE::nv];
 			    for(int ee=0;ee<BE::nv;++ee) sel[ee]=0;
 			    while(1)
 			      {
 				  for(int ee=0;ee<BE::nv;++ee) i2to1[ee]=cand[ic[ee]][sel[ee]];
-				  ht=table1.find(SortArray<int,BE::nv>(i2to1));
-				  if(ht) break;
+				  HTiterator htc=table1.find(SortArray<int,BE::nv>(i2to1));
+				  if(htc)
+				    {
+					double er=0;
+					for(int ee=0;ee<BE::nv;++ee)
+					  {
+					      R2 d=P[ee]-par1[i2to1[ee]];
+					      er=max(er,max(abs(d.x),abs(d.y)));
+					  }
+					if(er<best-tie)
+					  {
+					      ambiguous=false;
+					      best=er;
+					      ht=htc;
+					      for(int ee=0;ee<BE::nv;++ee) ibest[ee]=i2to1[ee];
+					  }
+					else if(er<=best+tie && htc!=ht) ambiguous=true;
+				    }
 				  int ee=0; // next choice
 				  while(ee<BE::nv && ++sel[ee]==(int) cand[ic[ee]].size()) sel[ee++]=0;
 				  if(ee==BE::nv) break;
+			      }
+			    if(ht)
+			      {
+				  for(int ee=0;ee<BE::nv;++ee) i2to1[ee]=ibest[ee];
+				  int i1=ht-table1.begin();
+				  if((int) used1.size()<n1) used1.resize(n1,false);
+				  if(ambiguous)
+				    {
+					cerr << " border element " << ie2 << ": two border elements of label " << label1 << " at the same abscissas" << endl;
+					ExecError("periodic: ambiguous matching of the border elements");
+				    }
+				  if(used1[i1])
+				    {
+					cerr << " border element " << ie2 << ": its border element of label " << label1 << " is already matched" << endl;
+					ExecError("periodic: a border element is matched twice");
+				    }
+				  used1[i1]=true;
 			      }
 			    SortArray<int,BE::nv> sf(i2to1);
 			    if( ! ht ) {

@@ -29,8 +29,12 @@ struct Mesh2dTools {
   }
   static void setT(T &t, V *v, int i0, int i1, int i2, int lab) {
     int iv[3] = {i0, i1, i2};
+    Fem2D::R2 A = v[i0], B = v[i1], C = v[i2];
+    if (((B - A) ^ (C - A)) <= 0) {    // a script error (not an abort) for a clockwise triangle
+      std::cerr << " triangle " << i0 << " " << i1 << " " << i2 << std::endl;
+      ExecError("mesh: a triangle has a negative or zero area (clockwise vertices)");
+    }
     t.set(v, iv, lab);
-    ffassert(t.mesure( ) > 0);
   }
   static void setB(B &b, V *v, int i0, int i1, int lab) {
     int iv[2] = {i0, i1};
@@ -46,7 +50,17 @@ struct Mesh2dTools {
     }
     return 0;
   }
-  static Fem2D::Mesh2 *build(int nv, int nt, int nbe, V *v, T *t, B *b) { return new Fem2D::Mesh2(nv, nt, nbe, v, t, b); }
+  // no triangle: the Delaunay triangulation of the vertices inside the boundary (as buildmesh(nv, 0, nbe, ...))
+  static Fem2D::Mesh2 *build(int nv, int nt, int nbe, V *v, T *t, B *b) {
+    if (nt == 0 && nbe > 0) {
+      Fem2D::Mesh2 *m = BuildMesh2OfBoundary(nv, nbe, v, b);
+      delete[] v;
+      delete[] t;
+      delete[] b;
+      return m;
+    }
+    return new Fem2D::Mesh2(nv, nt, nbe, v, t, b);
+  }
 };
 
 // ---- Gibbs renumbering of the vertices -----------------------------------------------------------------

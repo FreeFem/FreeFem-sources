@@ -1,0 +1,15 @@
+// a mesh without triangle: a point location is a script error, chi is 0
+load "msh3"
+include "test.idp"
+
+cout << functionDEFINITION << "mesh without triangle" << endl;
+
+mesh Th = square(1, 1);
+mesh M = trunc(Th, false);
+test(M.nt == 0);
+int a = 0, b = 0, c = 0;
+try { int r = M(.5, .5).region; } catch (...) { a = 1; }
+try { real d = int2d(Th)(dist(M)); } catch (...) { b = 1; }
+try { R3 p = projection(M); } catch (...) { c = 1; }
+test(a == 1 && b == 1 && c == 1);
+test(abs(int2d(Th)(chi(M))) < HWERROR);

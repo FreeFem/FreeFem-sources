@@ -8,3 +8,7 @@ mesh Ta = adaptmesh(Th, 0.04, IsMetric=1, nbvx=200);
 test(Ta.nv <= 200);
 mesh Tb = adaptmesh(Th, 0.04, IsMetric=1);
 test(Tb.nv > 200);
+// splitin2 with a too small nbvx: a script error
+int caught = 0;
+try { mesh Tc = adaptmesh(Th, 0.04, IsMetric=1, splitin2=true, nbvx=300); } catch (...) { caught = 1; }
+test(caught == 1);

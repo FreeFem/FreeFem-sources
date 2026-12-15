@@ -863,7 +863,10 @@ KN< long > *CloseTo(Stack stack, double const &eps, Mesh2 const *const &pTh, KNM
   int kk=0;
   for (int j = 0; j < np; ++j) {
     R2 P(Q(j, 0), Q(j, 1));
-    Tools::V *pV = quadtree->ToClose(P, eps, true);    // the nearest vertex at a distance < eps
+    // the nearest vertex at a distance < eps; the box of the integer coordinates has a margin of 2 (the truncated
+    // coordinates of two points at a distance < eps differ by at most (int)(coef*eps)+1)
+    EF23::Z2 H((int)(quadtree->coef * eps) + 2);
+    Tools::V *pV = quadtree->ToClose(P, eps, H, true);
     if (pV) {
       kk++;
       long k = Th(pV);

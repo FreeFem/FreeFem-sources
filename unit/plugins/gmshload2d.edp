@@ -1,0 +1,29 @@
+// gmshload / vtkload of a 2D mesh: a boundary-only file is triangulated; a clockwise triangle is a script error
+load "gmsh"
+load "iovtk"
+include "test.idp"
+
+cout << functionDEFINITION << "gmshload / vtkload 2D" << endl;
+
+{
+  ofstream f("gmshload2d_bnd.msh");
+  f << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n$EndNodes\n";
+  f << "$Elements\n4\n1 1 2 1 1 1 2\n2 1 2 2 2 2 3\n3 1 2 3 3 3 4\n4 1 2 4 4 4 1\n$EndElements\n";
+}
+mesh Th = gmshload("gmshload2d_bnd.msh");
+test(Th.nt == 2);
+test(abs(Th.area - 1) < HWERROR);
+{
+  ofstream f("gmshload2d_cw.msh");
+  f << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n3\n1 0 0 0\n2 1 0 0\n3 0 1 0\n$EndNodes\n";
+  f << "$Elements\n1\n1 2 2 1 1 1 3 2\n$EndElements\n";
+}
+{
+  ofstream f("gmshload2d_cw.vtk");
+  f << "# vtk DataFile Version 2.0\ncw\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS 3 float\n0 0 0\n1 0 0\n0 1 0\n";
+  f << "CELLS 1 4\n3 0 2 1\nCELL_TYPES 1\n5\n";
+}
+int a = 0, b = 0;
+try { mesh T1 = gmshload("gmshload2d_cw.msh"); } catch (...) { a = 1; }
+try { mesh T2 = vtkload("gmshload2d_cw.vtk"); } catch (...) { b = 1; }
+test(a == 1 && b == 1);

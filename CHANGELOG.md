@@ -28,6 +28,8 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - the 2D mesh (`mesh`) is now built on the generic kernel (`GenericMesh`), like `mesh3`, `meshS` and `meshL`: same language, same numbering of vertices, triangles, boundary edges and degrees of freedom, same results; the old 2D kernel (classes `Mesh`, `FESpace`, `TypeOfFE` of `fem.hpp` / `FESpace.hpp`) is removed, so a plugin written on it must be ported to `Mesh2`, `FESpace2`, `GTypeOfFE<Mesh2>` (`AddNewFE("name", &element)`)
 - `mesh2` and `readmesh2` are aliases of `mesh` and `readmesh`
+- `adaptmesh` (2D) without `nbvx=`: the maximal number of vertices is computed from the metric (it was 9000), with
+  retries; with `nbvx=` it is the maximal number of vertices as before
 - `ffglut` no longer reads the plot streams of version 2 (`#!ffglutdata2..`, FreeFem++ 3.0, 2008); the current streams (versions 3 and 4) are unchanged
 
 ### Deprecated
@@ -68,9 +70,16 @@ All notable changes to this project will be documented in this file.
   number of isovalues (B74), heap overflows with empty `viso=`/`varrow=`, `nbiso=0`, `nbarrow=0` (B75)
 - `solve` / `problem` with several unknowns in the same space (`[u, v]` in `Vh`): the product space keeps the periodic
   conditions of the space and the right number of dof per node for a discontinuous space (singular matrix with
-  `P1dc`); also in 3D
+  `P1dc`); also in 3D. Spaces with a variable number of dof per node (e.g. `P3`) still use the general sum of spaces,
+  without the periodic conditions (as before)
 - `uniqueBE`: 1 on the boundary and on one side only of the internal edges / faces, for all the mesh types (it was 0
-  on the boundary and 1 on both sides in 3D, on surfaces and on curves)
+  on the boundary and 1 on both sides in 3D, on surfaces and on curves); on a non-manifold item (more than 2 elements)
+  it is 1 for each element
+- periodic conditions between disjoint boundaries with shared abscissas: the border elements are matched one to one by
+  their abscissas (an ambiguous matching is an error)
+- 2D mesh: a point location, `dist`, `projection` on a mesh without triangle is a script error (`chi` is 0); the 2D
+  importers (`gmshload`, `vtkload`) triangulate a boundary-only file and report a clockwise triangle as a script error
+- `adaptmesh(splitin2=true)`: room for the split vertices; `nbvx=` too small is a script error
 
 ## [4.17]
 

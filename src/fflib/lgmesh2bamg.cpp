@@ -706,6 +706,14 @@ basicAC_F0::name_and_type Adaptation2d::name_param[Adaptation2d::n_name_param] =
   {"warning", &typeid(long *)}               // 27
 };
 
+// the number of vertices of the adapted mesh Th, after the split in 4 of the triangles if split (one new vertex by
+// edge): the vertices needed in the arrays of Th (its nbvx)
+static long SplitNbv(const bamg::Triangles &Th, bool split) {
+  long nbv = Th.nbv;
+  if (split) nbv += (3L * (Th.nbt - Th.NbOutT) + Th.nbe) / 2 + 1;
+  return nbv;
+}
+
 AnyType Adaptation2d::operator( )(Stack stack) const {
   using namespace bamg;
   using bamg::Abs;
@@ -884,14 +892,21 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
         if (iter >= 4) throw;
         nTh = 0;
       }
-      if (nTh && nTh->nbv < 0.95 * nbsx) break;
+      if (nTh && SplitNbv(*nTh, split) < 0.95 * nbsx) break;    // room for the vertices (and the split)
       if (iter >= 4) break;
       if (verbosity > 1) cout << "  -- adaptmesh: more than " << nbsx << " vertices, again with " << 2 * nbsx << endl;
       delete nTh;
       nTh = 0;
       nbsx *= 2;
     }
-    if (split) nTh->SplitElement(1);
+    if (!nTh || SplitNbv(*nTh, split) > nbsx) {
+      delete nTh;
+      ExecError(nbvxgiven ? "adaptmesh: nbvx is too small (for splitin2)" : "adaptmesh: too many vertices");
+    }
+    if (split && nTh->SplitElement(1)) {
+      delete nTh;
+      ExecError("adaptmesh: splitin2 failed (not enough vertices, see nbvx)");
+    }
 
     if (SplitEdgeWith2Boundary) nTh->SplitInternalEdgeWithBorderVertices( );
     if (verbosity > 3) nTh->ShowHistogram( );

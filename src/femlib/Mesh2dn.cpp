@@ -637,10 +637,8 @@ Mesh2::~Mesh2()
 
 const Mesh2::Element * Mesh2::Find(R2 P, R2 & Phat, bool & outside, const Element * tstart) const
 {
-  if (nt == 0) {    // no triangle: the point is outside
-    outside = true;
-    return 0;
-  }
+  if (nt == 0)    // no triangle: no point location (a script error, which can be caught)
+    throw(ErrorExec("mesh: no triangle in the mesh, the point cannot be located", 1));
   if (!finddata) finddata = new FindData(*this);
   FindData & fd = *finddata;
   const Element *triangles = elements;

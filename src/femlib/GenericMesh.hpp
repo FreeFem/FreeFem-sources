@@ -618,7 +618,8 @@ public:
         return n;
     }
     double uniqueBE(int k,int j) const // add to have  unique BE
-    { // 1 on a boundary item, and on the shared items for one of the elements only (the smallest k*nea+j)
+    { // 1 on a boundary item, and on the shared items for one of the elements only (the smallest k*nea+j);
+      // manifold meshes: an item of more than 2 elements (link -2, see BuildAdj) is 1 for each of its elements
       int kk0=nea*k+j,kk= TheAdjacencesLink[kk0],kkm=kk0;
           int n =1;
           // add case of no manifold Juin 2021 FH..  value >2

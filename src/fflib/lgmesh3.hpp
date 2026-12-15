@@ -197,6 +197,9 @@ int gibbsa_(long *n, long *ptvois, long *vois, long *r, long *m, long *nv, long 
 // false otherwise (r is then meaningless).
 // (lgmesh2bamg.cpp)
 bool GibbsRenumbering2d(long nv, long nt, const int *tri, std::vector< long > &r);
+// a 2D mesh given by its vertices and its boundary edges only: the triangles are the Delaunay triangulation of the
+// vertices inside the boundary (lgmesh2tools.cpp; used by buildmesh(nv, 0, nbe, ...) and the importers)
+Fem2D::Mesh2 *BuildMesh2OfBoundary(int nv, int nbe, const Fem2D::Vertex2 *v, const Fem2D::BoundaryEdge2 *b);
 
 // Mesh2 <-> bamg::Triangles (lgmesh2bamg.cpp)
 namespace bamg { class Triangles; }

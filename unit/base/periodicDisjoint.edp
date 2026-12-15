@@ -3,12 +3,27 @@ include "test.idp"
 
 cout << functionDEFINITION << "periodic on disjoint boundaries" << endl;
 
-mesh A = square(2, 2);
-mesh B = square(2, 2, [x + 2, y + 1]);
-mesh Th = A + B;
-fespace Vh(Th, P1, periodic=[[2, y], [4, y]]);
-test(Vh.ndof == 12);
+{ // a shared abscissa (y = 1)
+  mesh A = square(2, 2);
+  mesh B = square(2, 2, [x + 2, y + 1]);
+  mesh Th = A + B;
+  fespace Vh(Th, P1, periodic=[[2, y], [4, y]]);
+  test(Vh.ndof == 12);
+  Vh u = y; // periodic on each square: kept
+  test(abs(u(0, 0)) < HWERROR && abs(u(1, .5) - .5) < HWERROR && abs(u(2, 1.5) - 1.5) < HWERROR);
+}
+{ // close abscissas (0 and 0.01): each edge is matched with the edge of its own square
+  mesh A = square(2, 2);
+  mesh B = square(2, 2, [x + 2, y + 0.01]);
+  mesh Th = A + B;
+  fespace Vh(Th, P1, periodic=[[2, y], [4, y]]);
+  test(Vh.ndof == 12);
+  Vh u = y;
+  test(abs(u(0, 0)) < HWERROR && abs(u(1, 0)) < HWERROR);
+  test(abs(u(2, .01) - .01) < HWERROR && abs(u(3, .01) - .01) < HWERROR);
+}
 verbosity = 51; // the messages of the matching
+mesh A = square(2, 2);
 fespace Wh(A, P1, periodic=[[2, y], [4, y]]);
 verbosity = 0;
 test(Wh.ndof == 6);

@@ -1380,6 +1380,7 @@ double Chi2d(Stack stack, pmesh2 const &pTh) {
   bool outside;
   MeshPoint &mp = *MeshPointStack(stack);
   if (mp.d == 2 && mp.T2 && pTh == mp.Th2) return 1.;
+  if (pTh->nt == 0) return 0.;    // no triangle: no point in the mesh
   const Triangle2 *K = pTh->Find(mp.P.p2( ), PHat, outside);
   if (!outside)
     mp.set(*pTh, mp.P.p2( ), PHat, *K, K->lab);
@@ -1830,6 +1831,25 @@ pmesh2 Triangulate2(const KN_< double > &xx, const KN_< double > &yy) {
   return TriangulatePoints(nv, xy);
 }
 
+// a 2D mesh given by its vertices and its boundary edges only (see lgmesh3.hpp)
+Mesh2 *BuildMesh2OfBoundary(int nv, int nbe, const Vertex2 *v, const BoundaryEdge2 *b) {
+  RawMesh2 M;
+  M.v.resize(nv);
+  M.b.resize(nbe);
+  for (int i = 0; i < nv; ++i) {
+    M.v[i].x = v[i].x;
+    M.v[i].y = v[i].y;
+    M.v[i].lab = v[i].lab;
+  }
+  for (int i = 0; i < nbe; ++i) {
+    M.b[i].v[0] = &b[i][0] - v;
+    M.b[i].v[1] = &b[i][1] - v;
+    M.b[i].lab = b[i].lab;
+  }
+  BuildEmptyTriangles(M, true);
+  return BuildMesh2(M);
+}
+
 // buildmesh(nv, nt, nbe, xyl, nut, nube), the mesh given by its arrays
 // (numbers from 0)
 const Mesh2 *BuildMeshArray2(long nv, long nt, long nbe, const KNM_< double > &xyl, const KNM_< long > &nut, const KNM_< long > &nube) {
@@ -1840,25 +1860,6 @@ const Mesh2 *BuildMeshArray2(long nv, long nt, long nbe, const KNM_< double > &x
   ffassert(xyl.N( ) >= nv && xyl.M( ) >= 3);
   ffassert(nut.N( ) >= nt && nut.M( ) >= 4);
   ffassert(nube.N( ) >= nbe && nube.M( ) >= 3);
-  if (nt == 0) {    // no triangle: the Delaunay triangulation of the vertices inside the boundary
-    RawMesh2 M;
-    M.v.resize(nv);
-    M.b.resize(nbe);
-    for (int i = 0; i < nv; ++i) {
-      M.v[i].x = xyl(i, 0);
-      M.v[i].y = xyl(i, 1);
-      M.v[i].lab = xyl(i, 2);
-    }
-    for (int i = 0; i < nbe; ++i) {
-      M.b[i].v[0] = nube(i, 0);
-      M.b[i].v[1] = nube(i, 1);
-      M.b[i].lab = nube(i, 2);
-    }
-    BuildEmptyTriangles(M, true);
-    Mesh2 *pth = BuildMesh2(M);
-    if (verbosity) cout << "  -- BuildMesh " << pth << " " << nv << " " << pth->nt << " " << nbe << endl;
-    return pth;
-  }
   Vertex2 *v = new Vertex2[nv];
   Triangle2 *t = new Triangle2[nt];
   BoundaryEdge2 *b = new BoundaryEdge2[nbe];
@@ -1872,7 +1873,14 @@ const Mesh2 *BuildMeshArray2(long nv, long nt, long nbe, const KNM_< double > &x
     int iv[2] = {(int)nube(i, 0), (int)nube(i, 1)};
     b[i].set(v, iv, nube(i, 2));
   }
-  Mesh2 *pth = new Mesh2(nv, nt, nbe, v, t, b);
+  Mesh2 *pth;
+  if (nt == 0) {    // no triangle: the Delaunay triangulation of the vertices inside the boundary
+    pth = BuildMesh2OfBoundary(nv, nbe, v, b);
+    delete[] v;
+    delete[] t;
+    delete[] b;
+  } else
+    pth = new Mesh2(nv, nt, nbe, v, t, b);
   if (verbosity) cout << "  -- BuildMesh " << pth << " " << nv << " " << nt << " " << nbe << endl;
   return pth;
 }

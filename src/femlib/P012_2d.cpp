@@ -1074,6 +1074,7 @@ GTypeOfFE<Mesh2> & G_P0VFdc_2d(P0VFdc_2d);
   R2 Dla(K.H(0)), Dlb(K.H(1)), Dlc(K.H(2));
   assert(val.N() >=3);
   assert(val.M()==2 );
+  val = 0; // affine basis: the second derivatives are 0
 
   R2 AB(A,B),AC(A,C),BA(B,A),BC(B,C),CA(C,A),CB(C,B);
 
