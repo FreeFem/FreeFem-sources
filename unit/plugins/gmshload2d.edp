@@ -36,3 +36,14 @@ test(a == 1 && b == 1);
 mesh Tp = gmshload("gmshload2d_points.msh");
 test(Tp.nv == 4 && Tp.nt == 2 && Tp.nbe == 4);
 test(abs(Tp.area - 1) < HWERROR);
+// collinear points: the triangulation fails, a script error (in a loop: the arrays are freed)
+{
+  ofstream f("gmshload2d_line.msh");
+  f << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 2 0 0\n4 3 0 0\n$EndNodes\n$Elements\n4\n";
+  f << "1 15 2 1 1 1\n2 15 2 2 2 2\n3 15 2 3 3 3\n4 15 2 4 4 4\n$EndElements\n";
+}
+int nline = 0;
+for (int j = 0; j < 3; ++j) {
+  try { mesh Tl = gmshload("gmshload2d_line.msh"); } catch (...) { nline++; }
+}
+test(nline == 3);

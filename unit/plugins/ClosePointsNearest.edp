@@ -20,3 +20,7 @@ real[int, int] Q3 = [[1., 0.5]];
 int[int] K4 = ClosePoints(4., Th, Q3), K3 = ClosePoints(3., Th, Q3);
 test(K4[0] >= 0 && K4[0] == K3[0]);
 test(abs(Th(K4[0]).x - 1) < HWERROR && abs(Th(K4[0]).y - 0.5) < HWERROR);
+// a large radius and a query at the upper edge of the search box
+real[int, int] Q5 = [[1.5, 0.5]];
+int[int] K5 = ClosePoints(4., Th, Q5);
+test(K5[0] >= 0 && abs(Th(K5[0]).x - 1) < HWERROR && abs(Th(K5[0]).y - 0.5) < HWERROR);

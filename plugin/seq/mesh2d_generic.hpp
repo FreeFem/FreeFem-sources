@@ -6,6 +6,7 @@
 #define MESH2D_GENERIC_HPP_
 
 #include <map>
+#include <memory>
 #include <utility>
 #include <vector>
 #include <iostream>
@@ -54,11 +55,11 @@ struct Mesh2dTools {
   // boundary edge (as buildmesh(nv, 0, nbe, ...))
   static Fem2D::Mesh2 *build(int nv, int nt, int nbe, V *v, T *t, B *b) {
     if (nt == 0 && nv >= 3) {
-      Fem2D::Mesh2 *m = BuildMesh2OfBoundary(nv, nbe, v, b);
-      delete[] v;
-      delete[] t;
-      delete[] b;
-      return m;
+      // the arrays are freed on every path (the triangulation can fail with a script error)
+      std::unique_ptr< V[] > pv(v);
+      std::unique_ptr< T[] > pt(t);
+      std::unique_ptr< B[] > pb(b);
+      return BuildMesh2OfBoundary(nv, nbe, v, b);
     }
     return new Fem2D::Mesh2(nv, nt, nbe, v, t, b);
   }

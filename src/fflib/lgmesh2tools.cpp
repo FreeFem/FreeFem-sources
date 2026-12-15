@@ -36,6 +36,8 @@ struct RawMesh2 {
 static Mesh2 *BuildMesh2(const RawMesh2 &M) {
   int nv = M.v.size( ), nt = M.t.size( ), nbe = M.b.size( );
   for (int k = 0; k < nt; ++k) {    // a script error (not an abort) for a triangle with a negative area
+    for (int j = 0; j < 3; ++j)
+      if (M.t[k].v[j] < 0 || M.t[k].v[j] >= nv) ExecError("mesh: a vertex number of a triangle is out of range");
     const RawVertex2 &A = M.v[M.t[k].v[0]], &B = M.v[M.t[k].v[1]], &C = M.v[M.t[k].v[2]];
     if ((B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x) <= 0) {
       cerr << " triangle " << k << ": " << M.t[k].v[0] << " " << M.t[k].v[1] << " " << M.t[k].v[2] << endl;
@@ -669,6 +671,7 @@ AnyType Op_trunc_mesh2d::Op::operator( )(Stack stack) const {
   KN< long > nrt(nargs[6] ? GetAny< KN_< long > >((*nargs[6])(stack)) : (KN_< long >)kempty);
   Expression flab = nargs[7];
   Expression freg = nargs[8];
+  if (nre.N( ) % 2 || nrt.N( ) % 2) ExecError("trunc: labels= and region= must have an even size (pairs old, new)");
   split = kkksplit;
   long ks = kkksplit * kkksplit;
   MeshPoint *mp = MeshPointStack(stack), mps = *mp;
@@ -709,7 +712,6 @@ AnyType Op_trunc_mesh2d::Op::operator( )(Stack stack) const {
   Mesh2 *pmsh = BuildMesh2(R);
   if (!renumbered) SetFindBoxOfSplit(*pmsh, Th);    // after a renumbering the quadtree is on the new mesh
   if ((flab || freg || nre.N( ) || nrt.N( )) && pmsh->nt) {
-    if (nre.N( ) % 2 || nrt.N( ) % 2) ExecError("trunc: labels= and region= must have an even size (pairs old, new)");
     map< int, int > mape, mapt;
     for (int i = 0; i < nre.N( ); i += 2) mape[nre[i]] = nre[i + 1];
     for (int i = 0; i < nrt.N( ); i += 2) mapt[nrt[i]] = nrt[i + 1];
@@ -884,6 +886,12 @@ static void BuildEmptyTriangles(RawMesh2 &M, bool removeoutside) {
   mshptg8_(cr, h, c, nu, &nbs, nbs, tri, arete, nba, (long *)sd, nbsd, reft, &nbt, .25, .75, &err);
   if (!err) {
     if (verbosity > 1) cout << " Nb Triangles = " << nbt << endl;
+    // the vertex numbers (from 1) returned by mshptg8_ are checked (collinear points can give a vertex 0); no triangle is
+    // a valid result (buildmeshborder: vertices and degenerate edges only, nt = 0 as in develop)
+    for (int k = 0; k < 3 * nbt && !err; k++)
+      if (nu[k] < 1 || nu[k] > nv) err = -2;
+  }
+  if (!err) {
     M.t.resize(nbt);
     for (int i = 0, k = 0; i < nbt; i++, k += 3) {
       M.t[i].v[0] = nu[k] - 1;

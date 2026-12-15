@@ -101,7 +101,12 @@ bool BuildPeriodic3(
 	//ffassert(ndfv.N()==Th.nv);
 	//ffassert(ndfe.N()==Th.nbe);
         
-	MeshPoint *mp=MeshPointStack(stack),smp=*mp;   
+	MeshPoint *mp=MeshPointStack(stack);
+	struct RestoreMeshPoint { // the current point of the caller is restored on every exit (script errors too)
+	    MeshPoint *mp, smp;
+	    RestoreMeshPoint(MeshPoint *m) : mp(m), smp(*m) {}
+	    ~RestoreMeshPoint() { *mp = smp; }
+	} restoremp(mp);
 	int n= nbcperiodic;
 	if (verbosity >2 && mesh2d)
 	    cout << " Nb of pair of periodic conditions = " << n <<  endl;
@@ -346,10 +351,12 @@ bool BuildPeriodic3(
 			    
 			    // the border element of label1 with one vertex of each abscissa: among the candidates (several if an
 			    // abscissa is shared by several vertices), the one whose abscissas are the closest to those of e;
-			    // an ambiguous choice or a border element matched twice is an error
-			    HTiterator ht=0;
+			    // an ambiguous choice or a border element matched twice is an error; a unique exact match (same
+			    // abscissas) is taken first, before the tolerance of the approximate matches
+			    HTiterator ht=0, htzero=0;
 			    double best=1e300;
 			    bool ambiguous=false;
+			    int nzero=0, izero[BE::nv];
 			    const double tie=1e-9*hmn;
 			    int sel[BE::nv], ibest[BE::nv];
 			    for(int ee=0;ee<BE::nv;++ee) sel[ee]=0;
@@ -365,6 +372,11 @@ bool BuildPeriodic3(
 					      R2 d=P[ee]-par1[i2to1[ee]];
 					      er=max(er,max(abs(d.x),abs(d.y)));
 					  }
+					if(er==0 && nzero++==0)
+					  {
+					      htzero=htc;
+					      for(int ee=0;ee<BE::nv;++ee) izero[ee]=i2to1[ee];
+					  }
 					if(er<best-tie)
 					  {
 					      ambiguous=false;
@@ -378,6 +390,13 @@ bool BuildPeriodic3(
 				  while(ee<BE::nv && ++sel[ee]==(int) cv[ee].size()) sel[ee++]=0;
 				  if(ee==BE::nv) break;
 			      }
+			    if(nzero==1)
+			      { // a unique exact match
+				  ht=htzero;
+				  ambiguous=false;
+				  for(int ee=0;ee<BE::nv;++ee) ibest[ee]=izero[ee];
+			      }
+			    else if(nzero>1) ambiguous=true; // several exact matches
 			    if(ht)
 			      {
 				  for(int ee=0;ee<BE::nv;++ee) i2to1[ee]=ibest[ee];
@@ -436,7 +455,6 @@ bool BuildPeriodic3(
 		    
 		    
 		}
-	      *mp = smp;
 	      ffassert(indfe==ndfe.size());
 	      return true;
 	  }
