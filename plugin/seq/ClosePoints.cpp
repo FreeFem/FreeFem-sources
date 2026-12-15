@@ -864,8 +864,9 @@ KN< long > *CloseTo(Stack stack, double const &eps, Mesh2 const *const &pTh, KNM
   for (int j = 0; j < np; ++j) {
     R2 P(Q(j, 0), Q(j, 1));
     // the nearest vertex at a distance < eps; the box of the integer coordinates has a margin of 2 (the truncated
-    // coordinates of two points at a distance < eps differ by at most (int)(coef*eps)+1)
-    EF23::Z2 H((int)(quadtree->coef * eps) + 2);
+    // coordinates of two points at a distance < eps differ by at most (int)(coef*eps)+1), bounded by the size of the
+    // grid before the conversion to int (no overflow for a large eps); the true distance is checked by ToClose
+    EF23::Z2 H((int)std::min(quadtree->coef * eps + 2., (double)EF23::MaxISize));
     Tools::V *pV = quadtree->ToClose(P, eps, H, true);
     if (pV) {
       kk++;

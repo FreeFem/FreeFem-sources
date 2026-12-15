@@ -619,7 +619,8 @@ public:
     }
     double uniqueBE(int k,int j) const // add to have  unique BE
     { // 1 on a boundary item, and on the shared items for one of the elements only (the smallest k*nea+j);
-      // manifold meshes: an item of more than 2 elements (link -2, see BuildAdj) is 1 for each of its elements
+      // non-manifold item: a face / edge of more than 2 elements (link -2, see BuildAdj) is 1 for each of its elements;
+      // a vertex of more than 2 segments of a curve stays in one cycle (1 for one segment)
       int kk0=nea*k+j,kk= TheAdjacencesLink[kk0],kkm=kk0;
           int n =1;
           // add case of no manifold Juin 2021 FH..  value >2

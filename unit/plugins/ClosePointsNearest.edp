@@ -1,4 +1,5 @@
-// ClosePoints(eps, Th, Q): the nearest boundary vertex at a distance < eps
+// ClosePoints(eps, Th, Q): the nearest vertex at a distance < eps among the boundary vertices and the vertices with a
+// nonzero label
 load "ClosePoints"
 include "test.idp"
 
@@ -14,3 +15,8 @@ real[int, int] Q2 = [[0.5 - 1e-11, 0.]];
 int[int] J = ClosePoints(1e-10, Th, Q2);
 test(J[0] >= 0);
 test(abs(Th(J[0]).x - 0.5) < HWERROR && abs(Th(J[0]).y) < HWERROR);
+// a query on a vertex, with a large radius (no overflow of the integer search box)
+real[int, int] Q3 = [[1., 0.5]];
+int[int] K4 = ClosePoints(4., Th, Q3), K3 = ClosePoints(3., Th, Q3);
+test(K4[0] >= 0 && K4[0] == K3[0]);
+test(abs(Th(K4[0]).x - 1) < HWERROR && abs(Th(K4[0]).y - 0.5) < HWERROR);

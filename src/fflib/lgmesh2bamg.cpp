@@ -4,6 +4,7 @@
 //   - interpolate(Vh, Wh, ...)            -> matrix  (and interpolate(Vh, xx, yy))
 //
 #include <sstream>
+#include <memory>
 #include "ff++.hpp"
 #include "AFunction_ext.hpp"
 
@@ -358,23 +359,6 @@ bamg::Triangles *mesh2tobamg(const Mesh2 &Th, double cutoffradian, long *reqedge
 //  (the same equivalence classes as the periodic fespaces)
 // =====================================================================================================
 namespace {
-  template< class T, int N >
-  struct SmallVect {
-    T v[N];
-    T &operator[](int i) { return v[i]; }
-    const T &operator[](int i) const { return v[i]; }
-  };
-
-  template< typename int2 >
-  typename map< int, int2 >::iterator CloseTo(map< int, int2 > &m, int k) {
-    typename map< int, int2 >::iterator i = m.find(k);
-    if (i == m.end( )) {
-      i = m.find(k + 1);
-      if (i == m.end( )) i = m.find(k - 1);
-    }
-    return i;
-  }
-
   int NumberCircularLinks(KN_< int > &ndfv) {
     int nbdfv = 0;
     for (int i = 0; i < ndfv.N( ); i++) {
@@ -408,186 +392,36 @@ namespace {
   }
 }    // namespace
 
+// the periodic classes of the vertices (ndfv, nbdfv) and of the boundary edges (ndfe, nbdfe) for adaptmesh: the border
+// elements are matched as for the periodic fespaces (BuildPeriodicPairs2d, lgmesh3.cpp)
 bool BuildPeriodic2(int nbcperiodic, Expression *periodic, const Mesh2 &Th, Stack stack, int &nbdfv,
                     KN< int > &ndfv, int &nbdfe, KN< int > &ndfe) {
-  typedef SmallVect< int, 2 > int2;
-  typedef Fem2D::BoundaryEdge2 BoundaryEdge2;
-  if (nbcperiodic) {
-    ffassert(ndfv.N( ) == Th.nv);
-    ffassert(ndfe.N( ) == Th.nbe);
-
-    MeshPoint *mp = MeshPointStack(stack);
-    MeshPoint smp = *mp;
-    int n = nbcperiodic;
-    if (verbosity > 2) cout << " Nb of pair of periodic conditions = " << n << endl;
-    int *link1 = 0;
-    int *link2 = 0;
-    KN< int * > plk1(n), plk2(n);
-    KN< int > nlk1(n), nlk2(n);
-    KN< int > lab1(n), lab2(n);
-    const double infty = numeric_limits< double >::infinity( );
-    int nblink1, nblink2;
-    int *plink1, *plink2;
-    for (int step = 0; step < 2; step++) {
-      nblink1 = 0, nblink2 = 0;
-      plink1 = link1, plink2 = link2;
-      for (int ip = 0, k = 0; ip < n; ip++, k += 4) {
-        int label1 = GetAny< long >((*periodic[k + 0])(stack));
-        int label2 = GetAny< long >((*periodic[k + 2])(stack));
-        lab1[ip] = label1;
-        lab2[ip] = label2;
-
-        int l1 = nblink1;
-        int l2 = nblink2;
-        plk1[ip] = plink1;
-        plk2[ip] = plink2;
-
-        for (int ke = 0; ke < Th.nbe; ke++) {
-          if (Th.be(ke).lab == label1) {
-            if (plink1) *plink1++ = ke;
-            nblink1++;
-          } else if (Th.be(ke).lab == label2) {
-            if (plink2) *plink2++ = ke;
-            nblink2++;
-          }
-        }
-        nlk1[ip] = nblink1 - l1;
-        nlk2[ip] = nblink2 - l2;
-      }
-      if (step) break;    // no realloc
-      if (verbosity > 3) cout << "  Periodic = " << nblink1 << " " << nblink2 << " step=" << step << endl;
-      link1 = new int[nblink1];
-      link2 = new int[nblink2];
-      if (nblink1 != nblink2) ExecError("Periodic:  the both number of edges is not the same ");
-    }
-    if (nblink1 > 0) {
-      for (int ip = 0, k = 0; ip < n; ip++, k += 4) {
-        map< int, int2 > m;
-        const int kk1 = 1, kk2 = 3;
-        int label1 = lab1[ip], label2 = lab2[ip];
-        int n1 = nlk1[ip], n2 = nlk2[ip];
-        int *pke1 = plk1[ip], *pke2 = plk2[ip];
-        double xmn = infty, xmx = -infty, hmn = infty;
-        if (verbosity > 1)
-          cout << "  --Update: periodic  couple label1= " << label1 << ", n edges= " << n1 << "; "
-               << ", label2= " << label2 << ", n edges= " << n2 << endl;
-        if (n1 != n2) ExecError("periodic BC:  the number of edges is not the same");
-        for (int i1 = 0; i1 < n1; i1++) {
-          const BoundaryEdge2 &e = Th.be(pke1[i1]);
-          if (e.lab == label1) {
-            mp->set(e[0].x, e[0].y);
-            double x0 = GetAny< double >((*periodic[k + kk1])(stack));
-            mp->set(e[1].x, e[1].y);
-            double x1 = GetAny< double >((*periodic[k + kk1])(stack));
-            xmn = Min(x1, x0, xmn);
-            xmx = Max(x1, x0, xmx);
-            hmn = Min(hmn, Abs(x1 - x0));
-          }
-        }
-        ffassert(hmn > 1.0e-20);
-        double coef = 8 / hmn;
-        double x0 = xmn;
-        if (verbosity > 2)
-          cout << "  --Update: periodic " << xmn << " " << xmx << " "
-               << " h=" << hmn << endl;
-        ffassert(!n1 || (coef > 1e-10 && (xmx - xmn) * coef < 1.e7));
-
-        //  map construction ----
-        for (int i1 = 0; i1 < n1; i1++) {
-          int ie = pke1[i1];
-          const BoundaryEdge2 &e = Th.be(pke1[i1]);
-          if (e.lab == label1)
-            for (int ne = 0; ne < 2; ne++) {
-              int2 i2;
-              i2[0] = ie;
-              i2[1] = -1;
-              mp->set(e[ne].x, e[ne].y);
-              double xx = GetAny< double >((*periodic[k + kk1])(stack));
-              int i0 = (int)((xx - x0) * coef);
-              map< int, int2 >::iterator im = CloseTo(m, i0);
-              if (im == m.end( )) {
-                im = m.insert(pair< int, int2 >(i0, i2)).first;
-              } else {
-                assert((im->second[1] < 0) && (im->second[0] >= 0));
-                im->second[1] = ie;
-              }
-            }
-        }
-
-        for (int i2 = 0; i2 < n2; i2++) {
-          int ie2 = pke2[i2];
-          const BoundaryEdge2 &e = Th.be(ie2);
-          if (e.lab == label2) {
-            mp->set(e[0].x, e[0].y);
-            double xx0 = GetAny< double >((*periodic[k + kk2])(stack));
-            mp->set(e[1].x, e[1].y);
-            double xx1 = GetAny< double >((*periodic[k + kk2])(stack));
-
-            int i0 = int((xx0 - x0) * coef);
-            int i1 = int((xx1 - x0) * coef);
-            map< int, int2 >::iterator im0 = CloseTo(m, i0);
-            map< int, int2 >::iterator im1 = CloseTo(m, i1);
-            if (im0 == m.end( ) || im1 == m.end( )) {
-              cout << "Abscisse: s0 = " << xx0 << " <==> s1 " << xx1 << endl;
-              ExecError("periodic: Sorry one vertex of edge is losted ");
-            }
-            int ie1 = -1;
-            if (((ie1 = im0->second[0]) == im1->second[1]) && (ie1 >= 0))
-              ;
-            else if (((ie1 = im0->second[1]) == im1->second[1]) && (ie1 >= 0))
-              ;
-            else if (((ie1 = im0->second[1]) == im1->second[0]) && (ie1 >= 0))
-              ;
-            else if (((ie1 = im0->second[0]) == im1->second[0]) && (ie1 >= 0))
-              ;
-            else {
-              cout << ie2 << " ~ " << im0->second[0] << " " << im0->second[1] << ", " << im1->second[0] << " "
-                   << im1->second[1] << endl;
-              ExecError("periodic: Sorry one edge is lost");
-            }
-            ffassert(ie1 >= 0 && ie1 < Th.nbe);
-            const BoundaryEdge2 &ep = Th.be(ie1);
-            mp->set(ep[0].x, ep[0].y);
-            double yy0 = GetAny< double >((*periodic[k + kk1])(stack));
-            mp->set(ep[1].x, ep[1].y);
-            double yy1 = GetAny< double >((*periodic[k + kk1])(stack));
-
-            pke1[i2] = ie1 * 2 + (((yy1 - yy0) < 0) == ((xx1 - xx0) < 0));
-          }
-        }
-      }
-
-      *mp = smp;
-      for (int i = 0; i < Th.nbe; i++) ndfe[i] = i;    // circular link
-      for (int i = 0; i < Th.nv; i++) ndfv[i] = i;     // circular link
-      for (int i = 0; i < nblink1; i++) {
-        int ie1 = link1[i] / 2;
-        int sens = link1[i] % 2;
-        int ie2 = link2[i];
-        assert(ie1 != ie2);
-        if (!InCircularList2(ndfe, ie1, ie2))    // merge of two list
-          Exchange(ndfe[ie1], ndfe[ie2]);
-        for (int ke2 = 0; ke2 < 2; ke2++) {
-          int ke1 = ke2;
-          if (!sens) ke1 = 1 - ke1;
-          int iv1 = Th(Th.be(ie1)[ke1]);
-          int iv2 = Th(Th.be(ie2)[ke2]);
-          if (!InCircularList2(ndfv, iv1, iv2))    // merge of two list
-            Exchange(ndfv[iv2], ndfv[iv1]);
-        }
-      }
-      nbdfv = NumberCircularLinks(ndfv);
-      nbdfe = NumberCircularLinks(ndfe);
-      if (verbosity > 2) cout << "  -- nb df on vertices " << nbdfv << endl;
-      delete[] link1;
-      delete[] link2;
-      return true;
-    } else {
-      delete[] link1;
-      delete[] link2;
+  if (!nbcperiodic) return false;
+  ffassert(ndfv.N( ) == Th.nv);
+  ffassert(ndfe.N( ) == Th.nbe);
+  KN< int > pairs;
+  if (!BuildPeriodicPairs2d(nbcperiodic, periodic, Th, stack, pairs)) return false;
+  for (int i = 0; i < Th.nbe; i++) ndfe[i] = i;    // circular link
+  for (int i = 0; i < Th.nv; i++) ndfv[i] = i;     // circular link
+  for (int i = 0; i < pairs.N( ); i += 2) {
+    int ie1 = pairs[i] / 8, ie2 = pairs[i + 1] / 8;
+    int p1[2], p2[2];
+    SetNumPerm< 2 >(pairs[i] % 8, p1);
+    SetNumPerm< 2 >(pairs[i + 1] % 8, p2);
+    ffassert(ie1 != ie2);
+    if (!InCircularList2(ndfe, ie1, ie2))    // merge of two list
+      Exchange(ndfe[ie1], ndfe[ie2]);
+    for (int k = 0; k < 2; k++) {    // the vertex p1[k] of ie1 is the vertex p2[k] of ie2
+      int iv1 = Th(Th.be(ie1)[p1[k]]);
+      int iv2 = Th(Th.be(ie2)[p2[k]]);
+      if (!InCircularList2(ndfv, iv1, iv2))    // merge of two list
+        Exchange(ndfv[iv2], ndfv[iv1]);
     }
   }
-  return false;
+  nbdfv = NumberCircularLinks(ndfv);
+  nbdfe = NumberCircularLinks(ndfe);
+  if (verbosity > 2) cout << "  -- nb df on vertices " << nbdfv << endl;
+  return true;
 }
 
 // =====================================================================================================
@@ -769,6 +603,7 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
   } else
     oTh = mesh2tobamg(*Thh, cutoffradian, reqedges, reqedges.N( ));
   Triangles &Th(*oTh);
+  std::unique_ptr< Triangles > ownoTh(oTh);    // the background mesh is freed on every path (script errors too)
   bool mtx = em11 && em22 && em12;
   if (mtx) {
     mm11 = GetAny< KN< double > * >((*em11)(stack));
@@ -921,7 +756,6 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
     const Mesh2 *g = bamg2mesh2(nTh, true);
 
     delete nTh;
-    delete oTh;
     Add2StackOfPtr2FreeRC(stack, g);
 
     return SetAny< pmesh2 >(g);
@@ -930,7 +764,6 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
       cout << " regularty Old mesh / New metrix ";
       oTh->ShowRegulaty( );
     }
-    delete oTh;
     return SetAny< pmesh2 >(Thh);
   }
 }

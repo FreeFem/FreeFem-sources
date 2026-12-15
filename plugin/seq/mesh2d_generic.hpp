@@ -50,9 +50,10 @@ struct Mesh2dTools {
     }
     return 0;
   }
-  // no triangle: the Delaunay triangulation of the vertices inside the boundary (as buildmesh(nv, 0, nbe, ...))
+  // no triangle: the Delaunay triangulation of the vertices inside the boundary, or of their convex hull without
+  // boundary edge (as buildmesh(nv, 0, nbe, ...))
   static Fem2D::Mesh2 *build(int nv, int nt, int nbe, V *v, T *t, B *b) {
-    if (nt == 0 && nbe > 0) {
+    if (nt == 0 && nv >= 3) {
       Fem2D::Mesh2 *m = BuildMesh2OfBoundary(nv, nbe, v, b);
       delete[] v;
       delete[] t;

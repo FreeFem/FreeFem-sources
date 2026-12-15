@@ -200,6 +200,8 @@ bool GibbsRenumbering2d(long nv, long nt, const int *tri, std::vector< long > &r
 // a 2D mesh given by its vertices and its boundary edges only: the triangles are the Delaunay triangulation of the
 // vertices inside the boundary (lgmesh2tools.cpp; used by buildmesh(nv, 0, nbe, ...) and the importers)
 Fem2D::Mesh2 *BuildMesh2OfBoundary(int nv, int nbe, const Fem2D::Vertex2 *v, const Fem2D::BoundaryEdge2 *b);
+// the periodic pairs of border elements of a 2D mesh, as for the periodic fespaces (lgmesh3.cpp)
+bool BuildPeriodicPairs2d(int nbcperiodic, Expression *periodic, const Fem2D::Mesh2 &Th, Stack stack, KN<int> &ndfe);
 
 // Mesh2 <-> bamg::Triangles (lgmesh2bamg.cpp)
 namespace bamg { class Triangles; }

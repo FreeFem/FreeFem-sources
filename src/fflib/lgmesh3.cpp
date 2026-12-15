@@ -109,6 +109,7 @@ bool BuildPeriodic3(
 	    cout << " Nb of pair of periodic conditions (3d) : = " << n << " dhat: " << dhat << " BE::nv:  " << BE::nv<< endl;
 	int * link1=0;
 	int * link2=0;
+	vector<int> vlink1, vlink2; // the arrays of link1, link2 (freed on an error too)
 	KN<int*> plk1(n),plk2(n);
 	KN<int> nlk1(n),nlk2(n);
 	KN<int> lab1(n),lab2(n);
@@ -158,16 +159,18 @@ bool BuildPeriodic3(
 		
 	      
 	      ndfe.resize(nblink1*2);
-	      link1 = new int[nblink1];
-	      link2 = new int[nblink2];
+	      vlink1.resize(nblink1+1);
+	      vlink2.resize(nblink2+1);
+	      link1 = &vlink1[0];
+	      link2 = &vlink2[0];
 	  }
         if ( nblink1 >0) 
 	  {
 	      int indfe=0;
 	      for (int ip=0, k=0;ip<n;ip++,k+=dhat2)
 		{
-		    map<pair<int,int>,int> m; // abscissa -> index in cand
-		    vector<vector<int> > cand; // the vertices of label1 at one abscissa (several for disjoint boundaries)
+		    map<pair<int,int>,int> m; // integer abscissa (exact key) -> index in cand
+		    vector<vector<int> > cand; // the vertices of label1 at one integer abscissa (several for disjoint boundaries)
 		    map<int,R2> par1; // the abscissas of the vertices of label1
 		    vector<bool> used1; // the border elements of label1 already matched (one-to-one pairing)
 		    const int kkx1=1,kky1=2,kkx2=dhat1+1,kky2=dhat1+2;
@@ -263,7 +266,7 @@ bool BuildPeriodic3(
                                 if(dhat==2) yy=GetAny<double>((*periodic[k+kky1])(stack));
 				pair<int,int> ij((int) ((xx-x0)*coef),(int) ((yy-y0)*coef));				    
 				par1[kv]=R2(xx,yy);
-				map<pair<int,int>,int>::iterator im=closeto(m,ij);
+				map<pair<int,int>,int>::iterator im=m.find(ij);
 				if (im==m.end())
 				  {
 				      if (verbosity >50)
@@ -300,7 +303,8 @@ bool BuildPeriodic3(
 			    R2 P[BE::nv];
 			    pair<int,int> I[BE::nv];
 			    map<pair<int,int>,int>::iterator im;
-			    int i2to1[BE::nv], ic[BE::nv];
+			    int i2to1[BE::nv];
+			    vector<int> cv[BE::nv]; // the candidates of each vertex: the vertices of the 9 neighbouring keys
 			    if(mesh2d && verbosity > 5)
 			      { // message printed before the search of the two vertices
 				  double ss[2]={0.,0.};
@@ -324,14 +328,19 @@ bool BuildPeriodic3(
                                   if(dhat>=2) P[ee].y=GetAny<double>((*periodic[k+kky2])(stack));
 				  I[ee].first = int((P[ee].x-x0)*coef);
 				  I[ee].second= int((P[ee].y-y0)*coef);
-				  im=closeto(m,I[ee]);
+				  for (int di=-1;di<2;++di)
+				    for (int dj=-1;dj<2;++dj)
+				      {
+					  im=m.find(pair<int,int>(I[ee].first+di,I[ee].second+dj));
+					  if(im != m.end())
+					    cv[ee].insert(cv[ee].end(),cand[im->second].begin(),cand[im->second].end());
+				      }
 				  
-				  if(im == m.end() )
+				  if(cv[ee].empty() )
 				    {
 					cout << " vertex : " << Th(e[ee]) << " " <<e[ee]<< "  Abscisses: s = "<< P[ee]   << "  " <<  I[ee] << endl; 
 					ExecError("periodic: Sorry one vertex of face is losted "); 
 				    }
-				  ic[ee] = im->second;
 				  
 			      }
 			    
@@ -346,7 +355,7 @@ bool BuildPeriodic3(
 			    for(int ee=0;ee<BE::nv;++ee) sel[ee]=0;
 			    while(1)
 			      {
-				  for(int ee=0;ee<BE::nv;++ee) i2to1[ee]=cand[ic[ee]][sel[ee]];
+				  for(int ee=0;ee<BE::nv;++ee) i2to1[ee]=cv[ee][sel[ee]];
 				  HTiterator htc=table1.find(SortArray<int,BE::nv>(i2to1));
 				  if(htc)
 				    {
@@ -366,7 +375,7 @@ bool BuildPeriodic3(
 					else if(er<=best+tie && htc!=ht) ambiguous=true;
 				    }
 				  int ee=0; // next choice
-				  while(ee<BE::nv && ++sel[ee]==(int) cand[ic[ee]].size()) sel[ee++]=0;
+				  while(ee<BE::nv && ++sel[ee]==(int) cv[ee].size()) sel[ee++]=0;
 				  if(ee==BE::nv) break;
 			      }
 			    if(ht)
@@ -429,19 +438,17 @@ bool BuildPeriodic3(
 		}
 	      *mp = smp;
 	      ffassert(indfe==ndfe.size());
-
-
-	      delete [] link1;
-	      delete [] link2;
 	      return true;
 	  }
-        else {
-	      delete [] link1;
-	      delete [] link2;
-        }
 	
     }
     return false;   
+}
+// the periodic pairs of border elements of a 2D mesh (ndfe[2i], ndfe[2i+1]: border element*8 + permutation), for
+// adaptmesh (lgmesh2bamg.cpp): the same matching as the periodic fespaces
+bool BuildPeriodicPairs2d(int nbcperiodic, Expression *periodic, const Mesh2 &Th, Stack stack, KN<int> &ndfe)
+{
+    return BuildPeriodic3(nbcperiodic, periodic, Th, stack, ndfe);
 }
 //template<class Mesh>
 bool BuildPeriodic2(
@@ -893,11 +900,11 @@ class Op3_Mesh2dmp : public ternary_function< pmesh2 *, R, R, MeshPoint * > {
       pmesh2 *ppTh(GetAny< pmesh2 * >((*a)(s)));
       if (!ppTh || !*ppTh) ExecError("Th(x,y): unset mesh");
       pmesh2 pTh(*ppTh);
-      MeshPoint *mp = new MeshPoint( );
-      mp->set(xx, yy, 0.0);
       R2 PHat;
       bool outside;
-      const Triangle2 *K = pTh->Find(R2(xx, yy), PHat, outside);
+      const Triangle2 *K = pTh->Find(R2(xx, yy), PHat, outside);    // before the allocation (Find can throw)
+      MeshPoint *mp = new MeshPoint( );
+      mp->set(xx, yy, 0.0);
       mp->set(*pTh, R2(xx, yy), PHat, *K, 0, outside);
       return mp;
     }

@@ -22,6 +22,27 @@ cout << functionDEFINITION << "periodic on disjoint boundaries" << endl;
   test(abs(u(0, 0)) < HWERROR && abs(u(1, 0)) < HWERROR);
   test(abs(u(2, .01) - .01) < HWERROR && abs(u(3, .01) - .01) < HWERROR);
 }
+{ // three components with close abscissas, in both orders
+  mesh A = square(1, 1, [x, y + .25]);
+  mesh B = square(1, 1, [x + 2, y + .125]);
+  mesh C = square(1, 1, [x + 4, y]);
+  mesh Tabc = A + B + C;
+  mesh Tcba = C + B + A;
+  fespace Vh1(Tabc, P1, periodic=[[2, y], [4, y]]);
+  fespace Vh2(Tcba, P1, periodic=[[2, y], [4, y]]);
+  test(Vh1.ndof == 6 && Vh2.ndof == 6);
+  Vh1 u1 = y;
+  Vh2 u2 = y;
+  test(abs(u1(0, .25) - .25) < HWERROR && abs(u1(2, .125) - .125) < HWERROR && abs(u1(4, 0)) < HWERROR);
+  test(abs(u2(0, .25) - .25) < HWERROR && abs(u2(2, .125) - .125) < HWERROR && abs(u2(4, 0)) < HWERROR);
+}
+{ // adaptmesh with the same periodic conditions (close abscissas)
+  mesh A = square(2, 2);
+  mesh B = square(2, 2, [x + 2, y + 0.01]);
+  mesh Th = A + B;
+  mesh T = adaptmesh(Th, 0.2, IsMetric=1, periodic=[[2, y], [4, y]]);
+  test(abs(T.area - 2) < HWERROR);
+}
 verbosity = 51; // the messages of the matching
 mesh A = square(2, 2);
 fespace Wh(A, P1, periodic=[[2, y], [4, y]]);

@@ -73,12 +73,14 @@ All notable changes to this project will be documented in this file.
   `P1dc`); also in 3D. Spaces with a variable number of dof per node (e.g. `P3`) still use the general sum of spaces,
   without the periodic conditions (as before)
 - `uniqueBE`: 1 on the boundary and on one side only of the internal edges / faces, for all the mesh types (it was 0
-  on the boundary and 1 on both sides in 3D, on surfaces and on curves); on a non-manifold item (more than 2 elements)
-  it is 1 for each element
-- periodic conditions between disjoint boundaries with shared abscissas: the border elements are matched one to one by
-  their abscissas (an ambiguous matching is an error)
+  on the boundary and 1 on both sides in 3D, on surfaces and on curves); in 3D and on surfaces, a non-manifold item
+  (face or edge of more than 2 elements) is 1 for each element; on a curve, a vertex shared by more than 2 segments is
+  1 for one segment only
+- periodic conditions between disjoint boundaries with shared or close abscissas: the border elements are matched one
+  to one by their exact abscissas, whatever the order of the components (an ambiguous matching is an error); the same
+  matching for `adaptmesh(periodic=)` (it aborted for close abscissas)
 - 2D mesh: a point location, `dist`, `projection` on a mesh without triangle is a script error (`chi` is 0); the 2D
-  importers (`gmshload`, `vtkload`) triangulate a boundary-only file and report a clockwise triangle as a script error
+  importers (`gmshload`, `vtkload`) triangulate a file without triangle (boundary edges, or points only) and report a clockwise triangle as a script error
 - `adaptmesh(splitin2=true)`: room for the split vertices; `nbvx=` too small is a script error
 
 ## [4.17]
