@@ -41,6 +41,7 @@
  *  Copyright 2007 Universite Pierre et marie Curie  All rights reserved.
  *
  */
+#include <memory>
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
@@ -711,9 +712,13 @@ inline  complex<R> GFElement<Mesh>::operator()(const RdHat & PHat,const KN_<comp
 
 template<class Mesh>
 R GTypeOfFE<Mesh>::operator()(const GFElement<Mesh> & K,const  RdHat & PHat,const KN_<R> & u,int componante,int op) const 
-{
-    KNMK<R> fb(NbDoF,N,last_operatortype); //  the value for basic fonction
-    KN<R> fk(NbDoF);
+{   // the arrays on the stack when they are small (no allocation for each evaluation of a FE function)
+    const int nbuf=2048, nbufk=256;
+    R bfb[nbuf], bfk[nbufk];
+    std::unique_ptr<KNMK<R> > pfb(NbDoF*N*last_operatortype<=nbuf ? 0 : new KNMK<R>(NbDoF,N,last_operatortype));
+    std::unique_ptr<KN<R> > pfk(NbDoF<=nbufk ? 0 : new KN<R>(NbDoF));
+    KNMK_<R> fb = pfb ? (KNMK_<R>) *pfb : KNMK_<R>(bfb,NbDoF,N,last_operatortype); //  the value for basic fonction
+    KN_<R> fk = pfk ? (KN_<R>) *pfk : KN_<R>(bfk,NbDoF);
     for (int i=0;i<NbDoF;i++) // get the local value
 	fk[i] = u[K(i)];
     //  get value of basic function
@@ -790,8 +795,12 @@ R GTypeOfFESum<Mesh>::operator()(const GFElement<Mesh> & K,const RdHat & PHat,co
     const int ncomp = te.N;
     const int loccomp = componante - NN[isub];
     ffassert(0 <= loccomp && loccomp < ncomp);
-    KNMK<R> fb(nbf, ncomp, last_operatortype);
-    KN<R> fk(nbf);
+    const int nbuf=2048, nbufk=256;    // the arrays on the stack when they are small (as GTypeOfFE::operator())
+    R bfb[nbuf], bfk[nbufk];
+    std::unique_ptr<KNMK<R> > pfb(nbf*ncomp*last_operatortype<=nbuf ? 0 : new KNMK<R>(nbf,ncomp,last_operatortype));
+    std::unique_ptr<KN<R> > pfk(nbf<=nbufk ? 0 : new KN<R>(nbf));
+    KNMK_<R> fb = pfb ? (KNMK_<R>) *pfb : KNMK_<R>(bfb,nbf,ncomp,last_operatortype);
+    KN_<R> fk = pfk ? (KN_<R>) *pfk : KN_<R>(bfk,nbf);
     const int dof0 = DF[isub];
     for (int i = 0; i < nbf; ++i) fk[i] = u[K(dof0 + i)];
     te.FB(1 << op, K.Vh.Th, K.T, PHat, fb);

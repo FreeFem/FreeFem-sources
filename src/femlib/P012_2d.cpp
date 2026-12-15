@@ -174,7 +174,9 @@ void TypeOfFE_P2Lagrange2d::FB(const What_d whatd,const Mesh & ,const Element & 
   assert( val.N()>=6);
   assert(val.M()==1);
 
-  val=0;
+  // every requested operator among id, dx, dy, dxx, dyy, dxy is filled below: the array is cleared only if another
+  // one is requested (no clearing for each evaluation of a P2 function)
+  if (whatd & ~(Fop_id|Fop_dx|Fop_dy|Fop_dxx|Fop_dyy|Fop_dxy)) val=0;
  if ((whatd & Fop_id))
   {
    RN_ f0(val('.',0,op_id));

@@ -56,8 +56,10 @@ struct SortArray<T,2> {
   {  return v[0] == t.v[0] && v[1] == t.v[1] ;}
     bool operator<(const SortArray<T,2> & t)  const 
     {  return v[0] != t.v[0] ? v[0] < t.v[0] : v[1] < t.v[1] ;}  
-  //size_t hash() const {return (size_t) v[0]  +  rotl(v[1],2) ;}
-  size_t hash() const {return (size_t) v[0]  +  257LU*(size_t) v[0] ;}
+  // both ends of the pair (v[0] + 257*v[0] used one end only); the number of buckets of HashTable is a prime number,
+  // so that no common factor with 257 or with the numbering reduces the buckets reached; the table is walked in
+  // insertion order, so the hash changes no result, only the speed
+  size_t hash() const {return (size_t) v[0]  +  257LU*(size_t) v[1] ;}
 };
 
 
@@ -158,8 +160,21 @@ public:
   nKV * t;
   static const  size_t endhash= (size_t) -1; 
   
+  // the smallest prime number >= n (the number of buckets: the hash values modulo a prime are spread whatever the
+  // factors of the multipliers of the hash functions and of the numbering)
+  static size_t PrimeAtLeast(size_t n)
+  {
+    if (n<=2) return 2;
+    for (size_t p = n|1;; p+=2)
+      {
+        bool prime=true;
+        for (size_t d=3; d*d<=p; d+=2)
+          if (p%d==0) { prime=false; break;}
+        if (prime) return p;
+      }
+  }
   HashTable(size_t nnx,size_t nnk)
-    :    n(0),nx(nnx),nk(nnk),ncol(0),nfind(0),
+    :    n(0),nx(nnx),nk(PrimeAtLeast(nnk)),ncol(0),nfind(0),
 	 head(new size_t[nk]),t(new nKV[nx])
   {  reset();}
   
