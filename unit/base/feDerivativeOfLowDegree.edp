@@ -1,0 +1,42 @@
+// a derivative that an element does not compute (degree too low) is 0, on every kind of mesh:
+// the second derivatives of a P1dc function, the first derivatives of a P0 function
+include "test.idp"
+load "msh3"
+
+cout << functionDEFINITION << "derivatives of low degree elements" << endl;
+
+{
+  mesh3 Th = cube(2, 2, 2);
+  fespace Vh(Th, P1dc); fespace Wh(Th, P2); fespace Zh(Th, P0);
+  Vh u = 1 + x + 2*y + 3*z; Wh v = x; Zh c = 1 + x;
+  test(abs(int3d(Th)(abs(dx(v)) + abs(dxx(u))) - 1) < HWERROR);
+  test(abs(int3d(Th)(abs(dy(v)*dz(v)) + abs(dxy(u)) + abs(dyy(u)) + abs(dzz(u)) + abs(dxz(u)) + abs(dyz(u)))) < HWERROR);
+  test(abs(int3d(Th)(abs(dxx(v)) + abs(dx(c)) + abs(dy(c)) + abs(dz(c)))) < HWERROR);
+  varf a(uu, vv) = int3d(Th)(dxx(uu)*vv + dyz(uu)*vv);
+  matrix A = a(Vh, Vh);
+  real[int] b = A*u[];
+  test(b.linfty < HWERROR);
+}
+{
+  meshS Th = square3(2, 2);
+  fespace Vh(Th, P1dc); fespace Wh(Th, P2); fespace Zh(Th, P0);
+  Vh u = 1 + x + 2*y; Wh v = x; Zh c = 1 + x;
+  test(abs(int2d(Th)(abs(dx(v)) + abs(dxx(u))) - 1) < HWERROR);
+  test(abs(int2d(Th)(abs(dy(v)) + abs(dxy(u)) + abs(dyy(u)) + abs(dx(c)) + abs(dy(c)))) < HWERROR);
+}
+{
+  meshL Th = segment(3, [0, x, 0]);
+  fespace Vh(Th, P1dc); fespace Wh(Th, P2); fespace Zh(Th, P0);
+  Vh u = 1 + 2*y; Wh v = y; Zh c = 1 + y;
+  test(abs(int1d(Th)(abs(dy(v)) + abs(dxx(u))) - 1) < HWERROR);
+  test(abs(int1d(Th)(abs(dx(v)) + abs(dyy(u)) + abs(dy(c)))) < HWERROR);
+}
+{
+  mesh Th = square(2, 2);
+  fespace Vh(Th, P1dc); fespace Wh(Th, P2); fespace Zh(Th, P0); fespace Xh(Th, [P2, P1dc]);
+  Vh u = 1 + x + 2*y; Wh v = x; Zh c = 1 + x;
+  Xh [w, q] = [x*x, 1 + x];
+  test(abs(int2d(Th)(abs(dx(v)) + abs(dxx(u))) - 1) < HWERROR);
+  test(abs(int2d(Th)(abs(dy(v)) + abs(dxy(u)) + abs(dyy(u)) + abs(dx(c)) + abs(dy(c)))) < HWERROR);
+  test(abs(int2d(Th)(abs(dxx(w)) + abs(dxx(q)) + abs(dyy(q))) - 2) < ALGERROR);
+}

@@ -115,36 +115,53 @@ namespace Fem2D {
       D[0] *= ks;
       D[1] *= ks;
       D[2] *= ks;
-      for (int df = 0; df < ndf; df++) {
-        int pdf = df;
-        R fx = 0., fy = 0., f = 1. / ff[df];
-        R fxx = 0., fyy = 0., fxy = 0.;
+      if (whatd & Fop_D1) {    // dx, dy
+        for (int df = 0; df < ndf; df++) {
+          int pdf = df;
+          R fx = 0., fy = 0., f = 1. / ff[df];
 
-        for (int i = 0; i < kp; ++i) {
-          int n = nn[df][i];
-          R Ln = L[n] - aa[df][i];
-          fxx = fxx * Ln + 2. * fx * D[n].x;
-          fyy = fyy * Ln + 2. * fy * D[n].y;
-          fxy = fxy * Ln + fx * D[n].y + fy * D[n].x;
-          fx = fx * Ln + f * D[n].x;
-          fy = fy * Ln + f * D[n].y;
-          f = f * Ln;
-        }
+          for (int i = 0; i < kp; ++i) {
+            int n = nn[df][i];
+            R Ln = L[n] - aa[df][i];
+            fx = fx * Ln + f * D[n].x;
+            fy = fy * Ln + f * D[n].y;
+            f = f * Ln;
+          }
 
-        if (whatd & Fop_dx) {
-          val(pdf, 0, op_dx) = fx;
+          if (whatd & Fop_dx) {
+            val(pdf, 0, op_dx) = fx;
+          }
+          if (whatd & Fop_dy) {
+            val(pdf, 0, op_dy) = fy;
+          }
         }
-        if (whatd & Fop_dy) {
-          val(pdf, 0, op_dy) = fy;
-        }
-        if (whatd & Fop_dxx) {
-          val(pdf, 0, op_dxx) = fxx;
-        }
-        if (whatd & Fop_dyy) {
-          val(pdf, 0, op_dyy) = fyy;
-        }
-        if (whatd & Fop_dxy) {
-          val(pdf, 0, op_dxy) = fxy;
+      }
+      if (whatd & Fop_D2) {    // dxx, dyy, dxy (a loop of its own, the first derivatives alone are the common case)
+        for (int df = 0; df < ndf; df++) {
+          int pdf = df;
+          R fx = 0., fy = 0., f = 1. / ff[df];
+          R fxx = 0., fyy = 0., fxy = 0.;
+
+          for (int i = 0; i < kp; ++i) {
+            int n = nn[df][i];
+            R Ln = L[n] - aa[df][i];
+            fxx = fxx * Ln + 2. * fx * D[n].x;
+            fyy = fyy * Ln + 2. * fy * D[n].y;
+            fxy = fxy * Ln + fx * D[n].y + fy * D[n].x;
+            fx = fx * Ln + f * D[n].x;
+            fy = fy * Ln + f * D[n].y;
+            f = f * Ln;
+          }
+
+          if (whatd & Fop_dxx) {
+            val(pdf, 0, op_dxx) = fxx;
+          }
+          if (whatd & Fop_dyy) {
+            val(pdf, 0, op_dyy) = fyy;
+          }
+          if (whatd & Fop_dxy) {
+            val(pdf, 0, op_dxy) = fxy;
+          }
         }
       }
     }

@@ -900,15 +900,98 @@ static void PrintMeshSummary(const Mesh2 & Th)
 void Mesh2::BuildAdj()
 {
 	if (TheAdjacencesLink!=0) return;    // already built
-	// adjacency of the triangles: the generic construction, without the boundary edges (with them, it changes
-	// the orientation of the boundary edges and stops if a boundary edge is in no triangle)
-	const int nbesave = nbe;
-	nbe = 0;
+	// adjacency of the triangles: the generic construction (GenericMesh::BuildAdj without the boundary edges: with
+	// them, it changes the orientation of the boundary edges and stops if a boundary edge is in no triangle), with the
+	// same processing of the edges in the same order, but the equal edges are found by a linear grouping (counting
+	// sort by the smallest vertex, then a mark by the other vertex) instead of a hash table: linear time and memory
+	// for any numbering, same TheAdjacencesLink
 	{
-	  QuietGeneric quiet;    // no message of the generic kernel: see PrintMeshSummary
-	  GenericMesh<Triangle2,BoundaryEdge2,Vertex2>::BuildAdj();
+	  const int ne = 3*nt;
+	  TheAdjacencesLink = new int[ne];
+	  int *first = new int[nv+1], *order = new int[ne], *grp = new int[ne], *mark = new int[nv];
+	  int *va = new int[ne], *vb = new int[ne];    // the smallest and the largest vertex of each edge (itemadj)
+	  for (int k=0,nk=0;k<nt;++k)
+	    {
+	      const int i0=(*this)(k,0), i1=(*this)(k,1), i2=(*this)(k,2);
+	      const int e[3][2]={{i1,i2},{i2,i0},{i0,i1}};    // edge j: the vertices (j+1)%3, (j+2)%3 (nvadj)
+	      for (int j=0;j<3;++j,++nk)
+	        {
+	          va[nk]=Min(e[j][0],e[j][1]);
+	          vb[nk]=Max(e[j][0],e[j][1]);
+	        }
+	    }
+	  for (int i=0;i<=nv;++i) first[i]=0;
+	  for (int nk=0;nk<ne;++nk) first[va[nk]+1]++;
+	  for (int i=0;i<nv;++i) first[i+1]+=first[i];
+	  for (int nk=0;nk<ne;++nk) order[first[va[nk]]++]=nk;    // by smallest vertex, nk increasing
+	  for (int i=nv;i>0;--i) first[i]=first[i-1];
+	  first[0]=0;
+	  for (int i=0;i<nv;++i) mark[i]=-1;
+	  int ng=0;
+	  for (int a=0;a<nv;++a)
+	    {
+	      for (int j=first[a];j<first[a+1];++j)
+	        {
+	          int b=vb[order[j]];
+	          if (mark[b]<0) mark[b]=ng++;
+	          grp[order[j]]=mark[b];
+	        }
+	      for (int j=first[a];j<first[a+1];++j) mark[vb[order[j]]]=-1;
+	    }
+	  // the loop of GenericMesh::BuildAdj, the state of a group being the value p->v of the hash table
+	  int *state = new int[ng];
+	  bool *present = new bool[ng];
+	  for (int g=0;g<ng;++g) present[g]=false;
+	  int nba=0;
+	  nadjnomanifold=0;
+	  for (int nk=0;nk<ne;++nk)
+	    {
+	      TheAdjacencesLink[nk]=-1;
+	      const int g=grp[nk];
+	      if (!present[g]) { present[g]=true; state[g]=nk; nba++; }
+	      else if (state[g]<0)
+	        {    // no manifold
+	          int nk1=-1-state[g];
+	          int nk2=TheAdjacencesLink[nk1];
+	          if (nk2>=0) { nadjnomanifold++; TheAdjacencesLink[nk1]=nk; TheAdjacencesLink[nk]=nk2; }
+	        }
+	      else
+	        {
+	          TheAdjacencesLink[nk]=state[g];
+	          TheAdjacencesLink[state[g]]=nk;
+	          state[g]=-1-nk;
+	          nba--;
+	        }
+	    }
+	  int nbordnomanifold=0;
+	  if (nadjnomanifold)
+	    {    // remove all adj of no manifold border: -2 in all the list (as GenericMesh::BuildAdj)
+	      for (int p=0;p<ne;++p)
+	        {
+	          int pp=TheAdjacencesLink[p];
+	          if (pp>0 && TheAdjacencesLink[pp]>=0 && TheAdjacencesLink[pp]!=p)
+	            {
+	              ++nbordnomanifold;
+	              TheAdjacencesLink[p]=-2;
+	              while (pp>=0 && TheAdjacencesLink[pp]>=0)
+	                {
+	                  int ppp=pp;
+	                  pp=TheAdjacencesLink[pp];
+	                  TheAdjacencesLink[ppp]=-2;
+	                }
+	            }
+	        }
+	      if (verbosity) cerr << "  --- Warning no manifold obj nb:" << nbordnomanifold << " adj " << nadjnomanifold << " of  dim =2" << endl;
+	    }
+	  delete [] vb;
+	  delete [] va;
+	  delete [] present;
+	  delete [] state;
+	  delete [] mark;
+	  delete [] grp;
+	  delete [] order;
+	  delete [] first;
 	}
-	nbe = nbesave;
 	delete [] BoundaryElementHeadLink;
 	BoundaryElementHeadLink = new int[nbe];
 	// triangle and edge of each boundary edge (this loop must not change: reproducible results).  The edges

@@ -330,6 +330,13 @@ public:
         if(whatd & (Fop_D1|Fop_D2))
           {
             bool d2= (whatd & Fop_D2) && k>1;// second derivatives only when asked
+            if((whatd & Fop_D2) && k<=1)    // degree 1: the second derivatives asked are 0 (they were not written)
+              {
+                const  int dop2[9]={op_dxx,op_dxy,op_dxz, op_dyx,op_dyy,op_dyz, op_dzx,op_dzy,op_dzz};
+                for (int j=0;j<9;++j)
+                  if ((whatd & (1<<dop2[j])) && dop2[j]<val.K())
+                    { RN_ z(val('.',0,dop2[j])); z=0.; }
+              }
             const unsigned int fop[3]={Fop_dx,Fop_dy,Fop_dz};
             const  int op[3]={op_dx,op_dy,op_dz};
               const  int dop[9]={op_dxx,op_dxy,op_dxz, op_dyx,op_dyy,op_dyz, op_dzx,op_dzy,op_dzz};

@@ -62,6 +62,8 @@ All notable changes to this project will be documented in this file.
 - 2D finite elements: sign of `dx`, `dy` of `P1edge` … `P5edge`; second derivatives of `P1dc1`, `P1dcnc` (were
   `dy`), `P2pnc`, `P3nc`, `P3pnc` (were 0); no NaN in the second derivatives of `HCT`; second derivatives of `RT1`,
   `RT2`, `BDM2`, `PkEdgedc`, `P1bnc` computed (were `ffassert(0)`)
+- the derivatives of the piecewise constant elements on faces, edges and vertices (`P0face3d`, `P0VF3d`, …) are 0 in
+  `interpolate(…, op=)` (the array of basis functions was not cleared)
 - 2D: label of the edge (not the region) in the linear form `intalledges` (B2); `interpolate` from a 2D fespace to a
   curve or surface out of the plane z=0 (B7); `vtkload*(…, fields=)` on binary files (B38); `gmshload*` on MSH 4
   files ends with a message (B54); `plot`: `aspectratio=` in file outputs (B73), `varrow=` no longer changes the

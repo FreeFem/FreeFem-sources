@@ -2500,7 +2500,7 @@ AnyType pf2r2R(Stack s,const AnyType &a)
   RdHat PHat;
   bool outside=false;
   bool qnu=true;
-  if (mp.d == 2 && mp.T2 && mp.Th2 == &Th && mp.meshuid == Th.uid)
+  if (mp.Th2 == &Th && mp.meshuid == Th.uid && mp.T2)    // same address and same unique number: this 2D mesh
    {
      qnu=false;
      K=mp.T2;
@@ -2522,18 +2522,9 @@ AnyType pf2r2R(Stack s,const AnyType &a)
     K=Th.Find(P2,PHat,outside);
     mp.other.set(Th,P2,PHat,*K,0,outside);
   }
-  if(verbosity>1000)
-    {
-    if(outside)
-	cout << "  ---  " << qnu << "  " << mp.P << " out=" << mp.outside <<  " out=" << outside << " K= " << K << " " << PHat << endl;
-    else
-	cout << "  ---  " << qnu << " P=  " << mp.P << " out=" << mp.outside <<  " out=" << outside << " K(PHat) == P =  " <<  (*K)(PHat) << " PHat = " << PHat << endl;
-    }
   const FElement KK(Vh[Th(K)]);
   if (outside && !KK.tfe->ndfonVertex && !KK.tfe->ndfonEdge)    // 0 outside only without vertex / edge dof
-  {   if(verbosity>=10000) cout << " outside f() = 0. " << KK.tfe->discontinue << "\n";
     return   SetAny<R>(0.0);
-  }
 #ifndef NDEBUG
   if (!outside) 
     {
@@ -2547,8 +2538,6 @@ AnyType pf2r2R(Stack s,const AnyType &a)
 
  const R rr = KK(PHat,*fe.x(),componante,dd);
 
- if(verbosity>=10000)
-      cout << componante<< " "<< dd << " f()  Tet:  " << Th(K) << " " << mp.P << " " << PHat << " =  " << rr <<  endl;
   return SetAny<R>(rr);
 }
 
@@ -3308,7 +3297,7 @@ double Chi(Stack stack,pmesh3 const &pTh)
 
     MeshPoint & mp = *MeshPointStack(stack);
 
-    if(pTh == mp.Th3) return 1.;
+    if(pTh == mp.Th3 && mp.meshuid == pTh->uid) return 1.;    // meshuid: not a freed mesh at the same address
     const Tet * K=pTh->Find(mp.P,PHat,outside);
     if (!outside)
         mp.set(*pTh,mp.P,PHat,*K,K->lab);
@@ -3329,7 +3318,7 @@ R3 Projection(Stack stack,Mesh * const &pTh,long *pnu,R3 *phat,bool *poutside)
 
     MeshPoint & mp = *MeshPointStack(stack);
 
-    if((const void *) pTh == (const void *) mp.Th) return UnSet;
+    if((const void *) pTh == (const void *) mp.Th && mp.meshuid == pTh->uid) return UnSet;
     Rd P(&mp.P.x);
     const Element  * K=pTh->Find(P,PHat,outside);
     if(phat) *phat=PHat;
@@ -3361,7 +3350,7 @@ double dist(Stack stack,Mesh * const &pTh)
 
     MeshPoint & mp = *MeshPointStack(stack);
 
-    if((const void *) pTh == (const void *) mp.Th) return 0.;
+    if((const void *) pTh == (const void *) mp.Th && mp.meshuid == pTh->uid) return 0.;
     Rd P(&mp.P.x);
     const Element  * K=pTh->Find(P,PHat,outside);
     if (!outside)
@@ -3384,7 +3373,7 @@ double signeddist(Stack stack,Mesh * const &pTh)
 
     MeshPoint & mp = *MeshPointStack(stack);
 
-    if((const void *) pTh == (const void *) mp.Th) return 0.;
+    if((const void *) pTh == (const void *) mp.Th && mp.meshuid == pTh->uid) return 0.;
     Rd P(&mp.P.x);
     const Element  * K=pTh->Find(P,PHat,outside);
     if (!outside)

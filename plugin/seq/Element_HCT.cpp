@@ -37,7 +37,6 @@
 
 #include "ff++.hpp"
 #include "AddNewFE.h"
-#include "Mesh2_jet.hpp"    // Jet2: third derivatives
 
 namespace Fem2D {
   void set2zero(double *p, int k) {
@@ -87,8 +86,6 @@ namespace Fem2D {
     static int dfon[];
 
     TypeOfFE_HCT_Mesh2( );
-    void FBjet(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
-               RNMK_ &val) const;    // the jets, for the other derivatives
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
             RNMK_ &val) const;
     void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
@@ -138,115 +135,30 @@ namespace Fem2D {
     }
   }
 
-  void TypeOfFE_HCT_Mesh2::FBjet(const What_d whatd, const Mesh &, const Element &K,
-                              const RdHat &PHat, RNMK_ &val) const {
-    assert(val.N( ) >= 12);
-    assert(val.M( ) == 3);
-    // (val is set by FB)
-
-    double area = K.mesure( );
-    R l[3] = {1 - PHat.x - PHat.y, PHat.x, PHat.y};
-    R2 Dl[3] = {K.H(0), K.H(1), K.H(2)};
-    R2 E[3] = {K.Edge(0), K.Edge(1), K.Edge(2)};
-    R lg2[3] = {E[0].norme2( ), E[1].norme2( ), E[2].norme2( )};
-    R lg[3] = {sqrt(lg2[0]), sqrt(lg2[1]), sqrt(lg2[2])};
-    R eta[3] = {(lg2[2] - lg2[1]) / lg2[0], (lg2[0] - lg2[2]) / lg2[1], (lg2[1] - lg2[0]) / lg2[2]};
-    double sgE[3] = {(double)K.EdgeOrientation(0), (double)K.EdgeOrientation(1),
-                     (double)K.EdgeOrientation(2)};
-
-    // sub-triangle: the one opposite to the vertex i0 with the smallest barycentric coordinate
-    int i0 = 0;
-    if (l[1] < l[i0]) i0 = 1;
-    if (l[2] < l[i0]) i0 = 2;
-    int i1 = (i0 + 1) % 3, i2 = (i0 + 2) % 3;
-    double etai = eta[i0], etai1 = eta[i1], etai2 = eta[i2];
-    // renumbering of the dof: FreeFEM -> paper
-    int p12[12] = {3 * i0,     3 * i1,     3 * i2,     3 * i0 + 2, 3 * i0 + 1, 3 * i1 + 2,
-                   3 * i1 + 1, 3 * i2 + 2, 3 * i2 + 1, 9 + i0,     9 + i1,     9 + i2};
-
-    // paper DOF fig 1.5.1 corresponding array Ai:
-    // ( P(q_ij), Dp(q_ij-1 - q_ij), Dp(q_ij+1 - q_ij), (j=0,1,2) (9 DOF)
-    // Dp(b_ij)(h_ij)  where bij = middle of edge ij (j=0,1,2) (3 DOF)
-    double c12 = 1. / 12.;
-    double Ai[12][10] = {
-      {(-0.5) * (etai1 - etai2), 0, 0, (1.5) * (3 + etai1), (1.5) * (3 - etai2), 0, 0, 0, 0, 0},
-      {(0.5) * (1 - 2 * etai - etai2), 1, 0, (-1.5) * (1 - etai), (1.5) * (etai + etai2), 3, 3, 0,
-       0, 3 * (1 - etai)},
-      {(0.5) * (1 + 2 * etai + etai1), 0, 1, (-1.5) * (etai + etai1), (-1.5) * (1 + etai), 0, 0, 3,
-       3, 3 * (1 + etai)},
-      {(-c12) * (1 + etai1), 0, 0, (0.25) * (7 + etai1), (-0.5), 0, 0, 0, 0, 0},
-      {(-c12) * (1 - etai2), 0, 0, (-0.5), (0.25) * (7 - etai2), 0, 0, 0, 0, 0},
-      {(-c12) * (7 + etai2), 0, 0, (0.5), (0.25) * (5 + etai2), 1, 0, 0, 0, -1},
-      {(1. / 6.) * (4 - etai), 0, 0, (-0.25) * (3 - etai), (-0.25) * (5 - etai), 0, 1, 0, 0,
-       (0.5) * (3 - etai)},
-      {(1. / 6.) * (4 + etai), 0, 0, (-0.25) * (5 + etai), (-0.25) * (3 + etai), 0, 0, 1, 0,
-       (0.5) * (3 + etai)},
-      {(-c12) * (7 - etai1), 0, 0, (0.25) * (5 - etai1), (0.5), 0, 0, 0, 1, -1},
-      {(4. / 3.), 0, 0, -2, -2, 0, 0, 0, 0, 4},
-      {(-2. / 3.), 0, 0, 2, 0, 0, 0, 0, 0, 0},
-      {(-2. / 3.), 0, 0, 0, 2, 0, 0, 0, 0, 0}};
-    const int nnzdd = 6 * 3;    // nb coef..
-    double add[] = {1., 1., 0., 0., 1., 1., 1., 0., 0., 1., 1., 1., 0., 0., 1., 1., 1., 1.};
-    static const int idd[] = {0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 7, 7, 8, 8, 9, 10, 11};
-    static const int jdd[] = {0, 1, 2, 1, 2, 3, 4, 5, 4, 5, 6, 7, 8, 7, 8, 9, 10, 11};
-
-    for (int i = 0, kc = 15; i < 3; ++i, ++kc) {
-      int ii = i * 5 + 1;
-      int ip = (i + 1) % 3;
-      int is = (i + 2) % 3;
-      R2 Es = E[is];
-      R2 Ep = -E[ip];
-      add[ii] = Es.x;
-      add[ii + 1] = Ep.x;
-      add[ii + 2] = Es.y;
-      add[ii + 3] = Ep.y;
-      add[kc] = (sgE[i] * 2 * area / lg[i]);    // height
-    }
-
-    double AAA[12][10], AA[12][10];
-    for (int i = 0; i < 12; ++i)
-      for (int j = 0; j < 10; ++j) AAA[i][j] = AA[i][j] = 0.;
-    for (int jj = 0; jj < 10; ++jj)
-      for (int i = 0; i < 12; ++i) AAA[p12[i]][jj] += Ai[i][jj];
-    for (int k = 0; k < nnzdd; ++k) {
-      int i = idd[k], j = jdd[k];
-      double dij = add[k];
-      for (int jj = 0; jj < 10; ++jj) AA[i][jj] += dij * AAA[j][jj];
-    }
-
-    // the 10 monomials of degree 3 in (l_i0, l_i1, l_i2): value, first and second derivatives (jets) and the
-    // third derivatives xxx, xxy, xyy, yyy (constants)
+  // second derivatives of the components 1 and 2 of HCT (d/dx and d/dy of the component 0): the third derivatives
+  // xxx, xxy, xyy, yyy of the function, constant on the sub-triangle, from the ones of the 10 monomials of
+  // degree 3 in (l_i0, l_i1, l_i2) of gradients G0, G1, G2; AA: the matrix of FB. A function of its own: FB is
+  // called for each evaluation of a basis function, mostly without second derivatives.
+  static void HCT_D2comp12(const What_d whatd, const double AA[12][10], const R2 &G0, const R2 &G1, const R2 &G2,
+                           RNMK_ &val) {
     static const int mono[10][3] = {{0, 0, 0}, {1, 1, 1}, {2, 2, 2}, {0, 0, 2}, {0, 0, 1},
                                     {1, 1, 0}, {1, 1, 2}, {2, 2, 1}, {2, 2, 0}, {0, 1, 2}};
-    const int ii[3] = {i0, i1, i2};
-    Jet2 lj[3];
-    R2 G[3];
-    for (int m = 0; m < 3; ++m) {
-      G[m] = Dl[ii[m]];
-      lj[m] = Jet2(l[ii[m]], G[m]);
-    }
-    Jet2 ll[10];
+    const R2 G[3] = {G0, G1, G2};
     double l3[10][4];
     for (int j = 0; j < 10; ++j) {
       const R2 &a = G[mono[j][0]], &b = G[mono[j][1]], &c = G[mono[j][2]];
-      ll[j] = lj[mono[j][0]] * lj[mono[j][1]] * lj[mono[j][2]];
       l3[j][0] = 6. * a.x * b.x * c.x;
       l3[j][1] = 2. * (a.x * b.x * c.y + a.x * b.y * c.x + a.y * b.x * c.x);
       l3[j][2] = 2. * (a.x * b.y * c.y + a.y * b.x * c.y + a.y * b.y * c.x);
       l3[j][3] = 6. * a.y * b.y * c.y;
     }
-
     for (int i = 0; i < 12; ++i) {
-      Jet2 f;
       double f3[4] = {0., 0., 0., 0.};
-      for (int j = 0; j < 10; ++j) {
-        f += AA[i][j] * ll[j];
+      for (int j = 0; j < 10; ++j)
         for (int m = 0; m < 4; ++m) f3[m] += AA[i][j] * l3[j][m];
-      }
-      PutJet(whatd, val, i, 0, f);
-      // components 1 and 2: d/dx and d/dy of the component 0
-      PutJet(whatd, val, i, 1, Jet2(f.x, f.xx, f.xy, f3[0], f3[1], f3[2]));
-      PutJet(whatd, val, i, 2, Jet2(f.y, f.xy, f.yy, f3[1], f3[2], f3[3]));
+      if (whatd & Fop_dxx) { val(i, 1, op_dxx) = f3[0]; val(i, 2, op_dxx) = f3[1]; }
+      if (whatd & Fop_dxy) { val(i, 1, op_dxy) = f3[1]; val(i, 2, op_dxy) = f3[2]; }
+      if (whatd & Fop_dyy) { val(i, 1, op_dyy) = f3[2]; val(i, 2, op_dyy) = f3[3]; }
     }
   }
 
@@ -256,9 +168,6 @@ namespace Fem2D {
     bool whatd[last_operatortype];    // the operators asked
     for (int i = 0; i < last_operatortype; ++i) whatd[i] = (whatdn & (1 << i)) != 0;
     val = 0;
-    // second derivatives of the components 1 and 2 (third derivatives of the function);
-    // the ones of the component 0 are overwritten below by their own formulas
-    if (whatdn & Fop_D2) FBjet(whatdn & Fop_D2, Th, K, P, val);
 
     typedef double R;
     double area = K.mesure( );
@@ -366,6 +275,9 @@ namespace Fem2D {
       }
     }
 
+    // second derivatives of the components 1 and 2 (the ones of the component 0 are written below)
+    if (whatdn & Fop_D2) HCT_D2comp12(whatdn, AA, Dl[i0], Dl[i1], Dl[i2], val);
+
     if (whatd[op_id] || whatd[op_dx] || whatd[op_dy]) {
 
       double ll[10] = LL10(P3);
@@ -441,7 +353,7 @@ namespace Fem2D {
       }
     }
 
-    // (the second derivatives of the components 1 and 2 come from FBjet)
+    // (the second derivatives of the components 1 and 2 are written above, after AA)
     }
 
 

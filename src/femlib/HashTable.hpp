@@ -56,10 +56,11 @@ struct SortArray<T,2> {
   {  return v[0] == t.v[0] && v[1] == t.v[1] ;}
     bool operator<(const SortArray<T,2> & t)  const 
     {  return v[0] != t.v[0] ? v[0] < t.v[0] : v[1] < t.v[1] ;}  
-  // both ends of the pair (v[0] + 257*v[0] used one end only); the number of buckets of HashTable is a prime number,
-  // so that no common factor with 257 or with the numbering reduces the buckets reached; the table is walked in
-  // insertion order, so the hash changes no result, only the speed
-  size_t hash() const {return (size_t) v[0]  +  257LU*(size_t) v[1] ;}
+  //size_t hash() const {return (size_t) v[0]  +  rotl(v[1],2) ;}
+  // the smallest vertex only: the edges of a vertex are in one bucket (memory locality); when a vertex has many
+  // edges, or the number of buckets shares a factor with 258, the chains are long and HashTable spreads the table
+  // with HashKey2 (both vertices)
+  size_t hash() const {return (size_t) v[0]  +  257LU*(size_t) v[0] ;}
 };
 
 
@@ -149,25 +150,16 @@ bool commonValue(const SortArray<T,N> & t) {
     return false;
 }
 
-// The number of buckets of a HashTable<K,V>: the number asked, except for the pairs (edges, SortArray<T,2>): the
-// smallest prime number >= n which divides no sum of coefficients of the hash v0 + 257*v1. On a structured numbering
-// the hash values of the edges are 258*v0 + c (or 257*v1 + c for the edges of one vertex), spread modulo a prime p
-// only if p does not divide 258 or 257: with n buckets, square(515,515) reached 1032 of 266256 buckets. The other
-// keys (faces, ...) keep the number asked (their hashes were not affected, and a prime number of buckets made the
-// construction of small 3D meshes slower).
-template<class K> struct HashTableBuckets { static size_t n(size_t nk) { return nk; } };
-template<class T> struct HashTableBuckets< SortArray<T,2> > {
-  static size_t n(size_t nk)
-  {
-    for (size_t p = nk < 5 ? 5 : (nk|1);; p+=2)
-      {
-        bool prime = (p != 43 && p != 257);    // 258 = 2*3*43
-        for (size_t d=3; prime && d*d<=p; d+=2)
-          if (p%d==0) prime=false;
-        if (prime) return p;
-      }
-  }
-};
+// The second hash value of a key, used by HashTable after a spreading (see below): all the components of the key
+// (the first hash value of the pairs uses the smallest vertex only)
+template<class K> inline unsigned long long HashKey2(const K & k) { return (unsigned long long) k.hash(); }
+template<class T> inline unsigned long long HashKey2(const SortArray<T,2> & k)
+{ return ((unsigned long long) k.v[0] << 32) ^ (unsigned long long) k.v[1]; }
+template<class T> inline unsigned long long HashKey2(const SortArray<T,3> & k)
+{ return ((unsigned long long) k.v[0] << 42) ^ ((unsigned long long) k.v[1] << 21) ^ (unsigned long long) k.v[2]; }
+template<class T> inline unsigned long long HashKey2(const SortArray<T,4> & k)
+{ return ((unsigned long long) k.v[0] << 48) ^ ((unsigned long long) k.v[1] << 32) ^ ((unsigned long long) k.v[2] << 16)
+         ^ (unsigned long long) k.v[3]; }
 
 template<class K,class V>
 class HashTable {
@@ -179,16 +171,54 @@ public:
   size_t * head;
   nKV * t;
   static const  size_t endhash= (size_t) -1; 
+  // The bucket of a key is its hash value modulo nk (fast: the neighbouring keys of a structured numbering stay
+  // close in memory). A numbering can defeat it (keys in a few buckets: a vertex with many edges, a number of
+  // buckets sharing a factor with the hash, a numbering built against the hash). When the last searches compare
+  // too many keys (more than 8 by search over a window of searches, checked when a key is not found: no cost for
+  // the searches which find their key), the table is spread again with HashKey2 (all
+  // the components of the key) mixed by a random odd multiplier (from the address of the table and a counter: a
+  // numbering cannot be built against it in advance); the window doubles at each spreading, so the spreadings cost
+  // O(n log n). The table is walked in insertion order and the chains keep the order of insertion, so this changes
+  // no result, only the speed.
+  unsigned long long mul;    // 0 (not spread), then a random odd multiplier
+  size_t wfind0, wcol0, window;    // nfind and ncol at the start of the current window, length of the window
+  size_t bucket(const K & key) const
+  {
+    if (__builtin_expect(mul == 0, 1)) return key.hash() % nk;    // the usual case: not spread
+    unsigned long long x = HashKey2(key) * mul;
+    return (size_t) ((x ^ (x >> 32)) % nk);
+  }
+  void spread()
+  {
+    static unsigned long long count = 0;
+    unsigned long long z = (unsigned long long) (size_t) this + 0x9E3779B97F4A7C15ULL * (++count) + mul;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;    // splitmix64
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    z ^= z >> 31;
+    mul = z | 1ULL;
+    window *= 2;    // the window doubles
+    for (size_t j=0;j<nk;++j) head[j]=endhash;
+    for (size_t i=0;i<n;++i)    // in the order of insertion: the chains keep the same order of equal keys
+      {
+        size_t k = bucket(t[i].k);
+        t[i].next=head[k];
+        head[k]=i;
+      }
+  }
   
   HashTable(size_t nnx,size_t nnk)
-    :    n(0),nx(nnx),nk(HashTableBuckets<K>::n(nnk)),ncol(0),nfind(0),
-	 head(new size_t[nk]),t(new nKV[nx])
+    :    n(0),nx(nnx),nk(nnk),ncol(0),nfind(0),
+	 head(new size_t[nk]),t(new nKV[nx]),mul(0),wfind0(0),wcol0(0),window(1024)
   {  reset();}
   
   void reset() 
   {
     n=0;
     ncol=0;
+    mul=0;
+    wfind0=nfind;
+    wcol0=ncol;
+    window=1024;
     for (size_t j=0;j<nk;++j) 
       head[j]=endhash;
   }
@@ -196,10 +226,16 @@ public:
   nKV *  find(const K & key)
   { 
     nfind++;
-    for (size_t k=head[key.hash() %nk];k!=endhash;k=t[k].next)
+    for (size_t k=head[bucket(key)];k!=endhash;k=t[k].next)
       {
 	++ncol;
 	if(key == t[k].k) return t+k;
+      }
+    if (__builtin_expect(nfind - wfind0 >= window, 0))    // end of a window: long chains (> 8 comparisons by search)
+      {
+        if (ncol - wcol0 > 8*(nfind - wfind0)) spread();
+        wfind0=nfind;
+        wcol0=ncol;
       }
     return nullptr;
   } 
@@ -211,7 +247,7 @@ public:
     
   nKV *add(const K & key,const V & v)
   {
-    size_t k =key.hash()%nk;
+    size_t k =bucket(key);
     assert(n<nx);
     t[n].v = v;
     t[n].k = key;

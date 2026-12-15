@@ -105,6 +105,14 @@ namespace Fem2D {
       }
       
       
+      // the edge i (opposite to the vertex i) and its orientation with the vertices (i+1)%3, (i+2)%3 written
+      // directly (the table nvedge of the triangle: {1,2},{2,0},{0,1}), not read through the pointer of the
+      // generic element: these are called for each evaluation of a basis function
+      R2 Edge(int i) const { ASSERTION(i>=0 && i <3);
+        return R2(at((i+1)%3),at((i+2)%3));}
+      int EdgeOrientation(int i) const
+        { return 2*(&at((i+1)%3) < &at((i+2)%3))-1;}
+
       R2 H(int i) const { ASSERTION(i>=0 && i <3);
       R2 E=Edge(i);return E.perp()/(2.*this->mesure());} // heigth 
       

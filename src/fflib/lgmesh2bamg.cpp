@@ -702,14 +702,17 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
       nTh = new Triangles(nbsx, Th, KeepBackVertices);    // Adaption is here, at most nbvx vertices
     // without nbvx: 9000 vertices as before (the mesh of bamg depends on this capacity, even below it: bamg keeps the
     // vertices of the background mesh when there is room), increased only when splitin2 needs more room
-    for (int iter = 0; !nbvxgiven; iter++) {
+    while (!nbvxgiven) {
       nTh = new Triangles(nbsx, Th, KeepBackVertices);    // Adaption is here (a bamg error is passed on, as before)
-      if (SplitNbv(*nTh, split) <= nbsx) break;    // room for the split vertices
-      if (iter >= 4) break;
-      if (verbosity > 1) cout << "  -- adaptmesh: no room for splitin2 with " << nbsx << " vertices, again with " << 2 * nbsx << endl;
+      const long need = SplitNbv(*nTh, split);
+      if (need <= nbsx) break;    // room for the split vertices
+      // no room for splitin2: again with the room measured (the mesh is then not truncated by the capacity), at
+      // least twice the capacity (each attempt is at least twice the former one: few attempts)
+      const long nbsxnew = Max(2 * nbsx, need + need / 4);
+      if (verbosity > 1) cout << "  -- adaptmesh: no room for splitin2 with " << nbsx << " vertices, again with " << nbsxnew << endl;
       delete nTh;
       nTh = 0;
-      nbsx *= 2;
+      nbsx = nbsxnew;
     }
     if (!nTh || SplitNbv(*nTh, split) > nbsx) {
       delete nTh;

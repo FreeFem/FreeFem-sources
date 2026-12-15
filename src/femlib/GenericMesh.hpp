@@ -507,8 +507,9 @@ class GenericMesh : public RefCounter
 public:
   typedef GenericMesh GMesh;
   // a number of the mesh, unique in the run: a mesh freed then another one built at the same address are not the
-  // same mesh for the current point (MeshPoint::meshuid)
-  static int NewMeshUid() { static int count = 0; return ++count; }
+  // same mesh for the current point (MeshPoint::meshuid). One counter for each kind of mesh (static of the
+  // template), and the kind of mesh in the 4 low bits: two meshes of different kinds never have the same number
+  static int NewMeshUid() { static int count = 0; return 16 * (++count) + 3 * (V::Rd::d - 1) + (T::RdHat::d - 1); }
   int uid = NewMeshUid();
   typedef T Element;
   typedef typename V::Rd Rd;

@@ -41,6 +41,7 @@
  *  Copyright 2007 Universite Pierre et marie Curie  All rights reserved.
  *
  */
+#include <limits>
 #include <memory>
 #include <cassert>
 #include <cmath>
@@ -710,17 +711,32 @@ inline  complex<R> GFElement<Mesh>::operator()(const RdHat & PHat,const KN_<comp
 
 
 
+// the number of operators of the array of basis functions used to evaluate the operator op of a FE function
+template<class Mesh>
+inline int NbOfOperatorsForEvaluation(int op)
+{ return (Mesh::Rd::d==2 && Mesh::RdHat::d==2) ? op+1 : last_operatortype; }
+
 template<class Mesh>
 R GTypeOfFE<Mesh>::operator()(const GFElement<Mesh> & K,const  RdHat & PHat,const KN_<R> & u,int componante,int op) const 
 {   // the arrays on the stack when they are small (no allocation for each evaluation of a FE function)
+    // number of operators of the array of basis functions: all of them, or the operators 0..op for the 2D mesh (the
+    // 2D elements write the requested operators one by one, as with the former 2D kernel: an element which clears
+    // its array then clears op+1 slices, not all)
+    const int nop = NbOfOperatorsForEvaluation<Mesh>(op);
     const int nbuf=2048, nbufk=256;
     R bfb[nbuf], bfk[nbufk];
-    std::unique_ptr<KNMK<R> > pfb(NbDoF*N*last_operatortype<=nbuf ? 0 : new KNMK<R>(NbDoF,N,last_operatortype));
+    std::unique_ptr<KNMK<R> > pfb(NbDoF*N*nop<=nbuf ? 0 : new KNMK<R>(NbDoF,N,nop));
     std::unique_ptr<KN<R> > pfk(NbDoF<=nbufk ? 0 : new KN<R>(NbDoF));
-    KNMK_<R> fb = pfb ? (KNMK_<R>) *pfb : KNMK_<R>(bfb,NbDoF,N,last_operatortype); //  the value for basic fonction
+    KNMK_<R> fb = pfb ? (KNMK_<R>) *pfb : KNMK_<R>(bfb,NbDoF,N,nop); //  the value for basic fonction
     KN_<R> fk = pfk ? (KN_<R>) *pfk : KN_<R>(bfk,NbDoF);
     for (int i=0;i<NbDoF;i++) // get the local value
 	fk[i] = u[K(i)];
+    // the array is not initialised and FB must write the requested operator for every basis function and
+    // component, 0 included (e.g. the second derivatives of a P1 element): clearing it here for each evaluation
+    // is measurable. Without NDEBUG it is filled with NaN, so that an element which does not is seen.
+#ifndef NDEBUG
+    { R *z = &fb(0,0,0); for (int i=0, n=NbDoF*N*nop; i<n; ++i) z[i]=std::numeric_limits<R>::quiet_NaN(); }
+#endif
     //  get value of basic function
     FB( 1 << op ,K.Vh.Th,K.T,PHat,fb);  
     R r = (fb('.',componante,op),fk);  
@@ -795,14 +811,18 @@ R GTypeOfFESum<Mesh>::operator()(const GFElement<Mesh> & K,const RdHat & PHat,co
     const int ncomp = te.N;
     const int loccomp = componante - NN[isub];
     ffassert(0 <= loccomp && loccomp < ncomp);
+    const int nop = NbOfOperatorsForEvaluation<Mesh>(op);    // see GTypeOfFE::operator()
     const int nbuf=2048, nbufk=256;    // the arrays on the stack when they are small (as GTypeOfFE::operator())
     R bfb[nbuf], bfk[nbufk];
-    std::unique_ptr<KNMK<R> > pfb(nbf*ncomp*last_operatortype<=nbuf ? 0 : new KNMK<R>(nbf,ncomp,last_operatortype));
+    std::unique_ptr<KNMK<R> > pfb(nbf*ncomp*nop<=nbuf ? 0 : new KNMK<R>(nbf,ncomp,nop));
     std::unique_ptr<KN<R> > pfk(nbf<=nbufk ? 0 : new KN<R>(nbf));
-    KNMK_<R> fb = pfb ? (KNMK_<R>) *pfb : KNMK_<R>(bfb,nbf,ncomp,last_operatortype);
+    KNMK_<R> fb = pfb ? (KNMK_<R>) *pfb : KNMK_<R>(bfb,nbf,ncomp,nop);
     KN_<R> fk = pfk ? (KN_<R>) *pfk : KN_<R>(bfk,nbf);
     const int dof0 = DF[isub];
     for (int i = 0; i < nbf; ++i) fk[i] = u[K(dof0 + i)];
+#ifndef NDEBUG
+    { R *z = &fb(0, 0, 0); for (int i = 0, n = nbf * ncomp * nop; i < n; ++i) z[i] = std::numeric_limits<R>::quiet_NaN(); }    // see GTypeOfFE::operator()
+#endif
     te.FB(1 << op, K.Vh.Th, K.T, PHat, fb);
     return (fb('.', loccomp, op), fk);
 }
