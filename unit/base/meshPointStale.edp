@@ -1,0 +1,16 @@
+// a mesh freed then another one built at the same address: x = ..; y = ..; u must use the new mesh
+include "test.idp"
+
+cout << functionDEFINITION << "current point and freed mesh" << endl;
+
+for (int it = 0; it < 4; ++it) {
+  real a = 1. + it;
+  mesh Th = square(7, 8, [x*a, y]);
+  fespace V1(Th, P1);
+  V1 u1 = x*x;
+  real s = 0;
+  for (int i = 0; i < 100; ++i) s += u1(i/100., 0.5);
+  x = 0.3; y = 0.4;
+  real v = u1;
+  test(abs(v - u1(0.3, 0.4)) < HWERROR);
+}

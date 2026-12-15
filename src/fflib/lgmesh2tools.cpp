@@ -1388,7 +1388,7 @@ double Chi2d(Stack stack, pmesh2 const &pTh) {
   R2 PHat;
   bool outside;
   MeshPoint &mp = *MeshPointStack(stack);
-  if (mp.d == 2 && mp.T2 && pTh == mp.Th2) return 1.;
+  if (mp.d == 2 && mp.T2 && pTh == mp.Th2 && mp.meshuid == pTh->uid) return 1.;
   if (pTh->nt == 0) return 0.;    // no triangle: no point in the mesh
   const Triangle2 *K = pTh->Find(mp.P.p2( ), PHat, outside);
   if (!outside)
@@ -1403,7 +1403,7 @@ double Dist2d(Stack stack, pmesh2 const &pTh) {
   R2 PHat;
   bool outside;
   MeshPoint &mp = *MeshPointStack(stack);
-  if (mp.d == 2 && mp.T2 && pTh == mp.Th2) return 0.;
+  if (mp.d == 2 && mp.T2 && pTh == mp.Th2 && mp.meshuid == pTh->uid) return 0.;
   R2 P = mp.P.p2( );
   const Triangle2 *K = pTh->Find(P, PHat, outside);
   if (!outside)
@@ -1421,7 +1421,7 @@ R3 Projection2d(Stack stack, pmesh2 const &pTh, long *pnu, R3 *phat, bool *pouts
   R2 PHat;
   bool outside;
   MeshPoint &mp = *MeshPointStack(stack);
-  if (mp.d == 2 && mp.T2 && pTh == mp.Th2) return UnSet;
+  if (mp.d == 2 && mp.T2 && pTh == mp.Th2 && mp.meshuid == pTh->uid) return UnSet;
   R2 P = mp.P.p2( );
   const Triangle2 *K = pTh->Find(P, PHat, outside);
   if (phat) *phat = R3(PHat.x, PHat.y, 0.);

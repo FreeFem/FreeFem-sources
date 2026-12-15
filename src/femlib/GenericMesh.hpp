@@ -506,6 +506,10 @@ class GenericMesh : public RefCounter
 {
 public:
   typedef GenericMesh GMesh;
+  // a number of the mesh, unique in the run: a mesh freed then another one built at the same address are not the
+  // same mesh for the current point (MeshPoint::meshuid)
+  static int NewMeshUid() { static int count = 0; return ++count; }
+  int uid = NewMeshUid();
   typedef T Element;
   typedef typename V::Rd Rd;
   typedef typename Rd::R R;
@@ -770,7 +774,9 @@ public:
 
   //  const Element * Find(const Rd & P) const ;
   const Element * Find(Rd P, RdHat & Phat,bool & outside,const Element * tstart=0) const
-  {return EF23::Find<GMesh>(*this,this->gtree,P,Phat,outside,tstart);}
+  { // the tree of the vertices is built at the first search if the mesh did not build it (2D mesh)
+    if(!this->gtree) const_cast<GenericMesh*>(this)->BuildGTree();
+    return EF23::Find<GMesh>(*this,this->gtree,P,Phat,outside,tstart);}
 
   R mesure(){ return mes;}
   R bordermesure(){ return mesb;}

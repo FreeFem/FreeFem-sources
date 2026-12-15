@@ -700,36 +700,13 @@ AnyType Adaptation2d::operator( )(Stack stack) const {
   if (!nomeshgeneration) {
     if (nbvxgiven)
       nTh = new Triangles(nbsx, Th, KeepBackVertices);    // Adaption is here, at most nbvx vertices
-    else {
-      // the maximal number of vertices from the metric (no nbvx), as in the kernel adaptmesh
-      double areaM = 0., lenM = 0.;
-      for (Int4 it = 0; it < Th.nbt; it++)
-        if (Th.triangles[it].link) {
-          bamg::Triangle &K = Th.triangles[it];
-          double s = 0.;
-          for (int i = 0; i < 3; i++) s += sqrt(Max(K[i].m.det( ), 0.));
-          areaM += Abs(Area2((bamg::R2)K[0], (bamg::R2)K[1], (bamg::R2)K[2])) * 0.5 * s / 3.;
-        }
-      for (Int4 ie = 0; ie < Th.nbe; ie++) {
-        bamg::Edge &e = Th.edges[ie];
-        bamg::R2 AB = e[1].r - e[0].r;
-        lenM += 0.5 * (e[0].m(AB) + e[1].m(AB));
-      }
-      double nvM = 0.5 * areaM * 4. / sqrt(3.) + lenM;
-      nbsx = Max(1000L, (long)(1.5 * nvM) + (long)Th.nbv + 1000L);
-      if (verbosity > 2)
-        cout << "  -- adaptmesh: the metric asks about " << (long)nvM << " vertices, nbvx = " << nbsx << endl;
-    }
+    // without nbvx: 9000 vertices as before (the mesh of bamg depends on this capacity, even below it: bamg keeps the
+    // vertices of the background mesh when there is room), increased only when splitin2 needs more room
     for (int iter = 0; !nbvxgiven; iter++) {
-      try {
-        nTh = new Triangles(nbsx, Th, KeepBackVertices);    // Adaption is here
-      } catch (ErrorMesh &e) {
-        if (iter >= 4) throw;
-        nTh = 0;
-      }
-      if (nTh && SplitNbv(*nTh, split) < 0.95 * nbsx) break;    // room for the vertices (and the split)
+      nTh = new Triangles(nbsx, Th, KeepBackVertices);    // Adaption is here (a bamg error is passed on, as before)
+      if (SplitNbv(*nTh, split) <= nbsx) break;    // room for the split vertices
       if (iter >= 4) break;
-      if (verbosity > 1) cout << "  -- adaptmesh: more than " << nbsx << " vertices, again with " << 2 * nbsx << endl;
+      if (verbosity > 1) cout << "  -- adaptmesh: no room for splitin2 with " << nbsx << " vertices, again with " << 2 * nbsx << endl;
       delete nTh;
       nTh = 0;
       nbsx *= 2;

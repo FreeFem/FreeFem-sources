@@ -1021,7 +1021,8 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	  Buildbnormalv();
 	  BuildjElementConteningVertex();
 	  BuildBoundaryEdgeOfElement();
-	  BuildGTree();    // for Find
+	  // no GTree: Mesh2::Find has its own search structure (FindData, built at the first search); the generic
+	  // Find builds the GTree when it needs it
 	}
 	PrintMeshSummary(*this);
 

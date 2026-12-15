@@ -12,3 +12,8 @@ test(Tb.nv > 200);
 int caught = 0;
 try { mesh Tc = adaptmesh(Th, 0.04, IsMetric=1, splitin2=true, nbvx=300); } catch (...) { caught = 1; }
 test(caught == 1);
+// without nbvx: the capacity is 9000 as before (same meshes as nbvx=9000)
+mesh Tq = square(80, 80);
+mesh Tr = adaptmesh(Tq, 0.0003, IsMetric=1);
+mesh Ts = adaptmesh(Tq, 0.0003, IsMetric=1, nbvx=9000);
+test(Tr.nv == Ts.nv && Tr.nt == Ts.nt);

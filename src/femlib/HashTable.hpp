@@ -149,6 +149,26 @@ bool commonValue(const SortArray<T,N> & t) {
     return false;
 }
 
+// The number of buckets of a HashTable<K,V>: the number asked, except for the pairs (edges, SortArray<T,2>): the
+// smallest prime number >= n which divides no sum of coefficients of the hash v0 + 257*v1. On a structured numbering
+// the hash values of the edges are 258*v0 + c (or 257*v1 + c for the edges of one vertex), spread modulo a prime p
+// only if p does not divide 258 or 257: with n buckets, square(515,515) reached 1032 of 266256 buckets. The other
+// keys (faces, ...) keep the number asked (their hashes were not affected, and a prime number of buckets made the
+// construction of small 3D meshes slower).
+template<class K> struct HashTableBuckets { static size_t n(size_t nk) { return nk; } };
+template<class T> struct HashTableBuckets< SortArray<T,2> > {
+  static size_t n(size_t nk)
+  {
+    for (size_t p = nk < 5 ? 5 : (nk|1);; p+=2)
+      {
+        bool prime = (p != 43 && p != 257);    // 258 = 2*3*43
+        for (size_t d=3; prime && d*d<=p; d+=2)
+          if (p%d==0) prime=false;
+        if (prime) return p;
+      }
+  }
+};
+
 template<class K,class V>
 class HashTable {
 public:
@@ -160,21 +180,8 @@ public:
   nKV * t;
   static const  size_t endhash= (size_t) -1; 
   
-  // the smallest prime number >= n (the number of buckets: the hash values modulo a prime are spread whatever the
-  // factors of the multipliers of the hash functions and of the numbering)
-  static size_t PrimeAtLeast(size_t n)
-  {
-    if (n<=2) return 2;
-    for (size_t p = n|1;; p+=2)
-      {
-        bool prime=true;
-        for (size_t d=3; d*d<=p; d+=2)
-          if (p%d==0) { prime=false; break;}
-        if (prime) return p;
-      }
-  }
   HashTable(size_t nnx,size_t nnk)
-    :    n(0),nx(nnx),nk(PrimeAtLeast(nnk)),ncol(0),nfind(0),
+    :    n(0),nx(nnx),nk(HashTableBuckets<K>::n(nnk)),ncol(0),nfind(0),
 	 head(new size_t[nk]),t(new nKV[nx])
   {  reset();}
   

@@ -43,6 +43,7 @@ class MeshPointBase { public:
   int VF;
   int d;
   int dHat;
+  int meshuid; // the unique number of the mesh Th2 / Th3 / ThS / ThL (GenericMesh::uid), 0 if none
   R3 Nt; //  surface Normal/curve tangent
     
 
@@ -74,6 +75,7 @@ class MeshPointBase { public:
      P.z=doublenotset;
      T=nullptr;
      Th=nullptr;
+     meshuid=0;
      label =notaregion;
      region = notaregion;
      VF=0;  
@@ -90,6 +92,7 @@ class MeshPointBase { public:
      P.z=z;
      T=nullptr;
      Th=nullptr;
+     meshuid=0;
      label =0;
      region = notaregion;
      t=f=e=v=-1;
@@ -109,6 +112,7 @@ class MeshPointBase { public:
      PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
      T2=&K.T;
      Th2=&K.Vh.Th;
+     meshuid=Th2->uid;
      region = T2->lab;
      label = ll;
      v=f=-1;
@@ -127,6 +131,7 @@ class MeshPointBase { public:
      PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
      T2=&aK;
      Th2=&aTh;
+     meshuid=Th2->uid;
      region = T2->lab;
      label = ll;
      v=f=-1;
@@ -145,6 +150,7 @@ class MeshPointBase { public:
      PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
      T2=&K.T;
      Th2=&K.Vh.Th;
+     meshuid=Th2->uid;
      region = T2->lab;
      label = ll;
      t=(*Th2)(T2);
@@ -161,6 +167,7 @@ class MeshPointBase { public:
      PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
      T2=&K.T;
      Th2=&K.Vh.Th;
+     meshuid=Th2->uid;
      region = T2->lab;
      v=f=e=-1;
      Nt=R3(0.,0.,-1.);
@@ -192,6 +199,7 @@ class MeshPointBase { public:
      PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
      T2=&aK;
      Th2=&aTh;
+     meshuid=Th2->uid;
      region = T2->lab;
      label = ll;
      t= aTh(aK);
@@ -210,6 +218,7 @@ class MeshPointBase { public:
      P.x=V.x; P.y=V.y; P.z=0;
      PHat.x=R2::KHat[ss].x; PHat.y=R2::KHat[ss].y; PHat.z=0;
      Th2=pTh;
+     meshuid=Th2->uid;
      region = T2->lab;
      label = V.lab;
      t=tt;
@@ -245,6 +254,7 @@ class MeshPointBase { public:
      PHat=P_Hat;
      T3=&K.T;
      Th3=&K.Vh.Th;
+     meshuid=Th3->uid;
      region = T3->lab;
      label = ll;
      e=v=-1;
@@ -263,6 +273,7 @@ class MeshPointBase { public:
      PHat=P_Hat;
      T3=&aK;
      Th3=&aTh;
+     meshuid=Th3->uid;
      region = T3->lab;
      label = ll;
      v=f=-1;
@@ -283,6 +294,7 @@ class MeshPointBase { public:
      PHat=P_Hat;
      T3=&K.T;
      Th3=&K.Vh.Th;
+     meshuid=Th3->uid;
      region = T3->lab;
      label = ll;
      t=(*Th3)(T3);
@@ -300,6 +312,7 @@ class MeshPointBase { public:
      PHat=P_Hat;
      T3=&K.T;
      Th3=&K.Vh.Th;
+     meshuid=Th3->uid;
      region = T3->lab;
      v=f=e=-1;
      N=R3();
@@ -341,6 +354,7 @@ class MeshPointBase { public:
      PHat=P_Hat;
      T3=&aK;
      Th3=&aTh;
+     meshuid=Th3->uid;
      region = T3->lab;
      label = ll;
      t=(*Th3)(T3);
@@ -361,6 +375,7 @@ class MeshPointBase { public:
      P= V ;
      PHat = TetHat[ss];
      Th3=pTh;
+     meshuid=Th3->uid;
      region = T3->lab;
      label = V.lab;
      t=tt;
@@ -383,6 +398,7 @@ class MeshPointBase { public:
         TS=&K.T;
         //const MeshS &ThIS  = *ThI.meshS;
         ThS=&K.Vh.Th;
+        meshuid=ThS->uid;
         region = TS->lab;
         label = ll;
         v=f=-1;
@@ -404,6 +420,7 @@ class MeshPointBase { public:
         TS=&K.T;
         //const MeshS &ThIS  = *ThI.meshS;
         ThS=&K.Vh.Th;
+        meshuid=ThS->uid;
         region = TS->lab;
         label = ll;
         v=f=-1;
@@ -426,6 +443,7 @@ class MeshPointBase { public:
         PHat.z=0;
         TS=&aK;
         ThS=&aTh;
+        meshuid=ThS->uid;
         region = TS->lab;
         label = ll;
         v=f=-1;
@@ -447,6 +465,7 @@ class MeshPointBase { public:
         PHat.z=0;
         TS=&aK;
         ThS=&aTh;
+        meshuid=ThS->uid;
         region = TS->lab;
         label = ll;
         v=f=-1;
@@ -470,6 +489,7 @@ class MeshPointBase { public:
         PHat.z=0;
         TS=&K.T;
         ThS=&K.Vh.Th;
+        meshuid=ThS->uid;
         region = TS->lab;
         label = ll;
         t=(*ThS)(TS);
@@ -490,6 +510,7 @@ class MeshPointBase { public:
         PHat.z=0;
         TS=&K.T;
         ThS=&K.Vh.Th;
+        meshuid=ThS->uid;
         region = TS->lab;
         v=f=e=-1;
         N=R3();
@@ -530,6 +551,7 @@ class MeshPointBase { public:
         PHat=P_Hat;
         TS=&aK;
         ThS=&aTh;
+        meshuid=ThS->uid;
         region = TS->lab;
         label = ll;
         t=(*ThS)(TS);
@@ -548,6 +570,7 @@ class MeshPointBase { public:
         PHat=P_Hat;
         TS=&aK;
         ThS=&aTh;
+        meshuid=ThS->uid;
         region = TS->lab;
         label = ll;
         t=(*ThS)(TS);
@@ -572,6 +595,7 @@ class MeshPointBase { public:
         P= V ;
         PHat = TriangleHat[ss];
         ThS=pTh;
+        meshuid=ThS->uid;
         region = TS->lab;
         label = V.lab;
         t=tt;
@@ -595,6 +619,7 @@ class MeshPointBase { public:
         PHat=P_Hat;
         TL=&K.T;
         ThL=&K.Vh.Th;
+        meshuid=ThL->uid;
         region = TL->lab;
         label = ll;
         v=f=e=-1;
@@ -614,6 +639,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
        PHat=P_Hat;
        TL=&K.T;
        ThL=&K.Vh.Th;
+       meshuid=ThL->uid;
        region = TL->lab;
        label = ll;
        v=f=e=-1;
@@ -634,6 +660,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
         PHat=P_Hat;
         TL=&aK;
         ThL=&aTh;
+        meshuid=ThL->uid;
         region = TS->lab;
         label = ll;
         v=f=e=-1;
@@ -653,6 +680,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
         PHat=P_Hat;
         TL=&aK;
         ThL=&aTh;
+        meshuid=ThL->uid;
         region = TS->lab;
         label = ll;
         v=f=e=-1;
@@ -673,6 +701,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
         PHat=P_Hat;
         TL=&K.T;
         ThL=&K.Vh.Th;
+        meshuid=ThL->uid;
         region = TL->lab;
         label = ll;
         t=(*ThL)(TL);
@@ -690,6 +719,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
         PHat=P_Hat;
         TL=&K.T;
         ThL=&K.Vh.Th;
+        meshuid=ThL->uid;
         region = TL->lab;
         v=f=e=-1;
         N=R3();
@@ -710,6 +740,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
         PHat=P_Hat;
         TL=&aK;
         ThL=&aTh;
+        meshuid=ThL->uid;
         region = TL->lab;
         label = ll;
         t=(*ThL)(TL);
@@ -728,6 +759,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
          PHat=P_Hat;
          TL=&aK;
          ThL=&aTh;
+         meshuid=ThL->uid;
          region = TL->lab;
          label = ll;
          t=(*ThL)(TL);
@@ -748,6 +780,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
         P= V ;
         PHat = PointHat[ss];
         ThL=pTh;
+        meshuid=ThL->uid;
         region = TL->lab;
         label = V.lab;
         t=tt;

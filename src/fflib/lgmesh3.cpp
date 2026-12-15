@@ -2324,14 +2324,14 @@ AnyType pf3r2R(Stack s,const AnyType &a)
   RdHat PHat;
   bool outside=false;
   bool qnu=true;
-  if ( mp.Th3 && mp.Th3->elements == Th.elements && mp.T)
+  if ( mp.Th3 && mp.meshuid == Th.uid && mp.Th3->elements == Th.elements && mp.T)    // meshuid: not a freed mesh
    {
      qnu=false;
      K=mp.T3;
      PHat=mp.PHat;
    }
   else if ( mp.other.Th3 
-            && (mp.other.Th3 == &Th)
+            && (mp.other.Th3 == &Th) && (mp.other.meshuid == Th.uid)
             && (mp.other.P.x == mp.P.x) && (mp.other.P.y == mp.P.y) && (mp.other.P.z == mp.P.z)   )
     {
       K=mp.other.T3;
@@ -2425,7 +2425,7 @@ AnyType pfSr2R(Stack s,const AnyType &a)
   RdHat PHat;
   bool outside=false;
   bool qnu=true;
-  if (mp.ThS && mp.ThS->elements == Th.elements && mp.TS)
+  if (mp.ThS && mp.meshuid == Th.uid && mp.ThS->elements == Th.elements && mp.TS)    // meshuid: not a freed mesh
    {
      qnu=false;
      K=mp.TS;
@@ -2433,7 +2433,7 @@ AnyType pfSr2R(Stack s,const AnyType &a)
      PHat.y = mp.PHat.y;
    }
   else if (mp.other.ThS
-            && (mp.other.ThS == &Th)
+            && (mp.other.ThS == &Th) && (mp.other.meshuid == Th.uid)
             && (mp.other.P.x == mp.P.x) && (mp.other.P.y == mp.P.y) && (mp.other.P.z == mp.P.z)   )
     {
       K=mp.other.TS;
@@ -2500,7 +2500,7 @@ AnyType pf2r2R(Stack s,const AnyType &a)
   RdHat PHat;
   bool outside=false;
   bool qnu=true;
-  if (mp.d == 2 && mp.T2 && mp.Th2 == &Th)
+  if (mp.d == 2 && mp.T2 && mp.Th2 == &Th && mp.meshuid == Th.uid)
    {
      qnu=false;
      K=mp.T2;
@@ -2508,7 +2508,7 @@ AnyType pf2r2R(Stack s,const AnyType &a)
      PHat.y = mp.PHat.y;
    }
   else if (mp.other.d == 2 && mp.other.T2
-            && (mp.other.Th2 == &Th)
+            && (mp.other.Th2 == &Th) && (mp.other.meshuid == Th.uid)
             && (mp.other.P.x == mp.P.x) && (mp.other.P.y == mp.P.y) && (mp.other.P.z == mp.P.z)   )
     {
       K=mp.other.T2;
@@ -2580,14 +2580,14 @@ AnyType pfLr2R(Stack s,const AnyType &a)
     R1 PHat;
     bool outside=false;
     bool qnu=true;
-    if (mp.ThL && mp.ThL->elements == Th.elements && mp.TL)
+    if (mp.ThL && mp.meshuid == Th.uid && mp.ThL->elements == Th.elements && mp.TL)    // meshuid: not a freed mesh
     {
         qnu=false;
         K=mp.TL;
         PHat.x = mp.PHat.x;
     }
     else if (mp.other.ThL
-             && (mp.other.ThL == &Th)
+             && (mp.other.ThL == &Th) && (mp.other.meshuid == Th.uid)
              && (mp.other.P.x == mp.P.x) && (mp.other.P.y == mp.P.y) && (mp.other.P.z == mp.P.z)   )
     {
         K=mp.other.TL;

@@ -28,8 +28,6 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - the 2D mesh (`mesh`) is now built on the generic kernel (`GenericMesh`), like `mesh3`, `meshS` and `meshL`: same language, same numbering of vertices, triangles, boundary edges and degrees of freedom, same results; the old 2D kernel (classes `Mesh`, `FESpace`, `TypeOfFE` of `fem.hpp` / `FESpace.hpp`) is removed, so a plugin written on it must be ported to `Mesh2`, `FESpace2`, `GTypeOfFE<Mesh2>` (`AddNewFE("name", &element)`)
 - `mesh2` and `readmesh2` are aliases of `mesh` and `readmesh`
-- `adaptmesh` (2D) without `nbvx=`: the maximal number of vertices is computed from the metric (it was 9000), with
-  retries; with `nbvx=` it is the maximal number of vertices as before
 - `ffglut` no longer reads the plot streams of version 2 (`#!ffglutdata2..`, FreeFem++ 3.0, 2008); the current streams (versions 3 and 4) are unchanged
 
 ### Deprecated
