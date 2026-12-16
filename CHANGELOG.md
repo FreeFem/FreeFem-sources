@@ -66,9 +66,10 @@ All notable changes to this project will be documented in this file.
   `interpolate(…, op=)` (the array of basis functions was not cleared)
 - Delaunay kernel `mshptg8_`: read past the end of an array when all the points are aligned (random result or crash)
 - `buildmeshborder`: each boundary edge goes from the first to the second vertex of its edge of the border (both were the
-  first vertex: edges of length 0), no triangulation (a straight line or an open border is accepted), no leak (also
-  for the other meshes without element or boundary element); `int1d` on a 2D mesh without triangle stops with an error
-  instead of a crash
+  first vertex: edges of length 0), no triangulation (a straight line or an open border is accepted), no leak
+- 2D boundary edges in no triangle (`buildmeshborder`, or an edge glued to a mesh without touching its triangles):
+  `int1d` (value, linear and bilinear forms) stops with an error instead of a crash or a wrong value; `movemesh`,
+  `change(flabel=)` and `gluemesh` use the edge and its vertices themselves
 - 2D: label of the edge (not the region) in the linear form `intalledges` (B2); `interpolate` from a 2D fespace to a
   curve or surface out of the plane z=0 (B7); `vtkload*(…, fields=)` on binary files (B38); `gmshload*` on MSH 4
   files ends with a message (B54); `plot`: `aspectratio=` in file outputs (B73), `varrow=` no longer changes the

@@ -459,10 +459,10 @@ Mesh2::FindData::FindData(const Mesh2 & TTh)
       blink[j2] = bhead[i];
       bhead[i] = j2;
     }
-  // the triangle of each boundary edge: the one of the mesh (see Mesh2::BuildAdj)
+  // the triangle of each boundary edge: the one of the mesh (see Mesh2::BuildAdj); -1 for an edge in no triangle
   for (int i = 0; i < nbe; i++) {
     int e, k = Th.BoundaryElement(i, e);
-    behl[i] = 3*k + e;
+    behl[i] = e < 0 ? -1 : 3*k + e;
   }
   // the exterior normal at the vertices of the true boundary
   bnormalv = new R2[nv];
@@ -527,7 +527,8 @@ void Mesh2::FindData::BuildBoundary()
   P.resize(nbe);
   delta.resize(nbe);
   int nv = 0;
-  for (int be = 0; be < nbe; ++be) {    // all the boundary edges
+  for (int be = 0; be < nbe; ++be) {    // all the boundary edges in a triangle
+    if (behl[be] < 0) continue;
     const BorderElement & E = Th.be(be);
     R2 A = E[0], B = E[1];
     R2 AB(A, B);
@@ -776,7 +777,7 @@ RESTART:
     for (int p = fd.bhead[ii]; p >= 0; p = fd.blink[p]) {
       int e = p/2;
       const BorderElement & E = be(e);
-      if ((*this)(E[0]) != iii && (*this)(E[1]) != iii) {    // not the edge i0 i1
+      if (fd.behl[e] >= 0 && (*this)(E[0]) != iii && (*this)(E[1]) != iii) {    // not the edge i0 i1, in a triangle
         ok = true;
         iib = ii;
         it = fd.behl[e]/3;    // next triangle
@@ -1102,7 +1103,7 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	          {
 	            if (verbosity) cout << " we build " << nbe << " boundary edges" << endl;
 	            delete [] borderelements;
-	            borderelements = new BoundaryEdge2[nbe];
+	            borderelements = nbe ? new BoundaryEdge2[nbe] : nullptr;
 	          }
 	      }
 	    delete [] count;

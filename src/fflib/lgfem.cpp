@@ -2639,10 +2639,10 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
     } else
     if (kind == CDomainOfIntegration::int1d) {    // boundary edges
       const QuadratureFormular1d &FI = FIE;
-      if (Th.nt == 0 && Th.nbe) ExecError("int1d: the mesh has no triangle (e.g. buildmeshborder): no triangle for the boundary edges");
       for (int e = 0; e < Th.nbe; e++) {
         if (all || setoflab.find(Th.be(e).lab) != setoflab.end( )) {
           int ie, i = Th.BoundaryElement(e, ie);
+          if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
           const Triangle2 &K(Th[i]);
           R2 E = K.Edge(ie);
           double le = sqrt((E, E));
@@ -2784,6 +2784,7 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
           int lab = Th.be(e).lab;
           if (all || setoflab.find(lab) != setoflab.end( )) {
             int ie, i = Th.BoundaryElement(e, ie);
+            if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
             const Mesh3::Element &K(Th[i]);
             R3 NN = K.N(ie);
             double mes = sqrt((NN, NN));
@@ -2971,6 +2972,7 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
         for (int e = 0; e < Th.nbe; e++) {
           if (all || setoflab.find(Th.be(e).lab) != setoflab.end( )) {
             int ie, i = Th.BoundaryElement(e, ie);
+            if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
             const TriangleS &K(Th[i]);
             R3 E = K.Edge(ie);
             double le = sqrt((E, E));

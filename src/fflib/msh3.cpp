@@ -7115,7 +7115,7 @@ AnyType ExtractMeshLfromMesh_Op::operator( )(Stack stack) const {
 		int ivv[2];
 		for (int jj = 0; jj < 2; jj++) ivv[jj] = takevertex[Th.operator( )(K[jj])];
 		int ie, i = Th.BoundaryElement(ibe, ie);
-		if (&Th[i][(ie + 1) % 3] != &K[0])
+		if (ie >= 0 && &Th[i][(ie + 1) % 3] != &K[0])    // ie < 0: edge in no triangle, its own orientation
 		  swap(ivv[0],ivv[1]);
 		(bb++)->set(v, ivv, K.lab);
 	}
@@ -8954,8 +8954,8 @@ const Mesh2 * MoveTheMesh2(const MeshS &Th,const KN_<double> & U,const KN_<doubl
   int nbt=Th.nt;
   int neb=Th.nbe;
   Vertex2 * v= new Vertex2[nbv];
-  Triangle2 *t= new Triangle2[nbt];
-  BoundaryEdge2 *b= new BoundaryEdge2[neb];
+  Triangle2 *t= nbt ? new Triangle2[nbt] : nullptr;    // freed by the mesh if the size is positive
+  BoundaryEdge2 *b= neb ? new BoundaryEdge2[neb] : nullptr;
   for (int i=0;i<nbv;i++)
    {
      R2 P(U[i],V[i]);

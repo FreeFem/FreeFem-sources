@@ -254,8 +254,8 @@ const Mesh2 *bamg2mesh2(bamg::Triangles *tTh, bool renumbering) {
     for (int i = 0; i < 3 * nt; ++i) tri[i] = r[tri[i]];
     for (int i = 0; i < 2 * neb; ++i) edg[i] = r[edg[i]];
   }
-  Triangle2 *t = new Triangle2[nt];
-  BoundaryEdge2 *b = new BoundaryEdge2[neb];
+  Triangle2 *t = nt ? new Triangle2[nt] : nullptr;    // freed by the mesh if the size is positive
+  BoundaryEdge2 *b = neb ? new BoundaryEdge2[neb] : nullptr;
   for (int k = 0; k < nt; ++k) {
     int iv[3] = {tri[3 * k], tri[3 * k + 1], tri[3 * k + 2]};
     t[k].set(v, iv, trilab[k]);

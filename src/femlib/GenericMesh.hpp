@@ -786,8 +786,10 @@ public:
     delete [] ElementConteningVertex;
     delete [] TheAdjacencesLink;
     delete [] BoundaryElementHeadLink;
-    delete [] elements;    // also when nt = 0 (an array of size 0 is allocated by new)
-    delete [] borderelements;
+    // only for positive sizes: some constructors leave the pointer of an empty array unset (the producers of the
+    // generic kernel give a null pointer for an empty array, see BuildMesh2)
+    if(nt>0) delete [] elements;
+    if(nbe>0) delete [] borderelements;
     delete [] vertices;
     delete [] bnormalv;
     if(gtree) delete gtree;
@@ -1297,6 +1299,7 @@ void GenericMesh<T,B,V>::SameVertex(const double precis_mesh, V *vertice, T *ele
 
     double hmin = 1e10;
     Rd bmin, bmax;
+    if (nv == 0) { new_nv = 0; return; }    // no vertex
     if (verbosity > 2) {cout << " BuilBound " << endl;}
     //Mesh::Vertex ?
     bmin.x = vertice[0].x;
@@ -1352,6 +1355,7 @@ void GenericMesh<T,B,V>::SameVertex(const double precis_mesh, V *vertice, T *ele
         }
 
     
+        if (nt == 0) hmin = longmini_box;    // no element, no edge: the size of the box (was 1e10: all vertices merged)
         if (verbosity > 5) {
             cout << "    longmini_box" << longmini_box << endl;
             cout << "    hmin =" << hmin << endl;
@@ -1362,7 +1366,7 @@ void GenericMesh<T,B,V>::SameVertex(const double precis_mesh, V *vertice, T *ele
             cout << "    Norme2(bmin-bmax)=" << Norme2(bmin - bmax) << endl;
     
         // assertion pour la taille de l octree
-        assert(hmin > Norme2(bmin - bmax) / 1e9);
+        assert(nt == 0 || hmin > Norme2(bmin - bmax) / 1e9);
     
     
         double hseuil = hmin / 1000.;

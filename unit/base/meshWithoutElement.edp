@@ -1,0 +1,23 @@
+// meshes without element: built, glued and freed
+include "test.idp"
+load "msh3"
+
+cout << functionDEFINITION << "mesh without element" << endl;
+
+{
+  mesh3 M = trunc(cube(1, 1, 1), false);
+  mesh3 B = M + M;
+  test(B.nt == 0);
+}
+{
+  meshL M = trunc(segment(3), false);
+  test(M.nt == 0);
+}
+{
+  meshS M = trunc(extract(cube(1, 1, 1)), false);
+  test(M.nt == 0);
+}
+{
+  mesh M = trunc(square(2, 2), false);
+  test(M.nt == 0);
+}

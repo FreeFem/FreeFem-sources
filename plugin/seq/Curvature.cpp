@@ -182,10 +182,15 @@ KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &
     const Mesh2::BorderElement &e = Th.be(ee);
     if (mlab.find(e.lab) != mlab.end( )) {
       int ie, i = Th.BoundaryElement(ee, ie);
-      const Mesh2::Element &K(Th[i]);
-      R2 E = K.Edge(ie);
+      // the edge oriented by its triangle, or by itself if it is in no triangle (ie < 0, e.g. buildmeshborder)
+      int iv[] = {Th(e[0]), Th(e[1])};
+      if (ie >= 0) {
+        const Mesh2::Element &K(Th[i]);
+        iv[0] = Th(K[VerticesOfTriangularEdge[ie][0]]);
+        iv[1] = Th(K[VerticesOfTriangularEdge[ie][1]]);
+      }
+      R2 E(Th(iv[0]), Th(iv[1]));
       double lE = E.norme( );
-      int iv[] = {Th(K[VerticesOfTriangularEdge[ie][0]]), Th(K[VerticesOfTriangularEdge[ie][1]])};
 
       for (int j = 0; j < 2; ++j) {
         int k = iv[j];
@@ -350,9 +355,13 @@ double ExtractBorder(Stack stack, Mesh2 const *const &pTh, KN_< long > const &la
     const Mesh2::BorderElement &e = Th.be(ee);
     if (mlab.find(e.lab) != mlab.end( )) {
       int ie, i = Th.BoundaryElement(ee, ie);
-      const Mesh2::Element &K(Th[i]);
-      R2 E = K.Edge(ie);
-      int iv[] = {Th(K[VerticesOfTriangularEdge[ie][0]]), Th(K[VerticesOfTriangularEdge[ie][1]])};
+      // the edge oriented by its triangle, or by itself if it is in no triangle (ie < 0, e.g. buildmeshborder)
+      int iv[] = {Th(e[0]), Th(e[1])};
+      if (ie >= 0) {
+        const Mesh2::Element &K(Th[i]);
+        iv[0] = Th(K[VerticesOfTriangularEdge[ie][0]]);
+        iv[1] = Th(K[VerticesOfTriangularEdge[ie][1]]);
+      }
       nx[iv[0]] = nel;
       mark[iv[1]] = nel;
       nee[nel++] = iv[1];

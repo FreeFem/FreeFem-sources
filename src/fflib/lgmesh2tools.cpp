@@ -45,8 +45,8 @@ static Mesh2 *BuildMesh2(const RawMesh2 &M) {
     }
   }
   Vertex2 *v = new Vertex2[nv];
-  Triangle2 *t = new Triangle2[nt];
-  BoundaryEdge2 *b = new BoundaryEdge2[nbe];
+  Triangle2 *t = nt ? new Triangle2[nt] : nullptr;    // freed by the mesh if the size is positive
+  BoundaryEdge2 *b = nbe ? new BoundaryEdge2[nbe] : nullptr;
   for (int i = 0; i < nv; ++i) {
     v[i].x = M.v[i].x;
     v[i].y = M.v[i].y;
@@ -70,19 +70,28 @@ static int ChangeLab2(const map< int, int > &m, int lab) {
 }
 
 // the values of the two expressions U, V at the vertices of the mesh (as in MoveMesh / CheckMoveMesh of the 2D mesh:
-// each vertex is seen from the first triangle which contains it)
+// each vertex is seen from the first triangle which contains it; a vertex in no triangle, e.g. of buildmeshborder, is
+// seen as a point with its label, without triangle)
 static void EvalAtVertices(Stack stack, const Mesh2 &Th, Expression U, Expression V, KN< double > &u, KN< double > &v) {
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  const double infini = DBL_MAX;
-  u = infini;
+  KN< bool > done(Th.nv);
+  done = false;
   for (int it = 0; it < Th.nt; it++)
     for (int iv = 0; iv < 3; iv++) {
       int i = Th(it, iv);
-      if (u[i] == infini) {
+      if (!done[i]) {
         mp->setP(&Th, it, iv);
         u[i] = GetAny< double >((*U)(stack));
         v[i] = GetAny< double >((*V)(stack));
+        done[i] = true;
       }
+    }
+  for (int i = 0; i < Th.nv; i++)
+    if (!done[i]) {
+      mp->set(Th(i).x, Th(i).y);
+      mp->label = Th(i).lab;
+      u[i] = GetAny< double >((*U)(stack));
+      v[i] = GetAny< double >((*V)(stack));
     }
   *mp = mps;
 }
@@ -813,11 +822,13 @@ AnyType SetMesh2d_Op::operator( )(Stack stack) const {
   }
   int nrmedge = 0;
   M.b.reserve(neb);
-  if (flab && Th.nt == 0 && neb) ExecError("change: flabel= needs the triangles of the boundary edges (no triangle in the mesh)");
   for (int i = 0; i < neb; i++) {
-    int ke = 0, k = 0, intern = 0;    // a mesh without triangle (buildmeshborder): no triangle, no internal edge
+    int ke = -1, k = -1, intern = 0;    // an edge in no triangle (e.g. buildmeshborder): no triangle, not internal
     if (Th.nt) {
       k = Th.BoundaryElement(i, ke);
+      if (ke < 0) k = -1;    // a link -1 is decoded as triangle 0 and edge -1
+    }
+    if (k >= 0) {
       int kke = ke, kk = Th.ElementAdj(k, kke);
       intern = !((kk == k) || (kk < 0));
     }
@@ -827,6 +838,15 @@ AnyType SetMesh2d_Op::operator( )(Stack stack) const {
       i2 = rv(i2);
     }
     int l1 = ChangeLab2(mape, Th.be(i).lab);
+    if (flab && k < 0) {    // an edge in no triangle: the middle of the edge, with its label and normal, no triangle
+      const BoundaryEdge2 &be(Th.be(i));
+      R2 A(be[0]), B(be[1]), E(B - A);
+      double le = sqrt((E, E));
+      mp->set(0.5 * (A.x + B.x), 0.5 * (A.y + B.y));
+      mp->label = l1;
+      if (le > 0) mp->N = R3(E.y / le, -E.x / le, 0.);
+      l1 = GetAny< long >((*flab)(stack));
+    } else
     if (flab) {
       const Triangle2 &K(Th[k]);
       R2 E = K.Edge(ke);
@@ -1017,6 +1037,10 @@ static Mesh2 *GluMesh2(list< Mesh2 const * > const &lth, long labtodel = -1, dou
     nebx += Th.nbe;
     for (int k = 0; k < Th.nt; k++)
       for (int e = 0; e < 3; e++) hmin = min(hmin, Th[k].lenEdge(e));
+    for (int e = 0; e < Th.nbe; e++) {    // also the boundary edges in no triangle (e.g. buildmeshborder)
+      double le = Th.be(e).mesure( );
+      if (le > 0) hmin = min(hmin, le);
+    }
     for (int i = 0; i < Th.nv; i++) {
       R2 P(Th(i));
       Pn = Minc(P, Pn);
@@ -1030,9 +1054,9 @@ static Mesh2 *GluMesh2(list< Mesh2 const * > const &lth, long labtodel = -1, dou
   if (eps >= 0.) hseuil = eps;
 
   Vertex2 *v = new Vertex2[nbvx];
-  Triangle2 *t = new Triangle2[nbt];
+  Triangle2 *t = nbt ? new Triangle2[nbt] : nullptr;    // freed by the mesh if the size is positive
   Triangle2 *tt = t;
-  BoundaryEdge2 *b = new BoundaryEdge2[nebx];
+  BoundaryEdge2 *b = nebx ? new BoundaryEdge2[nebx] : nullptr;
   BoundaryEdge2 *bb = b;
   GTree2 *quadtree = hseuil ? new GTree2(v, Pn, Px, 0) : 0;
   {
@@ -1610,8 +1634,8 @@ Mesh2 *Carre_(int nx, int ny, Expression fx, Expression fy, Stack stack, int fla
   if (lab.N( ) >= 4) l4 = lab[3];
 
   Vertex2 *v = new Vertex2[nbv];
-  Triangle2 *t = new Triangle2[nbt];
-  BoundaryEdge2 *b = new BoundaryEdge2[neb];
+  Triangle2 *t = nbt ? new Triangle2[nbt] : nullptr;    // freed by the mesh if the size is positive
+  BoundaryEdge2 *b = neb ? new BoundaryEdge2[neb] : nullptr;
   Vertex2 *vv = v;
   for (int j = 0; j < ny1; j++)
     for (int i = 0; i < nx1; i++) {
@@ -1873,8 +1897,8 @@ const Mesh2 *BuildMeshArray2(long nv, long nt, long nbe, const KNM_< double > &x
   ffassert(nut.N( ) >= nt && nut.M( ) >= 4);
   ffassert(nube.N( ) >= nbe && nube.M( ) >= 3);
   Vertex2 *v = new Vertex2[nv];
-  Triangle2 *t = new Triangle2[nt];
-  BoundaryEdge2 *b = new BoundaryEdge2[nbe];
+  Triangle2 *t = nt ? new Triangle2[nt] : nullptr;    // freed by the mesh if the size is positive
+  BoundaryEdge2 *b = nbe ? new BoundaryEdge2[nbe] : nullptr;
   for (int i = 0; i < nv; ++i) {
     v[i].x = xyl(i, 0);
     v[i].y = xyl(i, 1);
