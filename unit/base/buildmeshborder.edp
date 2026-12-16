@@ -3,15 +3,50 @@ include "test.idp"
 
 cout << functionDEFINITION << "buildmeshborder" << endl;
 
+// the total length of the boundary edges, and 1 if every edge goes from vertex i to vertex i+1 (closed: last to 0)
+func real borderLength(mesh & T) {
+  real l = 0;
+  for (int i = 0; i < T.nbe; i++) l += T.be(i).length;
+  return l;
+}
+func bool chained(mesh & T, bool closed) {
+  bool ok = true;
+  for (int i = 0; i < T.nbe; i++) {
+    int j = (closed && i == T.nbe - 1) ? 0 : i + 1;
+    ok = ok && T.be(i)[0] == i && T.be(i)[1] == j;
+  }
+  return ok;
+}
+
+// a closed border
 border c(t = 0, 2*pi) { x = cos(t); y = sin(t); label = 1; }
 mesh Th = buildmeshborder(c(10));
 test(Th.nv == 10 && Th.nt == 0 && Th.nbe == 10);
+test(chained(Th, true) && abs(borderLength(Th) - 20*sin(pi/10)) < 1e-12);
+test(Th.be(3).label == 1);
 
-// a straight line: aligned vertices give the border mesh (no triangle), not an error of the Delaunay kernel
+// a straight line: no triangulation, the edges join two different vertices
 border line(t = 0, 1) { x = t; y = 0; label = 2; }
-for (int j = 0; j < 10; j++) {
-  mesh Bl = buildmeshborder(line(8));
-  test(Bl.nv == 9 && Bl.nt == 0 && Bl.nbe == 8);
+for (int n = 1; n <= 8; n *= 2) {
+  mesh Bl = buildmeshborder(line(n));
+  test(Bl.nv == n + 1 && Bl.nt == 0 && Bl.nbe == n);
+  test(chained(Bl, false) && abs(borderLength(Bl) - 1) < 1e-12);
 }
-mesh B2 = buildmeshborder(line(1));    // 2 vertices
-test(B2.nv == 2 && B2.nt == 0 && B2.nbe == 1);
+mesh B1 = buildmeshborder(line(1));
+test(B1.be(0)[0] == 0 && B1.be(0)[1] == 1 && abs(B1.be(0).length - 1) < 1e-12);
+
+// several borders
+border c2(t = 0, 2*pi) { x = 0.3*cos(t); y = 0.3*sin(t); label = 3; }
+mesh Bm = buildmeshborder(c(20) + c2(-8) + line(3));
+test(Bm.nt == 0 && Bm.nbe == 31 && abs(borderLength(Bm) - (40*sin(pi/20) + 4.8*sin(pi/8) + 1)) < 1e-12);
+
+// int1d needs the triangle of each boundary edge: an error, not a crash
+bool caught = false;
+try { real l = int1d(Th)(1.); }
+catch (...) { caught = true; }
+test(caught);
+
+// change on a mesh without triangle: labels of the edges
+int[int] lab15 = [1, 5];
+mesh Tc = change(Th, label = lab15);
+test(Tc.nbe == 10 && Tc.be(0).label == 5 && chained(Tc, true));

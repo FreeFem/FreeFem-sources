@@ -786,8 +786,8 @@ public:
     delete [] ElementConteningVertex;
     delete [] TheAdjacencesLink;
     delete [] BoundaryElementHeadLink;
-    if(nt>0) delete [] elements;
-    if(nbe>0) delete [] borderelements;
+    delete [] elements;    // also when nt = 0 (an array of size 0 is allocated by new)
+    delete [] borderelements;
     delete [] vertices;
     delete [] bnormalv;
     if(gtree) delete gtree;

@@ -2639,6 +2639,7 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
     } else
     if (kind == CDomainOfIntegration::int1d) {    // boundary edges
       const QuadratureFormular1d &FI = FIE;
+      if (Th.nt == 0 && Th.nbe) ExecError("int1d: the mesh has no triangle (e.g. buildmeshborder): no triangle for the boundary edges");
       for (int e = 0; e < Th.nbe; e++) {
         if (all || setoflab.find(Th.be(e).lab) != setoflab.end( )) {
           int ie, i = Th.BoundaryElement(e, ie);

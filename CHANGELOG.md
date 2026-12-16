@@ -64,8 +64,11 @@ All notable changes to this project will be documented in this file.
   `RT2`, `BDM2`, `PkEdgedc`, `P1bnc` computed (were `ffassert(0)`)
 - the derivatives of the piecewise constant elements on faces, edges and vertices (`P0face3d`, `P0VF3d`, …) are 0 in
   `interpolate(…, op=)` (the array of basis functions was not cleared)
-- Delaunay kernel `mshptg8_`: read past the end of an array when all the points are aligned (random result or crash);
-  `buildmeshborder` of a straight line gives the mesh of the border (no triangle)
+- Delaunay kernel `mshptg8_`: read past the end of an array when all the points are aligned (random result or crash)
+- `buildmeshborder`: each boundary edge goes from the first to the second vertex of its edge of the border (both were the
+  first vertex: edges of length 0), no triangulation (a straight line or an open border is accepted), no leak (also
+  for the other meshes without element or boundary element); `int1d` on a 2D mesh without triangle stops with an error
+  instead of a crash
 - 2D: label of the edge (not the region) in the linear form `intalledges` (B2); `interpolate` from a 2D fespace to a
   curve or surface out of the plane z=0 (B7); `vtkload*(…, fields=)` on binary files (B38); `gmshload*` on MSH 4
   files ends with a message (B54); `plot`: `aspectratio=` in file outputs (B73), `varrow=` no longer changes the

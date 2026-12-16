@@ -1051,7 +1051,7 @@ void Mesh2::BuildAdj()
 	        BoundaryElementHeadLink[i]=n;
 	        if (i0==(*this)(n/3,(n%3+1)%3)) {badsens=0;break;}    // the good side of the edge
 	      }
-	    if (BoundaryElementHeadLink[i]<0 && verbosity)
+	    if (BoundaryElementHeadLink[i]<0 && verbosity && nt)    // no triangle (buildmeshborder): no message
 	      cout << "   Warning: the boundary edge " << i << " is not in the mesh " << i0 << " " << i1 << endl;
 	    else if (badsens) nbbadsensedge++;
 	  }

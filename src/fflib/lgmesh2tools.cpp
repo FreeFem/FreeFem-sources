@@ -813,11 +813,14 @@ AnyType SetMesh2d_Op::operator( )(Stack stack) const {
   }
   int nrmedge = 0;
   M.b.reserve(neb);
+  if (flab && Th.nt == 0 && neb) ExecError("change: flabel= needs the triangles of the boundary edges (no triangle in the mesh)");
   for (int i = 0; i < neb; i++) {
-    int ke, k = Th.BoundaryElement(i, ke);
-    int kke = ke, kk = Th.ElementAdj(k, kke);
-    int intern = !((kk == k) || (kk < 0));
-    const Triangle2 &K(Th[k]);
+    int ke = 0, k = 0, intern = 0;    // a mesh without triangle (buildmeshborder): no triangle, no internal edge
+    if (Th.nt) {
+      k = Th.BoundaryElement(i, ke);
+      int kke = ke, kk = Th.ElementAdj(k, kke);
+      intern = !((kk == k) || (kk < 0));
+    }
     int i1 = Th(Th.be(i)[0]), i2 = Th(Th.be(i)[1]);
     if (rV) {
       i1 = rv(i1);
@@ -825,6 +828,7 @@ AnyType SetMesh2d_Op::operator( )(Stack stack) const {
     }
     int l1 = ChangeLab2(mape, Th.be(i).lab);
     if (flab) {
+      const Triangle2 &K(Th[k]);
       R2 E = K.Edge(ke);
       double le = sqrt((E, E));
       double sa = 0.5, sb = 1 - sa;
@@ -858,13 +862,8 @@ class SetMesh2d : public OneOperator {
 // The triangles of M are the constrained Delaunay
 // triangulation of its vertices and of its boundary edges (kernel generator mshptg8_, no internal vertex);
 // the region of a triangle is its subdomain number
-// (alignedok: vertices all on a line, or less than 3 vertices, give a mesh without triangle instead of an error)
-static void BuildEmptyTriangles(RawMesh2 &M, bool removeoutside, bool alignedok = false) {
+static void BuildEmptyTriangles(RawMesh2 &M, bool removeoutside) {
   long nv = M.v.size( ), nba = M.b.size( );
-  if (alignedok && nv < 3) {
-    M.t.clear( );
-    return;
-  }
   long *sd = new long[2];
   sd[0] = -1;
   sd[1] = 0;
@@ -891,8 +890,7 @@ static void BuildEmptyTriangles(RawMesh2 &M, bool removeoutside, bool alignedok 
   mshptg8_(cr, h, c, nu, &nbs, nbs, tri, arete, nba, (long *)sd, nbsd, reft, &nbt, .25, .75, &err);
   if (!err) {
     if (verbosity > 1) cout << " Nb Triangles = " << nbt << endl;
-    // the vertex numbers (from 1) returned by mshptg8_ are checked (collinear points can give a vertex 0); no triangle is
-    // a valid result (buildmeshborder: vertices and degenerate edges only, nt = 0 as in develop)
+    // the vertex numbers (from 1) returned by mshptg8_ are checked (collinear points can give a vertex 0)
     for (int k = 0; k < 3 * nbt && !err; k++)
       if (nu[k] < 1 || nu[k] > nv) err = -2;
   }
@@ -913,10 +911,6 @@ static void BuildEmptyTriangles(RawMesh2 &M, bool removeoutside, bool alignedok 
   delete[] cr;
   delete[] h;
   delete[] sd;
-  if (err == 3 && alignedok) {    // error 3 of mshptg8_: all the points are aligned
-    M.t.clear( );
-    return;
-  }
   if (err) {
     cerr << " Sorry Error build delaunay triangle   error = " << err << endl;
     throw(ErrorExec("Error mshptg8_", 1));
@@ -1903,9 +1897,9 @@ const Mesh2 *BuildMeshArray2(long nv, long nt, long nbe, const KNM_< double > &x
   return pth;
 }
 
-// The mesh of buildmeshborder: the vertices of the
-// geometry and one boundary edge by edge of the geometry (given by twice its first vertex),
-// and the triangles made by the constructor of a mesh without triangle
+// The mesh of buildmeshborder: the vertices and the edges of the geometry (one boundary edge by edge of the
+// geometry, from its first to its second vertex), without triangle (no triangulation: a straight line or an open
+// border is a valid result)
 const Mesh2 *bamg2mesh2(const bamg::Geometry &Gh) {
   int nv = Gh.nbv;
   int neb = Gh.nbe;
@@ -1920,12 +1914,10 @@ const Mesh2 *bamg2mesh2(const bamg::Geometry &Gh) {
   }
   for (int ie = 0; ie < neb; ie++) {
     const bamg::GeometricalEdge &e = Gh(ie);
-    int i0 = Gh.Number(e[0]), i1 = Gh.Number(e[0]);
-    M.b[ie].v[0] = i0;
-    M.b[ie].v[1] = i1;
+    M.b[ie].v[0] = Gh.Number(e[0]);
+    M.b[ie].v[1] = Gh.Number(e[1]);
     M.b[ie].lab = e.ref;
   }
-  BuildEmptyTriangles(M, true, true);    // the border of a straight line is a valid mesh without triangle
   return BuildMesh2(M);
 }
 
