@@ -56,11 +56,8 @@ struct SortArray<T,2> {
   {  return v[0] == t.v[0] && v[1] == t.v[1] ;}
     bool operator<(const SortArray<T,2> & t)  const 
     {  return v[0] != t.v[0] ? v[0] < t.v[0] : v[1] < t.v[1] ;}  
-  //size_t hash() const {return (size_t) v[0]  +  rotl(v[1],2) ;}
-  // the smallest vertex only: the edges of a vertex are in one bucket (memory locality); when a vertex has many
-  // edges, or the number of buckets shares a factor with 258, the chains are long and HashTable spreads the table
-  // with HashKey2 (both vertices)
-  size_t hash() const {return (size_t) v[0]  +  257LU*(size_t) v[0] ;}
+  // Edges of a fan and boundary faces in BuildDFNumbering can share the first index.
+  size_t hash() const {return (size_t) v[0] + 257UL * (size_t) v[1];}
 };
 
 
@@ -150,8 +147,20 @@ bool commonValue(const SortArray<T,N> & t) {
     return false;
 }
 
-// The second hash value of a key, used by HashTable after a spreading (see below): all the components of the key
-// (the first hash value of the pairs uses the smallest vertex only)
+// For pairs (i,i+c) the hash advances by 258, and for (c,i) it advances by 257.
+// Avoid a common factor with either stride. Other key types keep their requested size.
+template<class K> struct HashTableBuckets {
+  static size_t count(size_t n) { return n; }
+};
+template<class T> struct HashTableBuckets<SortArray<T,2> > {
+  static size_t count(size_t n) {
+    size_t p = n | 1;
+    while (p % 3 == 0 || p % 43 == 0 || p % 257 == 0) p += 2;
+    return p;
+  }
+};
+
+// Alternative hash used when a particular numbering still gives long chains.
 template<class K> inline unsigned long long HashKey2(const K & k) { return (unsigned long long) k.hash(); }
 template<class T> inline unsigned long long HashKey2(const SortArray<T,2> & k)
 { return ((unsigned long long) k.v[0] << 32) ^ (unsigned long long) k.v[1]; }
@@ -171,17 +180,13 @@ public:
   size_t * head;
   nKV * t;
   static const  size_t endhash= (size_t) -1; 
-  // The bucket of a key is its hash value modulo nk (fast: the neighbouring keys of a structured numbering stay
-  // close in memory). A numbering can defeat it (keys in a few buckets: a vertex with many edges, a number of
-  // buckets sharing a factor with the hash, a numbering built against the hash). When the last searches compare
-  // too many keys (more than 8 by search over a window of searches, checked when a key is not found: no cost for
-  // the searches which find their key), the table is spread again with HashKey2 (all
-  // the components of the key) mixed by a random odd multiplier (from the address of the table and a counter: a
-  // numbering cannot be built against it in advance); the window doubles at each spreading, so the spreadings cost
-  // O(n log n). The table is walked in insertion order and the chains keep the order of insertion, so this changes
-  // no result, only the speed.
+  // Measure work in key comparisons so a few long chains trigger a check early.
+  // Allow for the average bucket load before redistributing with HashKey2.
+  // Doubling the comparison budget limits repeated rebuilds. Only chains change,
+  // so iterators and the insertion order of equal keys are preserved.
+  static const size_t comparisonMargin = 8;
   unsigned long long mul;    // 0 (not spread), then a random odd multiplier
-  size_t wfind0, wcol0, window;    // nfind and ncol at the start of the current window, length of the window
+  size_t wfind0, wcol0, comparisonBudget;
   size_t bucket(const K & key) const
   {
     if (__builtin_expect(mul == 0, 1)) return key.hash() % nk;    // the usual case: not spread
@@ -196,7 +201,7 @@ public:
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
     z ^= z >> 31;
     mul = z | 1ULL;
-    window *= 2;    // the window doubles
+    comparisonBudget *= 2;
     for (size_t j=0;j<nk;++j) head[j]=endhash;
     for (size_t i=0;i<n;++i)    // in the order of insertion: the chains keep the same order of equal keys
       {
@@ -207,8 +212,8 @@ public:
   }
   
   HashTable(size_t nnx,size_t nnk)
-    :    n(0),nx(nnx),nk(nnk),ncol(0),nfind(0),
-	 head(new size_t[nk]),t(new nKV[nx]),mul(0),wfind0(0),wcol0(0),window(1024)
+    :    n(0),nx(nnx),nk(HashTableBuckets<K>::count(nnk)),ncol(0),nfind(0),
+	 head(new size_t[nk]),t(new nKV[nx])
   {  reset();}
   
   void reset() 
@@ -218,24 +223,29 @@ public:
     mul=0;
     wfind0=nfind;
     wcol0=ncol;
-    window=1024;
+    comparisonBudget = 1024 * comparisonMargin;
     for (size_t j=0;j<nk;++j) 
       head[j]=endhash;
   }
   
   nKV *  find(const K & key)
   { 
+    // Periodic matching inserts all keys first, then may have only successful lookups.
+    // Check the completed window before searching so a hit cannot bypass the check.
+    if (__builtin_expect(ncol - wcol0 >= comparisonBudget, 0))
+      {
+        // A full tetrahedral adjacency table holds about twelve faces per bucket.
+        // Looking up the oldest boundary faces can traverse a whole well-balanced chain.
+        const size_t limit = n / nk + comparisonMargin;
+        if (ncol - wcol0 > limit * (nfind - wfind0)) spread();
+        wfind0=nfind;
+        wcol0=ncol;
+      }
     nfind++;
     for (size_t k=head[bucket(key)];k!=endhash;k=t[k].next)
       {
 	++ncol;
 	if(key == t[k].k) return t+k;
-      }
-    if (__builtin_expect(nfind - wfind0 >= window, 0))    // end of a window: long chains (> 8 comparisons by search)
-      {
-        if (ncol - wcol0 > 8*(nfind - wfind0)) spread();
-        wfind0=nfind;
-        wcol0=ncol;
       }
     return nullptr;
   } 

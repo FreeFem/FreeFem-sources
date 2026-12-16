@@ -843,34 +843,100 @@ SECURESEARCH:
   return rett;
 }
 
+// The groups of equal edges (same two vertices) of the triangles: grp[3*k+e] is the group of the edge e of the triangle
+// k (the vertices (e+1)%3, (e+2)%3), numbered from 0, and, if bgrp is given, bgrp[i] is the group of the boundary edge i
+// (-1: its two vertices are the edge of no triangle). Returns the number of groups. Linear time and memory for any
+// numbering of the vertices (counting sort by the smallest vertex, then a mark by the other vertex): no hash table,
+// no chain by a function of the vertex numbers.
+static int EdgeGroups(const Mesh2 & Th, int *grp, int *bgrp)
+{
+	const int nv=Th.nv, ne=3*Th.nt, nbe = bgrp ? Th.nbe : 0;
+	int *first = new int[nv+1], *order = new int[ne], *mark = new int[nv];
+	int *va = new int[ne], *vb = new int[ne];    // the smallest and the largest vertex of each edge (itemadj)
+	for (int k=0,nk=0;k<Th.nt;++k)
+	  {
+	    const int i0=Th(k,0), i1=Th(k,1), i2=Th(k,2);
+	    const int e[3][2]={{i1,i2},{i2,i0},{i0,i1}};    // edge j: the vertices (j+1)%3, (j+2)%3 (nvadj)
+	    for (int j=0;j<3;++j,++nk)
+	      {
+	        va[nk]=Min(e[j][0],e[j][1]);
+	        vb[nk]=Max(e[j][0],e[j][1]);
+	      }
+	  }
+	for (int i=0;i<=nv;++i) first[i]=0;
+	for (int nk=0;nk<ne;++nk) first[va[nk]+1]++;
+	for (int i=0;i<nv;++i) first[i+1]+=first[i];
+	for (int nk=0;nk<ne;++nk) order[first[va[nk]]++]=nk;    // by smallest vertex, nk increasing
+	for (int i=nv;i>0;--i) first[i]=first[i-1];
+	first[0]=0;
+	// the boundary edges by smallest vertex
+	int *bfirst = 0, *border = 0, *bb = 0;
+	if (nbe)
+	  {
+	    bfirst = new int[nv+1];
+	    border = new int[nbe];
+	    bb = new int[nbe];    // the largest vertex
+	    for (int i=0;i<=nv;++i) bfirst[i]=0;
+	    for (int i=0;i<nbe;++i)
+	      {
+	        int i0=Th(Th.be(i)[0]), i1=Th(Th.be(i)[1]);
+	        bb[i]=Max(i0,i1);
+	        bfirst[Min(i0,i1)+1]++;
+	      }
+	    for (int i=0;i<nv;++i) bfirst[i+1]+=bfirst[i];
+	    for (int i=0;i<nbe;++i) border[bfirst[Min(Th(Th.be(i)[0]),Th(Th.be(i)[1]))]++]=i;
+	    for (int i=nv;i>0;--i) bfirst[i]=bfirst[i-1];
+	    bfirst[0]=0;
+	  }
+	for (int i=0;i<nv;++i) mark[i]=-1;
+	int ng=0;
+	for (int a=0;a<nv;++a)
+	  {
+	    for (int j=first[a];j<first[a+1];++j)
+	      {
+	        int b=vb[order[j]];
+	        if (mark[b]<0) mark[b]=ng++;
+	        grp[order[j]]=mark[b];
+	      }
+	    if (nbe)
+	      for (int j=bfirst[a];j<bfirst[a+1];++j) bgrp[border[j]]=mark[bb[border[j]]];
+	    for (int j=first[a];j<first[a+1];++j) mark[vb[order[j]]]=-1;
+	  }
+	delete [] bb;
+	delete [] border;
+	delete [] bfirst;
+	delete [] vb;
+	delete [] va;
+	delete [] mark;
+	delete [] order;
+	delete [] first;
+	return ng;
+}
+
+// beofelement from the groups of EdgeGroups: the last boundary edge of the group of each edge of triangle
+static void BoundaryEdgeOfGroups(int ne, int nbe, int ng, const int *grp, const int *bgrp, int *beofelement)
+{
+	int *lastb = new int[ng];
+	for (int g=0;g<ng;++g) lastb[g]=-1;
+	for (int ib=0;ib<nbe;++ib)
+	  if (bgrp[ib]>=0) lastb[bgrp[ib]]=ib;
+	for (int n=0;n<ne;++n) beofelement[n]=lastb[grp[n]];
+	delete [] lastb;
+}
+
 void Mesh2::BuildBoundaryEdgeOfElement()
 {
 	// beofelement[3*k+e] : the boundary edge with the two vertices of the edge e of the triangle k (or -1), seen
 	// from the two triangles of an internal boundary edge; the last one if an edge is given several times
-	// (a search by vertices)
 	delete [] beofelement;
 	beofelement = new int[3*nt];
 	for (int i=0;i<3*nt;i++) beofelement[i]=-1;
 	if (nt==0 || nbe==0) return;
-	// triangle edges chained by the sum of their two vertices
-	int *head = new int[2*nv], *link = new int[3*nt];
-	for (int i=0;i<2*nv;i++) head[i]=-1;
-	for (int k=0,n=0;k<nt;k++)
-	  for (int j=0;j<3;j++,n++)
-	    {
-	      int c = (*this)(k,(j+1)%3) + (*this)(k,(j+2)%3);
-	      link[n]=head[c];
-	      head[c]=n;
-	    }
-	for (int ib=0;ib<nbe;ib++)
-	  {
-	    int i0=(*this)(be(ib)[0]), i1=(*this)(be(ib)[1]), im=Min(i0,i1);
-	    for (int n=head[i0+i1]; n>=0; n=link[n])
-	      if (im==Min((*this)(n/3,(n%3+1)%3),(*this)(n/3,(n%3+2)%3)))
-	        beofelement[n]=ib;
-	  }
-	delete [] link;
-	delete [] head;
+	int *grp = new int[3*nt], *bgrp = new int[nbe];
+	int ng = EdgeGroups(*this,grp,bgrp);
+	BoundaryEdgeOfGroups(3*nt,nbe,ng,grp,bgrp,beofelement);
+	delete [] bgrp;
+	delete [] grp;
 }
 
 // The messages of the construction of a 2D mesh, with
@@ -902,42 +968,15 @@ void Mesh2::BuildAdj()
 	if (TheAdjacencesLink!=0) return;    // already built
 	// adjacency of the triangles: the generic construction (GenericMesh::BuildAdj without the boundary edges: with
 	// them, it changes the orientation of the boundary edges and stops if a boundary edge is in no triangle), with the
-	// same processing of the edges in the same order, but the equal edges are found by a linear grouping (counting
-	// sort by the smallest vertex, then a mark by the other vertex) instead of a hash table: linear time and memory
-	// for any numbering, same TheAdjacencesLink
+	// same processing of the edges in the same order, but the equal edges are found by a linear grouping (EdgeGroups)
+	// instead of a hash table: linear time and memory for any numbering, same TheAdjacencesLink
+	int *grp = 0, *bgrp = 0, ng = 0;    // the groups of equal edges: triangles, boundary edges
 	{
 	  const int ne = 3*nt;
 	  TheAdjacencesLink = new int[ne];
-	  int *first = new int[nv+1], *order = new int[ne], *grp = new int[ne], *mark = new int[nv];
-	  int *va = new int[ne], *vb = new int[ne];    // the smallest and the largest vertex of each edge (itemadj)
-	  for (int k=0,nk=0;k<nt;++k)
-	    {
-	      const int i0=(*this)(k,0), i1=(*this)(k,1), i2=(*this)(k,2);
-	      const int e[3][2]={{i1,i2},{i2,i0},{i0,i1}};    // edge j: the vertices (j+1)%3, (j+2)%3 (nvadj)
-	      for (int j=0;j<3;++j,++nk)
-	        {
-	          va[nk]=Min(e[j][0],e[j][1]);
-	          vb[nk]=Max(e[j][0],e[j][1]);
-	        }
-	    }
-	  for (int i=0;i<=nv;++i) first[i]=0;
-	  for (int nk=0;nk<ne;++nk) first[va[nk]+1]++;
-	  for (int i=0;i<nv;++i) first[i+1]+=first[i];
-	  for (int nk=0;nk<ne;++nk) order[first[va[nk]]++]=nk;    // by smallest vertex, nk increasing
-	  for (int i=nv;i>0;--i) first[i]=first[i-1];
-	  first[0]=0;
-	  for (int i=0;i<nv;++i) mark[i]=-1;
-	  int ng=0;
-	  for (int a=0;a<nv;++a)
-	    {
-	      for (int j=first[a];j<first[a+1];++j)
-	        {
-	          int b=vb[order[j]];
-	          if (mark[b]<0) mark[b]=ng++;
-	          grp[order[j]]=mark[b];
-	        }
-	      for (int j=first[a];j<first[a+1];++j) mark[vb[order[j]]]=-1;
-	    }
+	  grp = new int[ne];
+	  bgrp = new int[nbe];
+	  ng = EdgeGroups(*this,grp,bgrp);
 	  // the loop of GenericMesh::BuildAdj, the state of a group being the value p->v of the hash table
 	  int *state = new int[ng];
 	  bool *present = new bool[ng];
@@ -983,45 +1022,34 @@ void Mesh2::BuildAdj()
 	        }
 	      if (verbosity) cerr << "  --- Warning no manifold obj nb:" << nbordnomanifold << " adj " << nadjnomanifold << " of  dim =2" << endl;
 	    }
-	  delete [] vb;
-	  delete [] va;
 	  delete [] present;
 	  delete [] state;
-	  delete [] mark;
-	  delete [] grp;
-	  delete [] order;
-	  delete [] first;
 	}
 	delete [] BoundaryElementHeadLink;
 	BoundaryElementHeadLink = new int[nbe];
-	// triangle and edge of each boundary edge (this loop must not change: reproducible results).  The edges
-	// of the triangles are chained by the sum of their two vertices, the last one first; a boundary edge
-	// (i0,i1) takes the first edge of this list which goes from i0 to i1 (triangle on the left of the boundary
-	// edge), otherwise the last edge of the list with these two vertices (smallest 3*k+e), and -1 if the
-	// edge is in no triangle (tolerated, with a message).
-	int *head = new int[2*nv], *link = new int[3*nt];
-	for (int i=0;i<2*nv;i++) head[i]=-1;
-	for (int k=0,n=0;k<nt;k++)
-	  for (int j=0;j<3;j++,n++)
-	    {
-	      int c = (*this)(k,(j+1)%3) + (*this)(k,(j+2)%3);
-	      link[n]=head[c];
-	      head[c]=n;
-	    }
+	// triangle and edge of each boundary edge (reproducible results: the order of this search is fixed). The equal
+	// edges of the triangles (one group of EdgeGroups) are chained, the last one first; a boundary edge (i0,i1)
+	// takes the first edge of the list of its group which goes from i0 to i1 (triangle on the left of the boundary
+	// edge), otherwise the last edge of the list (smallest 3*k+e), and -1 if the edge is in no triangle (tolerated,
+	// with a message). Linear for any numbering of the vertices.
+	const int ne = 3*nt;
+	int *head = new int[ng], *link = new int[ne];
+	for (int g=0;g<ng;g++) head[g]=-1;
+	for (int n=0;n<ne;n++)
+	  {
+	    link[n]=head[grp[n]];
+	    head[grp[n]]=n;
+	  }
 	int nbbadsensedge=0;
 	for (int i=0;i<nbe;i++)
 	  {
-	    int i0=(*this)(be(i)[0]), i1=(*this)(be(i)[1]), im=Min(i0,i1);
+	    int i0=(*this)(be(i)[0]), i1=(*this)(be(i)[1]);
 	    BoundaryElementHeadLink[i]=-1;
 	    int badsens=1;
-	    for (int n=head[i0+i1]; n>=0; n=link[n])
+	    for (int n = bgrp[i]>=0 ? head[bgrp[i]] : -1; n>=0; n=link[n])
 	      {
-	        int jj0=(*this)(n/3,(n%3+1)%3), jj1=(*this)(n/3,(n%3+2)%3);
-	        if (im==Min(jj0,jj1))    // same edge
-	          {
-	            BoundaryElementHeadLink[i]=n;
-	            if (i0==jj0) {badsens=0;break;}    // the good side of the edge
-	          }
+	        BoundaryElementHeadLink[i]=n;
+	        if (i0==(*this)(n/3,(n%3+1)%3)) {badsens=0;break;}    // the good side of the edge
 	      }
 	    if (BoundaryElementHeadLink[i]<0 && verbosity)
 	      cout << "   Warning: the boundary edge " << i << " is not in the mesh " << i0 << " " << i1 << endl;
@@ -1029,7 +1057,13 @@ void Mesh2::BuildAdj()
 	  }
 	delete [] link;
 	delete [] head;
-	BuildBoundaryEdgeOfElement();
+	// the boundary edge of each edge of triangle (as BuildBoundaryEdgeOfElement, with the groups already built)
+	delete [] beofelement;
+	beofelement = new int[ne];
+	for (int i=0;i<ne;i++) beofelement[i]=-1;
+	if (nt && nbe) BoundaryEdgeOfGroups(ne,nbe,ng,grp,bgrp,beofelement);
+	delete [] bgrp;
+	delete [] grp;
 }
 
 Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdge2 *bb)
@@ -1048,31 +1082,22 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	// (with a message)
 	if (nbe == 0 && nt > 0)
 	  {
-	    int *head = new int[2*nv], *link = new int[3*nt];
-	    for (int i=0;i<2*nv;i++) head[i]=-1;
-	    for (int k=0,n=0;k<nt;k++)
-	      for (int j=0;j<3;j++,n++)
-	        {
-	          int c = (*this)(k,(j+1)%3) + (*this)(k,(j+2)%3);
-	          link[n]=head[c];
-	          head[c]=n;
-	        }
+	    int *grp = new int[3*nt];
+	    int ng = EdgeGroups(*this,grp,0);
+	    int *count = new int[ng];    // number of triangles of each edge
+	    for (int g=0;g<ng;g++) count[g]=0;
+	    for (int n=0;n<3*nt;n++) count[grp[n]]++;
 	    for (int step=0;step<2;step++)
 	      {
 	        nbe=0;
 	        for (int k=0;k<nt;k++)
 	          for (int j=0;j<3;j++)
-	            {
-	              int j0=(*this)(k,(j+1)%3), j1=(*this)(k,(j+2)%3), kk=0, im=Min(j0,j1);
-	              for (int n=head[j0+j1]; n>=0; n=link[n])
-	                if (im==Min((*this)(n/3,(n%3+1)%3),(*this)(n/3,(n%3+2)%3))) kk++;    // same edge
-	              if (kk==1)
-	                {
-	                  int iv[2]={j0,j1};
-	                  if (step) borderelements[nbe].set(vertices,iv,1);
-	                  nbe++;
-	                }
-	            }
+	            if (count[grp[3*k+j]]==1)
+	              {
+	                int iv[2]={(*this)(k,(j+1)%3),(*this)(k,(j+2)%3)};
+	                if (step) borderelements[nbe].set(vertices,iv,1);
+	                nbe++;
+	              }
 	        if (step==0)
 	          {
 	            if (verbosity) cout << " we build " << nbe << " boundary edges" << endl;
@@ -1080,8 +1105,8 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	            borderelements = new BoundaryEdge2[nbe];
 	          }
 	      }
-	    delete [] link;
-	    delete [] head;
+	    delete [] count;
+	    delete [] grp;
 	  }
 
 	mes=0.;
@@ -1103,7 +1128,6 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	  QuietGeneric quiet;
 	  Buildbnormalv();
 	  BuildjElementConteningVertex();
-	  BuildBoundaryEdgeOfElement();
 	  // no GTree: Mesh2::Find has its own search structure (FindData, built at the first search); the generic
 	  // Find builds the GTree when it needs it
 	}

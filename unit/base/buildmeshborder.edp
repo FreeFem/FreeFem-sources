@@ -6,3 +6,12 @@ cout << functionDEFINITION << "buildmeshborder" << endl;
 border c(t = 0, 2*pi) { x = cos(t); y = sin(t); label = 1; }
 mesh Th = buildmeshborder(c(10));
 test(Th.nv == 10 && Th.nt == 0 && Th.nbe == 10);
+
+// a straight line: aligned vertices give the border mesh (no triangle), not an error of the Delaunay kernel
+border line(t = 0, 1) { x = t; y = 0; label = 2; }
+for (int j = 0; j < 10; j++) {
+  mesh Bl = buildmeshborder(line(8));
+  test(Bl.nv == 9 && Bl.nt == 0 && Bl.nbe == 8);
+}
+mesh B2 = buildmeshborder(line(1));    // 2 vertices
+test(B2.nv == 2 && B2.nt == 0 && B2.nbe == 1);

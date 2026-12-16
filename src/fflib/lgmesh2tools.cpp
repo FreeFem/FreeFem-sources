@@ -858,8 +858,13 @@ class SetMesh2d : public OneOperator {
 // The triangles of M are the constrained Delaunay
 // triangulation of its vertices and of its boundary edges (kernel generator mshptg8_, no internal vertex);
 // the region of a triangle is its subdomain number
-static void BuildEmptyTriangles(RawMesh2 &M, bool removeoutside) {
+// (alignedok: vertices all on a line, or less than 3 vertices, give a mesh without triangle instead of an error)
+static void BuildEmptyTriangles(RawMesh2 &M, bool removeoutside, bool alignedok = false) {
   long nv = M.v.size( ), nba = M.b.size( );
+  if (alignedok && nv < 3) {
+    M.t.clear( );
+    return;
+  }
   long *sd = new long[2];
   sd[0] = -1;
   sd[1] = 0;
@@ -908,6 +913,10 @@ static void BuildEmptyTriangles(RawMesh2 &M, bool removeoutside) {
   delete[] cr;
   delete[] h;
   delete[] sd;
+  if (err == 3 && alignedok) {    // error 3 of mshptg8_: all the points are aligned
+    M.t.clear( );
+    return;
+  }
   if (err) {
     cerr << " Sorry Error build delaunay triangle   error = " << err << endl;
     throw(ErrorExec("Error mshptg8_", 1));
@@ -1916,7 +1925,7 @@ const Mesh2 *bamg2mesh2(const bamg::Geometry &Gh) {
     M.b[ie].v[1] = i1;
     M.b[ie].lab = e.ref;
   }
-  BuildEmptyTriangles(M, true);
+  BuildEmptyTriangles(M, true, true);    // the border of a straight line is a valid mesh without triangle
   return BuildMesh2(M);
 }
 

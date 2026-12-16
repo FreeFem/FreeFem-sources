@@ -1930,7 +1930,7 @@ DataFENodeDF GenericMesh<T,B,V>::BuildDFNumbering(int ndfon[NbTypeItemElement],i
 	    for(int i=0;i<m;i++)
 	      {
 		Key ki=keys[i],kio=ki;
-		typename HashTable<Key,Key>::iterator pe= equi.find(ki);
+		typename HashTable<Key,Key>::iterator pe= equi.n ? equi.find(ki) : nullptr;
 		  if(pe) {   ki= pe->v;  }
 		typename HashTable<Key,int>::iterator pk= h.find(ki);
 		if(!pk)
