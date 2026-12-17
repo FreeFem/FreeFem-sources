@@ -68,8 +68,14 @@ All notable changes to this project will be documented in this file.
 - `buildmeshborder`: each boundary edge goes from the first to the second vertex of its edge of the border (both were the
   first vertex: edges of length 0), no triangulation (a straight line or an open border is accepted), no leak
 - 2D boundary edges in no triangle (`buildmeshborder`, or an edge glued to a mesh without touching its triangles):
-  `int1d` (value, linear and bilinear forms) stops with an error instead of a crash or a wrong value; `movemesh`,
-  `change(flabel=)` and `gluemesh` use the edge and its vertices themselves
+  `int1d` (value, linear and bilinear forms), `on()`, `change(flabel=)` and the normal `Th.be(k).N` stop with an error
+  instead of a crash or a wrong value; `movemesh` and `gluemesh` use the edge and its vertices themselves
+- `readmesh` (read by bamg): a vertex in no triangle stops with an error instead of a crash; a boundary edge in no
+  triangle is removed with a warning (it was removed silently); `mesh Th("file.msh")` keeps both
+- 2D point location outside a mesh whose boundary edges were partly removed (`gluemesh(..., labtodel=)`): no assertion
+  failure near a vertex without other boundary edge, the search stops at that vertex
+- `try`/`catch` restores the current point (`x`, `y`, label ...) when it catches an error thrown in the middle of an
+  integral or an assembly
 - 2D: label of the edge (not the region) in the linear form `intalledges` (B2); `interpolate` from a 2D fespace to a
   curve or surface out of the plane z=0 (B7); `vtkload*(…, fields=)` on binary files (B38); `gmshload*` on MSH 4
   files ends with a message (B54); `plot`: `aspectratio=` in file outputs (B73), `varrow=` no longer changes the

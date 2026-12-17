@@ -123,6 +123,14 @@ namespace bamg {
     Int4 nbedges = edge4->nb( );    // the total number of edges
     delete edge4;
     edge4 = nullptr;
+    {    // the given edges which are the edge of no triangle are not kept: say it (they were dropped silently)
+      Int4 nalone = 0;
+      for (i = 0; i < nbeold && i < nbt * 3; i++)    // st has 3 nbt entries
+        if (st[i] == -1) nalone++;
+      if (nalone && verbosity > 0)
+        cout << "  Warning: " << nalone << " given boundary edge(s) in no triangle, removed (e.g. readmesh of a .msh file)"
+             << endl;
+    }
 
     if (verbosity > 5) {
       if (name) cout << "    On Mesh " << name << endl;

@@ -838,15 +838,8 @@ AnyType SetMesh2d_Op::operator( )(Stack stack) const {
       i2 = rv(i2);
     }
     int l1 = ChangeLab2(mape, Th.be(i).lab);
-    if (flab && k < 0) {    // an edge in no triangle: the middle of the edge, with its label and normal, no triangle
-      const BoundaryEdge2 &be(Th.be(i));
-      R2 A(be[0]), B(be[1]), E(B - A);
-      double le = sqrt((E, E));
-      mp->set(0.5 * (A.x + B.x), 0.5 * (A.y + B.y));
-      mp->label = l1;
-      if (le > 0) mp->N = R3(E.y / le, -E.x / le, 0.);
-      l1 = GetAny< long >((*flab)(stack));
-    } else
+    if (flab && k < 0)    // flabel is evaluated on the triangle of the edge (lenEdge, hTriangle, FE functions ...)
+      ExecError("change: flabel= needs the triangle of each boundary edge: a boundary edge is in no triangle (e.g. buildmeshborder, or an edge not glued to the triangles)");
     if (flab) {
       const Triangle2 &K(Th[k]);
       R2 E = K.Edge(ke);
@@ -1115,6 +1108,10 @@ static Mesh2 *GluMesh2(list< Mesh2 const * > const &lth, long labtodel = -1, dou
     cout << "     Nb of glue point         " << nbvx - nbv;
     cout << "     Nb of glue Boundary edge " << nebx - neb;    // no end of line
   }
+  if (neb == 0) {    // all the edges removed (labtodel): the mesh frees only arrays of positive size
+    delete [] b;
+    b = nullptr;
+  }
   return new Mesh2(nbv, nbt, neb, v, t, b);
 }
 
@@ -1295,7 +1292,13 @@ pmesh2 *initMesh2d(pmesh2 *const &p, string *const &s) {
 // (bamg builds the boundary edges again from the triangles).
 pmesh2 ReadMesh2(string *const &s) {
   ::bamg::Triangles *bTh = new ::bamg::Triangles(s->c_str( ));
-  const Mesh2 *m = bamg2mesh2(bTh, false);    // no renumbering
+  const Mesh2 *m = nullptr;
+  try {
+    m = bamg2mesh2(bTh, false);    // no renumbering
+  } catch (...) {    // e.g. a vertex in no triangle
+    delete bTh;
+    throw;
+  }
   delete bTh;
   return m;
 }

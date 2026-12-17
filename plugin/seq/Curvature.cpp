@@ -209,7 +209,8 @@ KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &
     }
   }
 
-  double epsTh = sqrt(Th.mes / Th.nt) * 1e-6;    // bofbof
+  // bofbof; without triangle (e.g. buildmeshborder), the mean length of the boundary edges (was 0/0)
+  double epsTh = (Th.nt ? sqrt(Th.mes / Th.nt) : (Th.nbe ? Th.mesb / Th.nbe : 1.)) * 1e-6;
 
   for (int i = 0; i < Th.nv; ++i) {
     if (cn[i] == 3) {

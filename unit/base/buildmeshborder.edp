@@ -74,8 +74,13 @@ test(abs(Ad.be(Ad.nbe - 1).length - 1) < 1e-12);
 caught = false;
 try { real l = int1d(Ad, 11)(1.); } catch (...) { caught = true; }
 test(caught);
-mesh Ud = change(Ad, flabel = x > 1 ? 20 : label);
-test(Ud.be(Ud.nbe - 1).label == 20 && Ud.be(0).label == Ad.be(0).label);
+// change(flabel=) needs the triangle of each boundary edge (lenEdge, FE functions ...): error
+caught = false;
+try { mesh Ud = change(Ad, flabel = x > 1 ? 20 : label); } catch (...) { caught = true; }
+test(caught);
+caught = false;
+try { mesh Ub = change(B1, flabel = lenEdge < 1 ? 1 : 2); } catch (...) { caught = true; }
+test(caught);
 // movemesh: the vertices in no triangle move too
 mesh M1 = movemesh(B1, [x, y]);
 test(abs(M1.be(0).length - 1) < 1e-12 && abs(M1(1).x - 1) < 1e-12);
@@ -108,5 +113,56 @@ Vd ud = x + y;
 mesh Mf = movemesh(Ad, [x + ud, y]);
 int ivd = Ad.nv - 1;    // a vertex in no triangle
 test(Mf.nv == Ad.nv && abs(Mf(ivd).x - (Ad(ivd).x + ud(Ad(ivd).x, Ad(ivd).y))) < 1e-12);
-mesh Uf = change(Ad, flabel = ud > 2 ? 30 : label);
-test(Uf.nbe == Ad.nbe);
+// point location when every boundary edge is in no triangle: outside the triangles, no crash
+{
+  int[int] lab1 = [1, 1, 1, 1];
+  mesh Q1 = square(1, 1, label = lab1);
+  mesh Tg = gluemesh([Q1, Td], labtodel = 1);
+  test(chi(Tg)(2., .5) == 0 && chi(Tg)(.5, .5) == 1);
+}
+// an error caught inside a function integrated by int2d: the current point is restored
+{
+  varf vo(u, v) = int2d(Ad)(u*v) + on(1, 11, u = 1);    // a valid edge, then the edge in no triangle
+  func real fi() { try { real s = int1d(Ad)(1.); } catch (...) { ; } return x; }
+  func real fo() { try { real[int] z = vo(0, Vd); } catch (...) { ; } return x; }
+  real ai = int2d(Sq, qft = qf1pT)(fi()), ao = int2d(Sq, qft = qf1pT)(fo());
+  test(abs(ai - int2d(Sq)(x)) < 1e-12 && abs(ao - int2d(Sq)(x)) < 1e-12);
+}
+// raxicurvature without triangle: same as with an unrelated square
+{
+  border bd(t = 0, 1) { x = t; y = t; label = 10; }
+  mesh Bd = buildmeshborder(bd(1)), Qd = square(1, 1, [3 + x, y]);
+  mesh BQ = Bd + Qd;
+  real[int] c = raxicurvature(Bd, 10), d = raxicurvature(BQ, 10);
+  test(abs(c[0] - d[0]) < 1e-12);
+}
+// gluemesh removing all the edges
+{
+  mesh Tn = gluemesh([B1], labtodel = B1.be(0).label, eps = 1e-6);
+  test(Tn.nbe == 0 && Tn.nv == B1.nv && Tn.nt == 0);
+}
+// point location outside a mesh whose boundary edges were partly removed: no assertion near a corner
+{
+  mesh Tl = gluemesh([square(2, 2)], labtodel = 1);
+  fespace Wl(Tl, P1);
+  Wl wl = x + 2*y;
+  test(chi(Tl)(0.3, -1.) == 0 && abs(wl(0.75, -0.3) - 0.75) < 1e-12);
+}
+// the normal of a boundary edge in no triangle: error
+caught = false;
+try { real nx = B1.be(0).N.x; } catch (...) { caught = true; }
+test(caught);
+// readmesh of a .msh file with an isolated vertex: error (was a crash); with an edge in no triangle: removed, warning
+{
+  { ofstream f("buildmeshborder_iso.msh");
+    f << "5 2 5\n0 0 1\n1 0 1\n1 1 1\n0 1 1\n2 0 11\n1 2 3 0\n1 3 4 0\n1 2 1\n2 3 1\n3 4 1\n4 1 1\n2 4 11\n"; }
+  caught = false;
+  try { mesh Ri = readmesh("buildmeshborder_iso.msh"); } catch (...) { caught = true; }
+  test(caught);
+  { ofstream f("buildmeshborder_diag.msh");
+    f << "4 2 5\n0 0 1\n1 0 1\n1 1 1\n0 1 1\n1 2 3 0\n1 3 4 0\n1 2 1\n2 3 1\n3 4 1\n4 1 1\n2 4 11\n"; }
+  mesh Rd = readmesh("buildmeshborder_diag.msh");
+  test(Rd.nt == 2 && Rd.nbe == 4);
+  mesh Rn("buildmeshborder_iso.msh");    // the native reader keeps the vertex
+  test(Rn.nv == 5 && Rn.nt == 2);
+}

@@ -133,7 +133,8 @@ const Mesh2 *bamg2mesh2(bamg::Triangles *tTh, bool renumbering) {
     bamg::Triangle *tbegin = v.t;
     int vv = iv;
     int i = v.vint;
-    throwassert(tbegin && (i >= 0) && (i < 3));
+    if (!tbegin || i < 0 || i >= 3)    // a vertex in no triangle (e.g. readmesh of a .msh file with an isolated vertex)
+      ExecError("bamg2mesh2: a vertex is in no triangle (e.g. an isolated vertex in the file of readmesh); use mesh Th(\"file.msh\") to keep it");
     // turn around the vertex v
     TriangleAdjacent ta(tbegin, bamg::EdgesVertexTriangle[i][0]);    // previous edge
     int k = 0;

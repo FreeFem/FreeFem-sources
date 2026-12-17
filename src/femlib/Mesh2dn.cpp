@@ -784,13 +784,18 @@ RESTART:
         break;
       }
     }
-    ffassert(ok);
+    if (!ok) {    // no other boundary edge in a triangle at the vertex (e.g. edges removed by gluemesh): stop at the vertex
+      Phat = PPhat;
+      rett = tt;
+      if (outside) goto SECURESEARCH;
+      return tt;
+    }
   }
 SECURESEARCH:
 
   static long count = 0;
-  if (securesearch++ == 0) {
-    fd.BuildBoundary();
+  if (securesearch++ == 0) fd.BuildBoundary();
+  if (securesearch == 1 && fd.lp.N() > 0) {    // no boundary edge in a triangle (all in no triangle): no boundary search
     R l[3];
     int loutside;
     int itt = fd.FindBoundary(P, l, loutside);
