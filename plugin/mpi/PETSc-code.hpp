@@ -560,6 +560,70 @@ namespace PETSc {
       distributedError(comm, "A = varf(Udh, Udh): the Mat was built for another fespace (local size differs); use Mat A(Udh)");
     return st;
   }
+
+  // nearnullspace=, deflation=, vectors= : chaque element doit avoir la taille locale de
+  // la Mat (sinon distributedVec lit hors bornes, ex. Rb calcule avant un redistribute).
+  // requireSet : un element jamais affecte est une erreur (faux pour vectors= de SLEPc,
+  // ou le tableau peut n'etre qu'une sortie). Collectif sur le communicateur de la Mat.
+  template<class K>
+  void checkFEArrayLocalSize(const FEbaseArrayKn<K>* arr, PetscInt ndof, MPI_Comm comm,
+                             const char* what, bool requireSet = true) {
+    int st = 0;
+    for (int i = 0; arr && i < arr->N && !st; ++i) {
+      const KN<K>* v = arr->get(i);
+      if (!v) st = requireSet ? 1 : 0;
+      else if (v->n != ndof) st = 2;
+    }
+    st = agreeOnStatus(st, &comm);
+    if (st) {
+      std::string msg = std::string(what) + (st == 1
+        ? ": an element of the FE array was never assigned"
+        : ": the FE array does not have the local size of the Mat (recompute it after distribute/redistribute)");
+      distributedError(&comm, msg.c_str());
+    }
+  }
+
+  // near null space a partir d'un tableau de fonctions EF (corps repris de set(), lignes 3203-3238)
+  template<class Type>
+  void setNearNullSpaceFE(Type* ptA, FEbaseArrayKn< upscaled_type<PetscScalar> >* ptNS) {
+    const int dim = ptNS ? ptNS->N : 0;
+    if (!dim || !ptA->_petsc) return;
+    checkFEArrayLocalSize(ptNS, ptA->_A->getDof(), PetscObjectComm((PetscObject)ptA->_petsc), "nearnullspace");
+    Vec v;
+    MatCreateVecs(ptA->_petsc, &v, NULL);
+    Vec* ns;
+    VecDuplicateVecs(v, dim, &ns);
+    VecDestroy(&v);
+    for (unsigned short i = 0; i < dim; ++i) {
+      PetscScalar* x;
+      VecGetArray(ns[i], &x);
+      upscaled_type<PetscScalar>* get = *ptNS->get(i);
+      PetscScalar* base = reinterpret_cast<PetscScalar*>(get);
+      if(!std::is_same<upscaled_type<PetscReal>, PetscReal>::value) {
+          for(int j = 0; j < ptNS->get(i)->n; ++j)
+              base[j] = get[j];
+      }
+      HPDDM::Subdomain< PetscScalar >::template distributedVec< 0 >(
+        ptA->_num, ptA->_first, ptA->_last, base,
+        x, static_cast<PetscInt>(ptNS->get(i)->n));
+      VecRestoreArray(ns[i], &x);
+    }
+    PetscScalar* dots = new PetscScalar[dim - 1];
+    for (unsigned short i = 0; i < dim; ++i) {
+      if (i > 0) {
+        VecMDot(ns[i], i, ns, dots);
+        for (int j = 0; j < i; ++j) dots[j] *= -1.0;
+        VecMAXPY(ns[i], i, dots, ns);
+      }
+      VecNormalize(ns[i], NULL);
+    }
+    delete[] dots;
+    MatNullSpace sp;
+    MatNullSpaceCreate(PetscObjectComm((PetscObject)ptA->_petsc), PETSC_FALSE, dim, ns, &sp);
+    MatSetNearNullSpace(ptA->_petsc, sp);
+    MatNullSpaceDestroy(&sp);
+    VecDestroyVecs(dim, &ns);
+  }
   
   inline std::string settingsLostOnRebuild(const Dmat& B) {
     std::string lost;
@@ -3197,45 +3261,9 @@ namespace PETSc {
             nargs[8] ? GetAny< KNM< upscaled_type<PetscScalar> >* >((*nargs[8])(stack)) : nullptr;
           KNM< upscaled_type<PetscScalar> >* ptPETScTNS =
             nargs[21] ? GetAny< KNM< upscaled_type<PetscScalar> >* >((*nargs[21])(stack)) : nullptr;
-          int dim = ptNS ? ptNS->N : 0;
           int dimPETSc = ptPETScNS ? ptPETScNS->M( ) : 0;
           int dimPETScT = ptPETScTNS ? ptPETScTNS->N( ) : 0;
-          if (dim) {
-            Vec v;
-            MatCreateVecs(ptA->_petsc, &v, NULL);
-            Vec* ns;
-            VecDuplicateVecs(v, dim, &ns);
-            VecDestroy(&v);
-            for (unsigned short i = 0; i < dim; ++i) {
-              PetscScalar* x;
-              VecGetArray(ns[i], &x);
-              upscaled_type<PetscScalar>* get = *ptNS->get(i);
-              PetscScalar* base = reinterpret_cast<PetscScalar*>(get);
-              if(!std::is_same<upscaled_type<PetscReal>, PetscReal>::value) {
-                  for(int j = 0; j < ptNS->get(i)->n; ++j)
-                      base[j] = get[j];
-              }
-              HPDDM::Subdomain< PetscScalar >::template distributedVec< 0 >(
-                ptA->_num, ptA->_first, ptA->_last, base,
-                x, static_cast<PetscInt>(ptNS->get(i)->n));
-              VecRestoreArray(ns[i], &x);
-            }
-            PetscScalar* dots = new PetscScalar[dim - 1];
-            for (unsigned short i = 0; i < dim; ++i) {
-              if (i > 0) {
-                VecMDot(ns[i], i, ns, dots);
-                for (int j = 0; j < i; ++j) dots[j] *= -1.0;
-                VecMAXPY(ns[i], i, dots, ns);
-              }
-              VecNormalize(ns[i], NULL);
-            }
-            delete[] dots;
-            MatNullSpace sp;
-            MatNullSpaceCreate(PetscObjectComm((PetscObject)ptA->_petsc), PETSC_FALSE, dim, ns, &sp);
-            MatSetNearNullSpace(ptA->_petsc, sp);
-            MatNullSpaceDestroy(&sp);
-            VecDestroyVecs(dim, &ns);
-          }
+          setNearNullSpaceFE(ptA, ptNS);
           if (dimPETSc) {
             Vec v;
             MatCreateVecs(ptA->_petsc, &v, NULL);
@@ -3325,6 +3353,7 @@ namespace PETSc {
               if(nargs[20]) {
                   Mat Z;
                   FEbaseArrayKn<upscaled_type<PetscScalar>>* deflation = GetAny<FEbaseArrayKn<upscaled_type<PetscScalar>>*>((*nargs[20])(stack));
+                  checkFEArrayLocalSize(deflation, ptA->_A->getDof(), PetscObjectComm((PetscObject)ptA->_petsc), "deflation");
                   MatCreateSeqDense(PETSC_COMM_SELF, ptA->_A->getDof(), deflation->N, NULL, &Z);
                   PetscScalar* data;
                   MatDenseGetArrayWrite(Z, &data);
@@ -3332,6 +3361,7 @@ namespace PETSc {
                     std::copy_n(&(*deflation->get(i))[0], deflation->get(0)->n, data + i * deflation->get(0)->n);
                   MatDenseRestoreArrayWrite(Z, &data);
                   PCHPDDMSetDeflationMat(pc, is, Z);
+                  PCSetFromOptions(pc);
                   MatDestroy(&Z);
               }
               else if(A) {
@@ -6013,6 +6043,15 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
     if (direct) KSPSetInitialGuessNonzero(M._ksp, PETSC_FALSE);
   }
 
+  // nearnullspace= de solve/problem : reel seulement
+  inline FEbaseArrayKn<double>* problemNearNullSpace(const DistSolveArgs<double>& a) {
+    return a.params->nearnullspace;
+  }
+  inline FEbaseArrayKn<Complex>* problemNearNullSpace(const DistSolveArgs<Complex>& a) {
+    if (a.params->nearnullspace) warnOnce(a.comm, "nearnullspace ignored for a complex problem");
+    return nullptr;
+  }
+
   // solve/problem on a distributed fespace : Dmat du Problem (cree au premier appel),
   // matrice locale du coeur -> Mat PETSc, puis resolution par InvPETSc (A^-1 * b)
   template<class R, typename std::enable_if< std::is_same<R, upscaled_type<PetscScalar>>::value >::type* = nullptr>
@@ -6020,9 +6059,13 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
     ScopedSparams scope(a.ds->sparams);
     Dmat* M = static_cast<Dmat*>(*a.handle);
     if (!M) {
+      // -mat_block_size (sparams ou ligne de commande, avec le prefixe de prefix=) : fixe a la creation de la Mat
+      PetscInt bs = 1;
+      const char* prefix = a.params->prefix.empty() ? nullptr : a.params->prefix.c_str();
+      PetscOptionsGetInt(NULL, prefix, "-mat_block_size", &bs, NULL);
       M = new Dmat;
       buildShellFromData(*M, a.dofIntersectionDof, a.Ddof, a.comm, a.X->n, a.ds->sym,
-                         static_cast<MPI_Comm*>(a.ds->commworld));
+                         static_cast<MPI_Comm*>(a.ds->commworld), bs);
       *a.handle = M;
     }
     if (a.A) {
@@ -6031,6 +6074,7 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
       configureProblemKSP(*M, a);
       changeOperatorSimple(M, &mc);
       assembleWithoutOverlapData(*M, a.overlap, a.A);
+      setNearNullSpaceFE(M, problemNearNullSpace(a));
       if (M->_A) M->_A->setMatrix(nullptr);   // la matrice HPDDM enveloppe les tableaux de a.A
     }
     InvPETSc< pwr<Dmat>, KN<R>*, PetscScalar, 'N' > inv(pwr<Dmat>(nullptr, M, -1L), a.B);

@@ -2082,6 +2082,47 @@ inline FEbase<K, v_dfesL> ** MakePtrFE3_2(FEbase<K, v_dfesL> ** const & p, pdfes
     return p;
 }
 
+// ---- Tableaux de fonctions EF distribuees : Udh[int] u(n);  Udh [u,v][n]; ----
+template<class K, class Mesh>
+inline FEbaseArray<K, v_dfes<Mesh>>** MakePtrFEArrayD(FEbaseArray<K, v_dfes<Mesh>>** const& p,
+                                                      v_dfes<Mesh>** const& a, const long& n) {
+  *p = new FEbaseArray<K, v_dfes<Mesh>>(a, n);
+  return p;
+}
+
+template<class A>  long dfeArraySize (A const& a)   { return a.first->N; }
+template<class PA> long dfeArraySizeP(PA* const& a) { return (**a).N; }
+
+// NB : FEbaseArray::resize(0) est sans effet (condition i > 0), comme en sequentiel
+template<class T> T dfeArrayResize (Resize1<T> const& r, long const& n) { r.v.first->resize(n); return r.v; }
+template<class T> T dfeArrayResizeP(Resize1<T> const& r, long const& n) { (**(r.v)).resize(n); return r.v; }
+
+template<class K, class Mesh>
+static void addDistributedFEArrayOps() {
+  typedef v_dfes<Mesh>          VF;
+  typedef FEbase<K, VF>*        pfb;    // ex. pdf3rbase
+  typedef FEbaseArray<K, VF>*   pfba;   // ex. pdf3rbasearray
+  typedef std::pair<pfba, int>  pfa;    // ex. pdf3rarray
+
+  // initialisation de la variable FEbaseArray** : Udh[int] u(n)
+  TheOperators->Add("<-", new OneOperator3_<pfba*, pfba*, VF**, long>(MakePtrFEArrayD<K, Mesh>));
+
+  // u[i] -> pair<FEbase*,int> (E_FEcomp_get_elmnt_array, reconnu par IsFEcomp)
+  Add<pfa>("[", "", new OneOperator2_FE_get_elmnt<K, VF>());
+  // base[i] sur FEbaseArray** : construit par Op_CopyArrayDT pour [u[i],v[i]] = [...]
+  Add<pfba*>("[", "", new OneOperator2_<pfb*, pfba*, long>(get_element<K, Mesh>));
+
+  Add<pfa>  ("n", ".", new OneOperator1_<long, pfa>  (dfeArraySize<pfa>));
+  Add<pfba*>("n", ".", new OneOperator1_<long, pfba*>(dfeArraySizeP<pfba>));
+
+  Dcl_Type<Resize1<pfa>>();
+  Dcl_Type<Resize1<pfba*>>();
+  Add<pfa>  ("resize", ".", new OneOperator1<Resize1<pfa>,   pfa>  (to_Resize1));
+  Add<pfba*>("resize", ".", new OneOperator1<Resize1<pfba*>, pfba*>(to_Resize1));
+  Add<Resize1<pfa>>  ("(", "", new OneOperator2_<pfa,   Resize1<pfa>,   long>(dfeArrayResize<pfa>));
+  Add<Resize1<pfba*>>("(", "", new OneOperator2_<pfba*, Resize1<pfba*>, long>(dfeArrayResizeP<pfba*>));
+}
+
 template<class K,class v_fes>
 class  OneOperatorMakePtrFE3 : public OneOperator 
 {
@@ -3609,6 +3650,13 @@ TheOperators->Add("=",
 addDistributedFespaceOps<MeshS>();
 addDistributedFespaceOps<Mesh3>();
 addDistributedFespaceOps<MeshL>();
+// tableaux de fonctions EF distribuees
+addDistributedFEArrayOps<double,  Mesh3>();
+addDistributedFEArrayOps<Complex, Mesh3>();
+addDistributedFEArrayOps<double,  MeshS>();
+addDistributedFEArrayOps<Complex, MeshS>();
+addDistributedFEArrayOps<double,  MeshL>();
+addDistributedFEArrayOps<Complex, MeshL>();
 
 // 3d curve FE
 Add<pfLr>("n",".",new OneOperator1<long,pfLr>(pfLr_nbdf<R>));

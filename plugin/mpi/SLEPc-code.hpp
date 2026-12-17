@@ -335,6 +335,8 @@ AnyType eigensolver<Type, K, SType>::E_eigensolver::operator()(Stack stack) cons
             PetscInt n = 0;
             if(eigenvectors) {
                 ffassert(!isType);
+                PETSc::checkFEArrayLocalSize(eigenvectors, ptA->_A ? ptA->_A->getDof() : ptA->_exchange[0]->getDof(),
+                                PetscObjectComm((PetscObject)ptA->_petsc), "EPSSolve(vectors=)", false);
                 if(eigenvectors->N > 0 && eigenvectors->get(0) && eigenvectors->get(0)->n > 0) {
                     n = eigenvectors->N;
                     basis = new Vec[n];
@@ -354,6 +356,8 @@ AnyType eigensolver<Type, K, SType>::E_eigensolver::operator()(Stack stack) cons
             PetscInt othern = 0;
             if(othervectors) {
                 ffassert(!isType);
+                PETSc::checkFEArrayLocalSize(othervectors, ptA->_A ? ptA->_A->getDof() : ptA->_exchange[0]->getDof(),
+                                PetscObjectComm((PetscObject)ptA->_petsc), "EPSSolve(lvectors=)", false);
                 if(othervectors->N > 0 && othervectors->get(0) && othervectors->get(0)->n > 0) {
                     othern = othervectors->N;
                     otherbasis = new Vec[othern];

@@ -6970,6 +6970,21 @@ void init_lgfem( ) {
     new E_F1_funcT< FEbaseArrayKn< Complex > *, pf3carray >
       (First< FEbaseArrayKn< Complex > *, pf3carray >));
 
+  // tableaux de fonctions EF distribuees (Udh[int]) : nearnullspace=, deflation=, vectors=
+  map_type[typeid(FEbaseArrayKn< double > *).name( )]->AddCast(
+    new E_F1_funcT< FEbaseArrayKn< double > *, pdf3rbasearray >(Cast< FEbaseArrayKn< double > *, pdf3rbasearray >),
+    new E_F1_funcT< FEbaseArrayKn< double > *, pdf3rarray >(First< FEbaseArrayKn< double > *, pdf3rarray >),
+    new E_F1_funcT< FEbaseArrayKn< double > *, pdfSrbasearray >(Cast< FEbaseArrayKn< double > *, pdfSrbasearray >),
+    new E_F1_funcT< FEbaseArrayKn< double > *, pdfSrarray >(First< FEbaseArrayKn< double > *, pdfSrarray >),
+    new E_F1_funcT< FEbaseArrayKn< double > *, pdfLrbasearray >(Cast< FEbaseArrayKn< double > *, pdfLrbasearray >),
+    new E_F1_funcT< FEbaseArrayKn< double > *, pdfLrarray >(First< FEbaseArrayKn< double > *, pdfLrarray >));
+  map_type[typeid(FEbaseArrayKn< Complex > *).name( )]->AddCast(
+    new E_F1_funcT< FEbaseArrayKn< Complex > *, pdf3cbasearray >(Cast< FEbaseArrayKn< Complex > *, pdf3cbasearray >),
+    new E_F1_funcT< FEbaseArrayKn< Complex > *, pdf3carray >(First< FEbaseArrayKn< Complex > *, pdf3carray >),
+    new E_F1_funcT< FEbaseArrayKn< Complex > *, pdfScbasearray >(Cast< FEbaseArrayKn< Complex > *, pdfScbasearray >),
+    new E_F1_funcT< FEbaseArrayKn< Complex > *, pdfScarray >(First< FEbaseArrayKn< Complex > *, pdfScarray >),
+    new E_F1_funcT< FEbaseArrayKn< Complex > *, pdfLcbasearray >(Cast< FEbaseArrayKn< Complex > *, pdfLcbasearray >),
+    new E_F1_funcT< FEbaseArrayKn< Complex > *, pdfLcarray >(First< FEbaseArrayKn< Complex > *, pdfLcarray >));
 
   map_type[typeid(pfes3).name( )] = new ForEachType< pfes3 >( );                  // 3D volume
   map_type[typeid(pfes3 *).name( )] = new ForEachTypePtrfspace< pfes3, 3 >( );    // // 3D volume
@@ -8184,8 +8199,12 @@ Expression Op_CopyArrayDT(const E_Array &a, const E_Array &b) {
     if (!IsFEcomp< K, v_fesD >(a[i], i, rrr, iii))
       CompileError("[u1,...] = [...] : left side must be the components, in order, of one distributed FE function");
 
-  if (iii) CompileError("[u1,...] = [...] : arrays of distributed FE functions are not supported");
-
+  if (iii) {    // [u[i],v[i],...] : elements d'un tableau Udh[int] -> FEbase** de base[i]
+    typedef FEbaseArray< K, v_fesD > FEba;
+    C_F0 aa(rrr, atype< FEba ** >( )), ii(iii, atype< long >( ));
+    C_F0 aa_ii(aa, "[", ii);    // operateur enregistre a l'etape 3a (Add<pfba*>("["...))
+    rr = aa_ii.LeftValue( );
+  }
   Expression src = 0;
   int w = wholeFEArray< K, v_fesD >(b, src);
   if (w == 1)  return newAssignFEDistributed< Mesh, K >(rr, src);     // transfert
@@ -8623,6 +8642,12 @@ C_F0 NewFEarray(ListOfId *pids, Block *currentblock, C_F0 &fespacetype, CC_F0 si
     return NewFEarrayT< v_fesS, 4 >(pids, currentblock, fespacetype, sizeofarray, cplx, dim);
   else if  (dim==5)
     return NewFEarrayT<v_fesL, 5 >(pids,currentblock,fespacetype,sizeofarray,cplx,dim);
+  else if (dim == 30)
+    return NewFEarrayT< v_dfes3, 30 >(pids, currentblock, fespacetype, sizeofarray, cplx, dim);
+  else if (dim == 40)
+    return NewFEarrayT< v_dfesS, 40 >(pids, currentblock, fespacetype, sizeofarray, cplx, dim);
+  else if (dim == 50)
+    return NewFEarrayT< v_dfesL, 50 >(pids, currentblock, fespacetype, sizeofarray, cplx, dim);
   else
     CompileError("Invalid vectorial fespace on Rd  ( d != 2 or 3) ");
   return C_F0( );

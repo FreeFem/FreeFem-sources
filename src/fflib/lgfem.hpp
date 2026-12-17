@@ -416,10 +416,12 @@ template<class Mesh> GFESpace<Mesh>* newDistributedFESpace(const DistributedMesh
 enum { DIST_GIVEN_SOLVER = 1, DIST_GIVEN_EPS = 2, DIST_GIVEN_NBITER = 4, DIST_GIVEN_DIMKRYLOV = 8 };
 
 // parameters distributed in solve/problem
+template<class K> class FEbaseArrayKn;
 struct DistProblemParams {
   string prefix;
   KN<double>* fields = nullptr;
   KN<String>* names = nullptr;
+  FEbaseArrayKn<double>* nearnullspace = nullptr;
 };
 
 template<class R>
@@ -1195,6 +1197,18 @@ class FEbaseArray : public FEbaseArrayKn< K > {
   FEbaseArray(const FEbaseArray &);
   void operator=(const FEbaseArray &);
 };
+
+template< class K, class Mesh >
+inline std::pair< FEbase< K, v_dfes< Mesh > > *, int >
+get_element(const std::pair< FEbaseArray< K, v_dfes< Mesh > > *, int > &a, const long &n) {
+  return std::make_pair(*(*a.first)[n], a.second);
+}
+
+template< class K, class Mesh >
+inline FEbase< K, v_dfes< Mesh > > **
+get_element(FEbaseArray< K, v_dfes< Mesh > > **const &a, const long &n) {
+  return (**a)[n];
+}
 
 void GetPeriodic(const int d, Expression perio, int &nbcperiodic, Expression *&periodic);
 int GetPeriodic(Expression bb, Expression &b);// 1dhat

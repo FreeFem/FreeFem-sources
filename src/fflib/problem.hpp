@@ -509,7 +509,7 @@ inline int cestac(const complex<double_st> & z)
 class Problem  : public Polymorphic {
   //  typedef double R;
   static basicAC_F0::name_and_type name_param[] ;
-  static const int NB_NAME_PARM_DIST = 3; // prefix, fields, names
+  static const int NB_NAME_PARM_DIST = 4; // prefix, fields, names, nearnullspace
   static const int n_name_param =3+NB_NAME_PARM_MAT + NB_NAME_PARM_HMAT + NB_NAME_PARM_DIST; // modi FH oct 2005 add tol_pivot 02/ 2007 add nbiter
   int Nitem,Mitem;
   const int dim;
