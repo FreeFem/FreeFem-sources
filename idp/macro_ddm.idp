@@ -324,10 +324,12 @@ ENDIFMACRO
                 for(int i = level - 1; i > 0; --i)
                     meshName[i - 1] = meshName[i];
         }
-        if(!prune && (fakeInterface != -111111 || overlap != 1)) {
-            if(suppSmooth[].min < 0.501) {
+        if(!prune && (fakeInterface != -111111 || overlap != 1) && suppSmooth[].min < 0.501) {
+            /* test the same cell centers as trunc, a thin partition can have an empty border */
+            PhGlobalPrivate borderSelPrivate = (suppSmooth > (overlap - 0.999) / real(2 * overlap)) && (suppSmooth < 0.501);
+            if(borderSelPrivate[].max > 0.5) {
                 supp = supp;
-                borderName[level - 1] = trunc(globalName, (suppSmooth > (overlap - 0.999) / real(2 * overlap)) && (suppSmooth < 0.501), label = (abs(fakeInterface) + 1) * 100);
+                borderName[level - 1] = trunc(globalName, borderSelPrivate > 0.5, label = (abs(fakeInterface) + 1) * 100);
                 if(s > 1)
                     for(int i = level - 2; i >= 0; --i) {
                         borderName[i] = trunc(borderName[i + 1], 1, split = s, label = (abs(fakeInterface) + 1) * 100);
@@ -983,6 +985,10 @@ ENDIFMACRO
             real tmp = ThName.hmax;
             mpiAllReduce(tmp, hmax, ThName#Comm, mpiMAX);
         }
+IFMACRO(ThName#Overlap)
+        /* a vertex at the outer edge of k layers can receive a weight from a partition another k - 1 edges away */
+        hmax *= 2 * (ThName#Overlap) - 1;
+ENDIFMACRO
         int size = mpiSize(ThName#Comm);
         int rank = mpiRank(ThName#Comm);
         for(int i = 0; i < size; ++i) {
@@ -1080,7 +1086,15 @@ ENDIFMACRO
         mpiWaitAll(rqRecv);
 IFMACRO(dimension,3)
         ThName = gluemesh(ThTab);
+IFMACRO(meshtype,S)
+        ThName = change(ThName, rmledge = -111112);
+ENDIFMACRO
+IFMACRO(meshtype,L)
+        ThName = change(ThName, rmlpoint = -111112);
+ENDIFMACRO
+IFMACRO(meshtype,V)
         ThName = change(ThName, rmlfaces = -111112);
+ENDIFMACRO
 ENDIFMACRO
 IFMACRO(dimension,2)
         ThName = gluemesh(ThTab, labtodel = -111112);
@@ -1378,6 +1392,12 @@ IFMACRO(!privateDmesh#CartesianPartitioning)
                 while(1) {
                     AddLayers(VhGlobalPrivate, partPeriodic[], 1 + overlap, marker[]);
                     partPeriodic = marker > 0.001;
+                    if(partPeriodic[].min > 0.5) {
+                        if(mpiRank(comm) == 0)
+                            cerr << "Periodic boundary layers cover all " << ThGlobal.nt << " elements with overlap "
+                                 << overlap << ". Refine the mesh or decrease the overlap." << endl;
+                        exit(1);
+                    }
                     ThGlobalPeriodic = trunc(ThGlobal, partPeriodic < 0.999, new2old = n2oPeriodic);
                     if(ThGlobal.nt / real(ThGlobalPeriodic.nt) > mpiSize(comm) / real(mpiSize(comm) - 1))
                         break;
@@ -1534,7 +1554,7 @@ macro buildEdgeWithPartitioning(Th, part, s, intersection, D, P, comm, PkPart, d
     int fakeInterface = -111111;
     int overlap = 1;
     bool excluded = false;
-    buildOverlapEdgePeriodic(Th, ThBorder, fakeInterface, s, intersection, D, P, comm, excluded, PkPart, defPart, initPart, emptyArray, part, bs)
+    buildOverlapEdgePeriodic(Th, ThBorder, fakeInterface, s, overlap, intersection, D, P, comm, excluded, PkPart, defPart, initPart, emptyArray, part, bs)
 }// EOM
 macro buildWithPartitioning(Th, part, s, intersection, D, P, comm, bs) {
     int[int] emptyArray(0);
@@ -1635,7 +1655,7 @@ macro buildMatMinimalist(Th, A, P, bsMat) {
     real[int] DMat;
     int[int][int] intersectionMat;
     buildMinimalist(Th, intersectionMat, DMat, P, bsMat)
-    constructor(A, DMat.n, intersectionMat, DMat, bs = bsMat, communicator = comm);
+    constructor(A, DMat.n, intersectionMat, DMat, bs = bsMat);
 }// EOM
 ENDIFMACRO
 IFMACRO(!vectorialfe)
