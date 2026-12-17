@@ -51,7 +51,7 @@ public:
     comm = c; rank = commRank(c); size = commSize(c);
   }
   
-  DistributedMesh() : LocalMesh(nullptr), BorderMesh(nullptr), overlap(0), interfaceLabel(10),
+  DistributedMesh() : LocalMesh(nullptr), BorderMesh(nullptr), overlap(0), interfaceLabel(-111111),
   neighborRanks(), partitionOfUnity(), coverPartition() {}
 //  DistributedMesh(Mesh * locmesh) : LocalMesh(locmesh) {}
   void setReferenceMeshes(const Mesh* cover, const Mesh* global){

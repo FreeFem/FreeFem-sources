@@ -10250,8 +10250,8 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
   }
 
   // Truncation including the neighbours
-  int interfaceLabel = 10;
-  int borderLabel = 1100;
+  int interfaceLabel = -111111;
+  int borderLabel = (abs(interfaceLabel) + 1)*(100);
 
   KN<int> splitCore(nbt, 0);
   KN<int> vertexTag(nbv, 0);
@@ -10404,6 +10404,12 @@ const Mesh* get_localmesh(Stack stack, const DistributedMesh<Mesh>** const & DTh
 }
 
 template<class Mesh>
+long get_interfacelabel(const DistributedMesh<Mesh>** const & DTh){
+if (!DTh || !*DTh) ExecError("Dmesh.interfacelabel: distributed mesh not initialized");
+return (**DTh).interfaceLabel;
+}
+
+template<class Mesh>
 const Mesh* get_bordermesh(Stack stack, const DistributedMesh<Mesh>** const & DTh) {
   throwassert(DTh && *DTh);
   return (**DTh).BorderMesh;
@@ -10425,6 +10431,7 @@ static void registerDistributedMeshOps() {
   TheOperators->Add("=", new OneOperator2<DM*, DM*, DM>(&set_eqdestroy_incr));
   Add<DM*>("local", ".", new OneOperator1s_<const Mesh*, DM*>(get_localmesh<Mesh>));
   atype<const Mesh*>()->AddCast(new OneOperator1s_<const Mesh*, DM*>(get_localmesh<Mesh>));
+  Add<long>("interfacelabel", ".", new OneOperator1_<long, DM*>(get_interfacelabel<Mesh>));
   Add<DM*>("bordermesh", ".", new OneOperator1s_<const Mesh*, DM*>(get_bordermesh<Mesh>));
   Add<DM*>("cover", ".", new OneOperator1s_<const Mesh*, DM*>(get_covermesh<Mesh>));
   Global.Add("distribute", "(", new DistributeMesh<Mesh>);
