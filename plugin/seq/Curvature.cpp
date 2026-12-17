@@ -209,8 +209,7 @@ KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &
     }
   }
 
-  // bofbof; without triangle (e.g. buildmeshborder), the mean length of the boundary edges (was 0/0)
-  double epsTh = (Th.nt ? sqrt(Th.mes / Th.nt) : (Th.nbe ? Th.mesb / Th.nbe : 1.)) * 1e-6;
+  double epsTh = Th.nt ? sqrt(Th.mes / Th.nt) * 1e-6 : 0.;    // bofbof
 
   for (int i = 0; i < Th.nv; ++i) {
     if (cn[i] == 3) {
@@ -232,10 +231,16 @@ KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &
       } else {
         c[i] /= (le[i] / 2.);
       }
-    } else if ((cn[i] > 0) && (abs(Th(i).x) < epsTh && axi)) {
+    } else if ((cn[i] > 0) && axi && (abs(Th(i).x) < (Th.nt ? epsTh : le[i] * 1e-6))) {
+      // on the axis; without triangle (e.g. buildmeshborder), the tolerance from the selected edges at the vertex
       double ci = c[i];
       if (cn[i] == 2) {
         ci = pi + ci;
+      }
+      if (ci > pi) {    // in ]-pi, pi], as at the other vertices (atan2 jumps by 2 pi at the angle pi)
+        ci -= twopi;
+      } else if (ci <= -pi) {
+        ci += twopi;
       }
 
       ci *= 2;

@@ -10046,6 +10046,7 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
             int r =Th.be(ib).lab;
             lll[r]++;
             if (on.find(r) != on.end() ) {
+                if (ie < 0) ExecError("on: a boundary element of this label is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                 const FElement K(Uh[it]);
                 ipmat.set(K);
                  ktbc++;
@@ -10083,7 +10084,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
                     for (int p=0;p<ipmat.np;p++)
                         if (PtonB[p]) // in on boundary
                         {
-                            if (ie < 0) ExecError("on: a boundary element of this label is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                             const RdHat & PtHat(ipmat.P[p]);
                             mps->set(K.T(PtHat),PtHat,K,r,NN,NNt,ie);
                             KN_<R> Vpp(Vp(p,'.'));

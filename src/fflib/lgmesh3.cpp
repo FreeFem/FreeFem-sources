@@ -344,7 +344,7 @@ bool BuildPeriodic3(
 				  if(cv[ee].empty() )
 				    {
 					cout << " vertex : " << Th(e[ee]) << " " <<e[ee]<< "  Abscisses: s = "<< P[ee]   << "  " <<  I[ee] << endl; 
-					ExecError("periodic: Sorry one vertex of face is losted "); 
+					ExecError("periodic: Sorry one vertex of a boundary element is lost (no vertex of the other side at this abscissa)");
 				    }
 				  
 			      }
@@ -1717,6 +1717,7 @@ AnyType set_fe3 (Stack s,Expression ppfe, Expression e)
     bool change = !xx || (xx->N() != Vh.NbOfDF)|| (pVho && pVho != &Vh);
 
   KN<R> * y=new  KN<R>(Vh.NbOfDF);
+  *y = R();    // the dof of no element (e.g. a vertex in no triangle) is 0, not undefined
   KN<R> & yy(*y);
   // interpoler
   int npPh = Vh.maxNbPtforInterpolation;
@@ -1902,6 +1903,7 @@ AnyType E_set_fev3<K,v_fes>::operator()(Stack s)  const
 
   KN<K> * y=new  KN<K>(Vh.NbOfDF);
   KN<K> & yy(*y);
+  yy = K();    // the dof of no element (e.g. a vertex in no triangle) is 0, not undefined
   int npPh = Vh.maxNbPtforInterpolation;
   KNM<K>   Vp(npPh,dim);
   KN<K>  Vdf(Vh.MaxNbDFPerElement);
@@ -2005,6 +2007,7 @@ AnyType set_feoX_1_3(Stack s, Expression ppfeX_1, Expression e)
   const Mesh & Th(Vh.Th);
   throwassert(Vh.N == 1);
   KN<R> * y = new KN<R>(Vh.NbOfDF);
+  *y = R();    // the dof of no element (e.g. a vertex in no triangle) is 0, not undefined
   try {
     InterpolationMatrix<RdHat> ipmat(Vh);
     KNM<R> Vp(Vh.maxNbPtforInterpolation,1);

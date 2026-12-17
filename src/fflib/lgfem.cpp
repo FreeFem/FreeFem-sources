@@ -397,8 +397,8 @@ class E_P_Stack_lenEdge : public E_F0mps {
     throwassert(*((long *)s));
     MeshPoint *mp = MeshPointStack(s);
     double l = 1e100;
-    if (mp->d == 2 && mp->T2)    // 2D mesh
-      l = mp->T2->lenEdge(mp->e);
+    if (mp->d == 2 && mp->T2)    // 2D mesh; no current edge (e = -1, e.g. in int2d): the edge 2, as develop gave
+      l = mp->T2->lenEdge(mp->e >= 0 ? mp->e : 2);
     else if (mp->d == 3 && mp->dHat == 3){
       assert(mp->T3);
       l = mp->T3->lenEdge(mp->e);}

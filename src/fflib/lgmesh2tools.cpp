@@ -631,7 +631,7 @@ basicAC_F0::name_and_type Op_trunc_mesh2d::Op::name_param[Op_trunc_mesh2d::Op::n
 // the labels of the boundary edges (flab) and the regions (freg) of the mesh M (= BuildMesh2(R)) are computed as the
 // trunc of the 2D mesh does (the expressions are evaluated at the middle of the edge / at the barycentre, on the
 // new mesh) and stored in R and in the mesh; mape / mapt are the changes of labels / regions: flab sees the label
-// changed by mape (the region is the old one), freg sees the old region (as the trunc of develop); without expression
+// changed by mape (the region is the old one), freg sees the old region (as change() of develop); without expression
 // the new labels / regions are those of mape / mapt
 static bool SetLabelsByExpr(Stack stack, RawMesh2 &R, Mesh2 &Th, const map< int, int > &mape, const map< int, int > &mapt,
                             Expression flab, Expression freg) {
@@ -888,6 +888,7 @@ static void BuildEmptyTriangles(RawMesh2 &M, bool removeoutside) {
   long *c = new long[2 * nbsmax];
   long *tri = new long[(4 * nbsmax + 2 * nbsd)];
   long *reft = new long[nbtmax];
+  for (long i = 0; i < nbtmax; ++i) reft[i] = 0;    // the region of the triangles when no subdomain is given (triangulate)
   double *cr = new double[(2 * nbsmax + 2)];
   double *h = new double[nbsmax];
   for (int i = 0, k = 0; i < nv; i++) {
@@ -1625,6 +1626,7 @@ static inline void SetProducerTriangle(Triangle2 &K, Vertex2 *v, int i0, int i1,
 // square(nx, ny, [fx, fy], flags=, label=, region=, removeduplicate=)
 Mesh2 *Carre_(int nx, int ny, Expression fx, Expression fy, Stack stack, int flags, KN_< long > lab, long reg, bool rmdup) {
   if (verbosity > 99) cout << " region = " << reg << " labels " << lab << endl;
+  if (nx <= 0 || ny <= 0) ExecError("square(nx, ny): nx and ny must be positive");    // (develop: an error or a crash)
   const int unionjack = 1;
   int nx1 = nx + 1, ny1 = ny + 1;
   int nbv = (nx1) * (ny1);

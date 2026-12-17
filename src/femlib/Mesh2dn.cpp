@@ -482,8 +482,13 @@ Mesh2::FindData::FindData(const Mesh2 & TTh)
   ffassert(n - bnormalv <= nv);
   // the quadtree, on the bounding box of the vertices
   R2 Pn, Px;
-  Pn = Px = v[0];
+  // the box of the vertices of the triangles only: a vertex of no triangle is not in the tree, and a box larger than
+  // the tree makes the search of the nearest vertex slow for the points between (e.g. near a detached edge)
+  int i0 = 0;
+  while (i0 < nv - 1 && contening[i0] < 0) ++i0;
+  Pn = Px = v[i0];
   for (int i = 0; i < nv; i++) {
+    if (contening[i] < 0 && contening[i0] >= 0) continue;
     const R2 & Q = v[i];
     Pn.x = Min(Pn.x, Q.x);
     Pn.y = Min(Pn.y, Q.y);
@@ -523,9 +528,22 @@ Mesh2::FindData::~FindData()
 void Mesh2::FindData::BuildBoundary()
 {
   if (tree) return;
-  const int nbe = Th.nbe;
-  P.resize(nbe);
-  delta.resize(nbe);
+  const int nbe = Th.nbe, nt = Th.nt;
+  // the sides of the triangles on the true boundary (no adjacent triangle) which are no boundary edge of the mesh
+  // (e.g. removed by gluemesh(..., labtodel=)): also in the tree, so that a point outside is projected on the true
+  // boundary; none for an ordinary mesh
+  KN<bool> listed(3*nt);
+  listed = false;
+  for (int be = 0; be < nbe; ++be)
+    if (behl[be] >= 0) listed[behl[be]] = true;
+  int nfree = 0;
+  for (int k = 0; k < nt; ++k)
+    for (int e = 0; e < 3; ++e) {
+      int ee = e, kk = Th.ElementAdj(k, ee);
+      if ((kk < 0 || kk == k) && !listed[3*k + e]) nfree++;
+    }
+  P.resize(nbe + nfree);
+  delta.resize(nbe + nfree);
   int nv = 0;
   for (int be = 0; be < nbe; ++be) {    // all the boundary edges in a triangle
     if (behl[be] < 0) continue;
@@ -538,12 +556,27 @@ void Mesh2::FindData::BuildBoundary()
     P[nv].lab = behl[be];    // element and edge
     (R2 &) P[nv++] = G;
   }
+  if (nfree)
+    for (int k = 0; k < nt; ++k)
+      for (int e = 0; e < 3; ++e) {
+        int ee = e, kk = Th.ElementAdj(k, ee);
+        if ((kk < 0 || kk == k) && !listed[3*k + e]) {
+          const Triangle2 & K(Th[k]);
+          R2 A = K[(e + 1)%3], B = K[(e + 2)%3];
+          delta[nv] = R2(A, B).norme()*1.5;
+          P[nv].lab = 3*k + e;
+          (R2 &) P[nv++] = (A + B)*0.5;
+        }
+      }
   lp.resize(nv);
   OVertex *P0 = &P[0];
   KN<double> d0 = delta;
   R2 Pn, Px;
-  Pn = Px = v[0];
+  int i0 = 0;    // the box of the vertices of the triangles, as for the quadtree (the tree has the sides of triangles)
+  while (i0 < Th.nv - 1 && contening[i0] < 0) ++i0;
+  Pn = Px = v[i0];
   for (int i = 0; i < Th.nv; i++) {
+    if (contening[i] < 0 && contening[i0] >= 0) continue;
     const R2 & Q = v[i];
     Pn.x = Min(Pn.x, Q.x);
     Pn.y = Min(Pn.y, Q.y);
@@ -784,11 +817,29 @@ RESTART:
         break;
       }
     }
-    if (!ok) {    // no other boundary edge in a triangle at the vertex (e.g. edges removed by gluemesh): stop at the vertex
-      Phat = PPhat;
-      rett = tt;
-      if (outside) goto SECURESEARCH;
-      return tt;
+    if (!ok) {    // no other boundary edge of the mesh at ii (e.g. removed by gluemesh(..., labtodel=)): the next side
+      // of the true boundary at ii, turning around ii from the side i0 i1 through the adjacent triangles
+      int t = it, s = j;    // the triangle and its side just crossed (or the side i0 i1)
+      for (int nturn = 0; nturn < nt && !ok; ++nturn) {    // at most all the triangles around ii
+        int a = (*this)(t, 0) == ii ? 0 : (*this)(t, 1) == ii ? 1 : 2;    // ii in t
+        int s2 = 3 - s - a;    // the other side of t with ii
+        int s3 = s2, t2 = ElementAdj(t, s3);
+        if (t2 < 0 || t2 == t) {    // s2 on the true boundary
+          ok = true;
+          iib = ii;
+          it = t;
+        }
+        else {
+          t = t2;
+          s = s3;
+        }
+      }
+      if (!ok) {    // not found (should not happen): stop at the vertex
+        Phat = PPhat;
+        rett = tt;
+        if (outside) goto SECURESEARCH;
+        return tt;
+      }
     }
   }
 SECURESEARCH:
@@ -830,7 +881,7 @@ SECURESEARCH:
     const Element & K = triangles[k];
     const R2 & A(K[0]), & B(K[1]), & C(K[2]);
     R l[3] = {0, 0, 0};
-    R area2 = Area2(A, B, C);
+    R area2 = 2*K.mesure();    // the stored area (as develop: K.area)
     R eps = -area2*1e-6;
     l[0] = Area2(P, B, C);
     l[1] = Area2(A, P, C);

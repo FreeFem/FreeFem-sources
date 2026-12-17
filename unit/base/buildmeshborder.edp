@@ -136,6 +136,28 @@ test(Mf.nv == Ad.nv && abs(Mf(ivd).x - (Ad(ivd).x + ud(Ad(ivd).x, Ad(ivd).y))) <
   real[int] c = raxicurvature(Bd, 10), d = raxicurvature(BQ, 10);
   test(abs(c[0] - d[0]) < 1e-12);
 }
+// raxicurvature without triangle: the axis test does not depend on unselected edges; no jump of 4 pi at slope 0
+{
+  border ba(t = 0, 1) { x = .001 + t; y = t; label = 10; }
+  real[int] c0(3);
+  border aa(t = 0, 1) { x = 2; y = 10000*t; label = 20; }
+  for (int m = 0; m < 3; ++m) {
+    int n = 4^m;
+    mesh Ba = buildmeshborder(ba(1) + aa(n));
+    real[int] c = raxicurvature(Ba, 10);
+    for (int j = 0; j < Ba.nv; ++j) if (Ba(j).x < .01) c0[m] = c[j];
+  }
+  test(c0[0] == c0[1] && c0[1] == c0[2]);
+  real[int] cm(3);
+  for (int i = -1; i <= 1; i++) {
+    real m = 1.e-8*i;
+    border br(t = 1, 0) { x = t; y = m*t; label = 10; }
+    mesh Br = buildmeshborder(br(1));
+    real[int] c = raxicurvature(Br, 10);
+    cm[i + 1] = c[1];
+  }
+  test(abs(cm[0]) < 1e-6 && abs(cm[1]) < 1e-6 && abs(cm[2]) < 1e-6);
+}
 // gluemesh removing all the edges
 {
   mesh Tn = gluemesh([B1], labtodel = B1.be(0).label, eps = 1e-6);
@@ -147,6 +169,18 @@ test(Mf.nv == Ad.nv && abs(Mf(ivd).x - (Ad(ivd).x + ud(Ad(ivd).x, Ad(ivd).y))) <
   fespace Wl(Tl, P1);
   Wl wl = x + 2*y;
   test(chi(Tl)(0.3, -1.) == 0 && abs(wl(0.75, -0.3) - 0.75) < 1e-12);
+  // the same values as on the full square, whatever the path of the search (the true boundary is used)
+  mesh S8 = square(8, 8), T8 = gluemesh([S8], labtodel = 1);
+  fespace VS8(S8, P1), VT8(T8, P1);
+  VS8 us8 = x + 2*y;
+  VT8 ut8 = x + 2*y;
+  real e8 = 0;
+  for (int rep = 0; rep < 3; ++rep)
+    for (int i = 0; i < 100; ++i) {
+      real a = 2*pi*i/100., r = 0.8 + 0.07*(i%11), px = .5 + r*cos(a), py = .5 + r*sin(a);
+      e8 = max(e8, abs(ut8(px, py) - us8(px, py)));
+    }
+  test(e8 < 1e-12);
 }
 // the normal of a boundary edge in no triangle: error
 caught = false;
@@ -165,4 +199,10 @@ test(caught);
   test(Rd.nt == 2 && Rd.nbe == 4);
   mesh Rn("buildmeshborder_iso.msh");    // the native reader keeps the vertex
   test(Rn.nv == 5 && Rn.nt == 2);
+  // a removed given edge before an edge built by bamg (between two regions, label 0 from its vertices): the labels
+  // of the file are kept
+  { ofstream f("buildmeshborder_reg.msh");
+    f << "4 2 5\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n1 2 3 1\n1 3 4 2\n2 4 5\n1 2 1\n2 3 2\n3 4 3\n4 1 4\n"; }
+  mesh Rr = readmesh("buildmeshborder_reg.msh");
+  test(Rr.nbe == 5 && abs(int1d(Rr, 1, 2, 3, 4)(1.) - 4) < 1e-12);
 }

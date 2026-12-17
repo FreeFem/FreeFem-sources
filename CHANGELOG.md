@@ -70,10 +70,17 @@ All notable changes to this project will be documented in this file.
 - 2D boundary edges in no triangle (`buildmeshborder`, or an edge glued to a mesh without touching its triangles):
   `int1d` (value, linear and bilinear forms), `on()`, `change(flabel=)` and the normal `Th.be(k).N` stop with an error
   instead of a crash or a wrong value; `movemesh` and `gluemesh` use the edge and its vertices themselves
+- `raxicurvature`: at a vertex on the axis, the angle is taken in ]-pi, pi] (a curve reaching the axis downwards gave a
+  jump of 2 pi, e.g. 1.0273 instead of -0.0334); without triangle the axis tolerance comes from the edges at the vertex
+- 2D: `square(nx, ny)` with nx or ny not positive is a script error; `triangulate` sets the regions to 0; `lenEdge`
+  without current edge (e.g. in `int2d`) is the length of the edge 2 of the triangle, as before, without reading out
+  of bounds; with vertices in no triangle, their dof are 0 and an element with dof of different kinds (e.g. P3) is built
 - `readmesh` (read by bamg): a vertex in no triangle stops with an error instead of a crash; a boundary edge in no
   triangle is removed with a warning (it was removed silently); `mesh Th("file.msh")` keeps both
-- 2D point location outside a mesh whose boundary edges were partly removed (`gluemesh(..., labtodel=)`): no assertion
-  failure near a vertex without other boundary edge, the search stops at that vertex
+- 2D point location outside a mesh whose true boundary (sides without neighbour) is not all in the boundary edges
+  (`gluemesh(..., labtodel=)`, `emptymesh(Th, ssd)`): the value at an outside point is that of its projection on the
+  true boundary, independent of the search path (it depended on the path, e.g. in `examples/tutorial/shur-comp.edp`);
+  no assertion failure, and the search near edges or vertices in no triangle is no longer slow
 - `try`/`catch` restores the current point (`x`, `y`, label ...) when it catches an error thrown in the middle of an
   integral or an assembly
 - 2D: label of the edge (not the region) in the linear form `intalledges` (B2); `interpolate` from a 2D fespace to a

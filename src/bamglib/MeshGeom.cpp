@@ -209,7 +209,7 @@ namespace bamg {
           edges[add].v[0] = &triangles[it][VerticesOfTriangularEdge[j][0]];
           edges[add].v[1] = &triangles[it][VerticesOfTriangularEdge[j][1]];
           edges[add].on = nullptr;
-          if (add < nbeold)    // in file edge // Modif FH 06122055
+          if (i < nbeold)    // in file edge (i, not add: add is shifted when a given edge in no triangle is removed)
           {
 //  Error in periodic adapt 2d !!!! FH, je ne comprend pas 10/10/24 !!!!!!!
            //   if(orientedgeold[add]<0) std::swap(edges[add].v[0],edges[add].v[1]);// add modif F.H. 30 sep. 24 !!!!!

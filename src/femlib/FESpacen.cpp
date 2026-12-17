@@ -779,7 +779,8 @@ DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int andfon[4],int nbeq
                 if(kt) pp[p[i++]+1]=ndfnode[2];
             }
             pp[0]=0;
-            for(int j=0;j<=nn;++j) ffassert(pp[j]!=-1);
+            for(int j=0;j<=nn;++j)
+              if(pp[j]==-1) pp[j]=0;    // a node of no element (e.g. a vertex in no triangle): no dof
             for(int j=0;j<nn;++j)
                 pp[j+1] += pp[j];
         }
