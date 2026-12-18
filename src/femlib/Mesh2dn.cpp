@@ -532,22 +532,15 @@ Mesh2::FindData::~FindData()
 void Mesh2::FindData::BuildBoundary()
 {
   if (tree) return;
-  const int nbe = Th.nbe, nt = Th.nt;
-  // the sides in the tree: the boundary edges in a triangle, and the sides of the triangles on the true boundary (no
-  // adjacent triangle) which are no boundary edge of the mesh (e.g. removed by gluemesh(..., labtodel=)), so that a
-  // point outside is projected on the true boundary (none for an ordinary mesh)
-  KN<bool> listed(3*nt);
-  listed = false;
+  const int nt = Th.nt;
+  // the sides in the tree: the sides of the triangles on the true boundary (no adjacent triangle), boundary edges of
+  // the mesh or not (e.g. removed by gluemesh(..., labtodel=)); not the internal boundary edges: the nearest point of
+  // the mesh to a point outside is on the true boundary, and a point near an internal edge is inside
   std::vector<int> sides;    // 3*k+e
-  for (int be = 0; be < nbe; ++be)
-    if (behl[be] >= 0) {
-      listed[behl[be]] = true;
-      sides.push_back(behl[be]);
-    }
   for (int k = 0; k < nt; ++k)
     for (int e = 0; e < 3; ++e) {
       int ee = e, kk = Th.ElementAdj(k, ee);
-      if ((kk < 0 || kk == k) && !listed[3*k + e]) sides.push_back(3*k + e);
+      if (kk < 0 || kk == k) sides.push_back(3*k + e);
     }
   const int ns = sides.size();
   // points of the tree: each side is cut in m equal parts of length <= hs, with a point in the middle of each part,
@@ -606,7 +599,12 @@ void Mesh2::FindData::BuildBoundary()
 }
 
 int Mesh2::FindData::FindBoundary(R2 PP, R *l, int & outside) const
-{   // outside : 0 inside, 1 out close, 2 out far, -1 restart towards the inside
+{
+  // 2 * the signed area of the triangle k with its vertex e replaced by Q: > 0 if Q is on the inner side of the side e
+  auto Lambda = [this](int k, int e, const R2 & Q) {
+    const Triangle2 & K(Th[k]);
+    return Area2(e == 0 ? Q : (const R2 &) K[0], e == 1 ? Q : (const R2 &) K[1], e == 2 ? Q : (const R2 &) K[2]);
+  };   // outside : 0 inside, 1 out close, 2 out far, -1 restart towards the inside
   // The nearest side of the boundary to PP: a point of the tree on this side is at a distance <= dm + halfmax from PP
   // (dm the distance to any point of the tree: the distance to its side is >= that to the nearest side), so all the
   // sides with a point in this disk are candidates, and for each one the distance from PP to the side itself is
@@ -619,7 +617,11 @@ int Mesh2::FindData::FindBoundary(R2 PP, R *l, int & outside) const
   R dm = R2(PP, P[i]).norme(), rad = dm + halfmax;
   // a box with the disk; for a point far away, the box of the whole tree (its centre is moved in the tree, and a
   // larger box would overflow the integer coordinates)
-  long lvp = tree->ListNearestVertex(lp, lp.N(), min(rad*(1 + 1e-6), 2*boxsize), PP);
+  // in the integer coordinates of the tree: rounded up, plus one cell (a truncation could exclude the next cell)
+  long hx = (long) ceil(tree->coef*min(rad*(1 + 1e-6), 2*boxsize)) + 1;
+  if (hx > MaxISize) hx = MaxISize;
+  FQuadTree::I2 IP = tree->R2ToI2(PP);
+  long lvp = tree->ListNearestVertex(lp, lp.N(), hx, IP.x, IP.y);
   int nu = -1, ne = -1, labnu = -1;
   R dnu = 1e200, lnu = 0, denu = 0;
   for (int j = 0; j < lvp; ++j) {
@@ -656,7 +658,33 @@ int Mesh2::FindData::FindBoundary(R2 PP, R *l, int & outside) const
     }
   }
   ffassert(nu >= 0);    // the side of the nearest middle is in the disk
-  if (lnu > 0) outside = -1;    // restart towards the inside
+  bool inside = lnu > 0;    // PP on the inner side of its nearest side
+  if (denu == 0 || denu == 1) {
+    // the projection is a vertex V: the boundary sides at V are at the same distance, and PP is inside near V if it is
+    // on the inner side of the two sides at a convex vertex, of one of them at a reflex vertex
+    const int iv = Th(nu, (ne + (denu == 0 ? 1 : 2))%3);
+    int labs[8], ns = 0, nin = 0;
+    for (int j = 0; j < lvp && ns < 8; ++j) {
+      int lab = lp[j]->lab, k = lab/3, e = lab%3;
+      if (Th(k, (e + 1)%3) != iv && Th(k, (e + 2)%3) != iv) continue;
+      int ee = e, kk = Th.ElementAdj(k, ee);
+      if (kk >= 0 && kk != k) continue;    // an internal edge
+      bool seen = false;
+      for (int m = 0; m < ns; ++m) seen = seen || labs[m] == lab;
+      if (seen) continue;
+      labs[ns++] = lab;
+      if (Lambda(k, e, PP) > 0) nin++;
+    }
+    if (ns == 2) {    // convex at V: the other vertex of the second side on the inner side of the first one
+      int k2 = labs[1]/3, e2 = labs[1]%3;
+      int w = Th(k2, (e2 + 1)%3) == iv ? Th(k2, (e2 + 2)%3) : Th(k2, (e2 + 1)%3);
+      bool convex = Lambda(labs[0]/3, labs[0]%3, Th(w)) > 0;
+      inside = convex ? nin == 2 : nin >= 1;
+    }
+    else
+      inside = nin >= 1;    // (a vertex with more boundary sides) the walk again from the triangle
+  }
+  if (inside) outside = -1;    // restart towards the inside
   else outside = (dnu <= delta[i]) ? 1 : 2;
   l[ne] = 0;
   l[(ne + 1)%3] = 1 - denu;

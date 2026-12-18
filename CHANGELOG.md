@@ -89,6 +89,16 @@ All notable changes to this project will be documented in this file.
 - 2D point location outside a mesh: the value is that of the orthogonal projection on the nearest side of the boundary
   (the nearest side was searched among a few sides near the nearest middle, with the distance to another side of the
   triangle: a point on another side or component could be taken); with several components, and faster
+- 2D point location: a point whose projection on the boundary is a vertex is inside if it is on the inner side of the
+  two sides at a convex vertex, of one of them at a reflex vertex (a point inside near a reflex corner was projected,
+  a point outside near an acute corner went through all the triangles)
+- 2D point location outside a mesh: the projection is on the true boundary only, not on an internal boundary edge
+  (a point inside near an internal labelled edge could be taken outside); the search box of the nearest side is
+  rounded up in the integer coordinates of the tree (an assert with components far apart)
+- periodic `adaptmesh` of a mesh with a given edge in no triangle: the periodic edges keep their pair after its removal
+- `raxicurvature`: no nan at a vertex of two selected edges oriented towards it
+- the matrix of a varf on one space has 1 on the diagonal of the dof of no element (e.g. on a vertex in no triangle):
+  a solve gives them 0 instead of nan
 - `try`/`catch` restores the current point (`x`, `y`, label ...) when it catches an error thrown in the middle of an
   integral or an assembly
 - 2D: label of the edge (not the region) in the linear form `intalledges` (B2); `interpolate` from a 2D fespace to a

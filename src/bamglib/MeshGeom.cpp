@@ -79,6 +79,10 @@ namespace bamg {
     Int4 kk = 0;
 
     Int4 nbeold = nbe;
+    // the number of each given edge after the construction of the edges below (-1: removed, a given edge in no
+    // triangle), for the periodic equivalences equiedges, given with the numbers of the given edges
+    Int4 *newofold = new Int4[nbeold];
+    for (i = 0; i < nbeold; i++) newofold[i] = i;
 
     int *orientedgeold = new int[nbe];    // save orientation ... Dec 2018 FH.
     for (i = 0; i < nbe; i++) {
@@ -206,6 +210,7 @@ namespace bamg {
           add = k++;
         }
 
+        if (i < nbeold) newofold[i] = add;
         if (add >= 0 && add < nbe) {
         
           edges[add].v[0] = &triangles[it][VerticesOfTriangularEdge[j][0]];
@@ -391,7 +396,12 @@ namespace bamg {
 
     Real8 hmin = HUGE_VAL;
     int kreq = 0, kkreq = 0;
+    Int4 *oldofnew = new Int4[nbe];    // the given edge of each edge (-1: none)
+    for (i = 0; i < nbe; i++) oldofnew[i] = -1;
+    for (i = 0; i < nbeold; i++)
+      if (newofold[i] >= 0 && newofold[i] < nbe) oldofnew[newofold[i]] = i;
     for (i = 0; i < nbe; i++) {
+      const Int4 io = oldofnew[i];
       Int4 i0 = Number(edges[i][0]);
       Int4 i1 = Number(edges[i][1]);
       Int4 j0 = colorV[i0];
@@ -405,10 +415,11 @@ namespace bamg {
       bool requis = edges[i].on;
       if (requis) kreq++;
       edges[i].on = Gh.edges + i;
-      if (equiedges && i < nbeold) {
-        int j = equiedges[i] / 2;
-        int sens = equiedges[i] % 2;
-        if (i != j && equiedges[i] >= 0) {
+      if (equiedges && io >= 0 && io < nbeold) {    // io: the given edge of the edge i
+        int j = equiedges[io] / 2;
+        int sens = equiedges[io] % 2;
+        if (j >= 0 && j < nbeold) j = newofold[j];    // its number now
+        if (i != j && equiedges[io] >= 0 && j >= 0) {
           if (verbosity > 9)
             cout << " Edges Equi " << i << " <=> " << j << " sens = " << sens << endl;
           if (sens == 0)
@@ -442,6 +453,8 @@ namespace bamg {
 
       assert(k == i);
     }
+    delete[] oldofnew;
+    delete[] newofold;
     if (verbosity > 6) {
       int nbr = 0;
       for (i = 0; i < Gh.nbv; i++)

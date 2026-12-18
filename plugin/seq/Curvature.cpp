@@ -243,7 +243,7 @@ KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &
       }
 
       ci *= 2;
-      double rm = le[i] * sqrt(1 - nr[i] * nr[i]) / 2;
+      double rm = le[i] * sqrt(max(0., 1 - nr[i] * nr[i])) / 2;    // nr can exceed 1 when the selected edges at the vertex are not oriented as one curve
       if (verbosity > 999) {
         cout << Th(i).y << " R1 " << ci / le[i] << " ci " << ci << " le " << le[i] << " cn "
              << cn[i] << " " << c[i] << " " << nr[i] << " " << asin(nr[i]) << endl;

@@ -129,3 +129,44 @@ cout << functionDEFINITION << "mesh2 edge cases" << endl;
   fespace W(T, [P2, P1], periodic = [[1, x], [3, x]]);
   test(W.ndof == V2.ndof + V1.ndof);
 }
+// point inside near a reflex corner (projection on a vertex): found inside, not projected
+{
+  mesh T = trunc(square(24, 8, [3*x - .5, (y - .5)/4.]), y < 0 || x > .75 || y > x/4.);
+  mesh R = square(1, 1, [2.5*x - .025, .04 + .01*y]);
+  fespace V(T, P1), W(R, P1);
+  V u = x + 2*y;
+  matrix M = interpolate(W, V);
+  real[int] w = M*u[];
+  test(abs(w[0] - .055) < 1e-12 && abs(w[2] - .075) < 1e-12);
+  V one = 1;
+  matrix Mi = interpolate(W, V, inside = 1);
+  real[int] wi = Mi*one[];
+  test(abs(wi.min - 1) < 1e-12);
+}
+// point outside near a component far away (search box in the integer coordinates of the tree)
+{
+  mesh A = square(1, 1), B = square(1, 1, [5e8 + x, y]);
+  mesh T = A + B;
+  test(chi(T)(-.1, .5) == 0);
+}
+// mixed space on a mesh with vertices in no triangle: the dof of no element are 0 after a solve (not nan)
+{
+  border b(t=0, 1) { x = 2; y = t; label = 10; }
+  mesh Q = square(1, 1), B = buildmeshborder(b(1));
+  mesh T = gluemesh([Q, B]);
+  fespace V(T, [P2, P1]);
+  V [u, p], [v, q];
+  solve pb([u, p], [v, q]) = int2d(T)(u*v + p*q) - int2d(T)(v + 2*q);
+  test(abs(int2d(T)(u) - 1) < 1e-10 && abs(int2d(T)(p) - 2) < 1e-10 && abs(u[].sum - 17) < 1e-9);
+}
+// readmesh: the periodic edges keep their pair when a given edge in no triangle is removed before them
+{
+  string data = "0 0 1\n1 0 1\n0 1 1\n2 0 1\n3 0 1\n3 1 1\n1 2 3 0\n4 5 6 0\n";
+  string ee = "1 2 1\n2 3 1\n3 1 4\n4 5 1\n5 6 2\n6 4 1\n", bridge = "2 4 11\n";
+  { ofstream f("mesh2EdgeCases_pbridge.msh"); f << "6 2 7\n" << data << bridge << ee; }
+  mesh T("mesh2EdgeCases_pbridge.msh");
+  mesh M = adaptmesh(T, .01 + .2*(1 - cos(2*pi*(x - .3)/3)), IsMetric = 1, periodic = [[2, y], [4, y]]);
+  int n2 = 0, n4 = 0;
+  for (int i = 0; i < M.nbe; i++) { if (M.be(i).label == 2) n2++; if (M.be(i).label == 4) n4++; }
+  test(n2 == n4);
+}
