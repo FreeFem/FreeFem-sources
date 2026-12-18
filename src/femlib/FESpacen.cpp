@@ -727,6 +727,7 @@ DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int andfon[4],int nbeq
         p = new int[lne];
         HashTable<Key,int> h(3*nt+nbe+1,nv+1); // edge -> node
         if(ks) nn= periodic ? nb_dfv : nv;
+        const int nnv = nn;    // the nodes [0, nnv) are vertices, the others edges or triangles
         if(ke && periodic)
         { // the boundary edges first, by periodic class
             for(int be=0;be<nbe;++be)
@@ -759,12 +760,18 @@ DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int andfon[4],int nbeq
         ffassert(i==lne);
         h.nfind=0; // no message of ~HashTable (verbosity > 4)
         PrintNbOfNodesMesh2(nn, ks ? (periodic ? nb_dfv : nv) : 0, kt ? nt : 0, ndfon);
+        KN<char> isvertex(nn);    // the kind of each node, for a node of no element (below)
+        for(int j=0;j<nn;++j) isvertex[j] = j < nnv;
         if(gibbs)
         {
             KN<long> r;
             if(GibbsNodes(nn,nt,nbne,p,r))
+            {
                 for(int j=0;j<lne;++j)
                     p[j]=r[p[j]];
+                KN<char> v(isvertex);
+                for(int j=0;j<nn;++j) isvertex[r[j]] = v[j];
+            }
         }
         if(!samendf)
         {
@@ -778,9 +785,12 @@ DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int andfon[4],int nbeq
                 if(ke) for(int j=0;j<3;++j) pp[p[i++]+1]=ndfnode[1];
                 if(kt) pp[p[i++]+1]=ndfnode[2];
             }
+            // a node of no element (a vertex in no triangle, or with periodic conditions a boundary edge in no
+            // triangle): the dof of its kind, as for an element with the same number of dof on all its nodes (the
+            // numbering of [E1,E2] is then that of E1 and E2)
+            for(int j=1;j<=nn;++j)
+              if(pp[j]==-1) pp[j]=ndfnode[isvertex[j-1] ? 0 : 1];
             pp[0]=0;
-            for(int j=0;j<=nn;++j)
-              if(pp[j]==-1) pp[j]=0;    // a node of no element (e.g. a vertex in no triangle): no dof
             for(int j=0;j<nn;++j)
                 pp[j+1] += pp[j];
         }

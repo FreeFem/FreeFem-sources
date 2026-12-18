@@ -61,8 +61,10 @@ namespace bamg {
     // generation of the integer coor
     // generation of the adjacence of the triangles
     if (cutoffradian >= 0) Gh.MaximalAngleOfCorner = cutoffradian;
-    SetOfEdges4 *edge4 = new SetOfEdges4(nbt * 3, nbv);
-    Int4 *st = new Int4[nbt * 3];
+    // the edges: the sides of the triangles and the given edges (which can be the side of no triangle)
+    const Int4 nbedgesmax = nbt * 3 + nbe;
+    SetOfEdges4 *edge4 = new SetOfEdges4(nbedgesmax, nbv);
+    Int4 *st = new Int4[nbedgesmax];
     Int4 i, k;
     int j;
     if (Gh.name) delete Gh.name;
@@ -73,7 +75,7 @@ namespace bamg {
       strcat(Gh.name, name);
     else
       strcat(Gh.name, " a mesh with no name");
-    for (i = 0; i < nbt * 3; i++) st[i] = -1;
+    for (i = 0; i < nbedgesmax; i++) st[i] = -1;
     Int4 kk = 0;
 
     Int4 nbeold = nbe;
@@ -125,7 +127,7 @@ namespace bamg {
     edge4 = nullptr;
     {    // the given edges which are the edge of no triangle are not kept: say it (they were dropped silently)
       Int4 nalone = 0;
-      for (i = 0; i < nbeold && i < nbt * 3; i++)    // st has 3 nbt entries
+      for (i = 0; i < nbeold; i++)
         if (st[i] == -1) nalone++;
       if (nalone && verbosity > 0)
         cout << "  Warning: " << nalone << " given boundary edge(s) in no triangle, removed (e.g. readmesh of a .msh file)"

@@ -209,8 +209,6 @@ KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &
     }
   }
 
-  double epsTh = Th.nt ? sqrt(Th.mes / Th.nt) * 1e-6 : 0.;    // bofbof
-
   for (int i = 0; i < Th.nv; ++i) {
     if (cn[i] == 3) {
       if (c[i] > pi) {
@@ -231,8 +229,9 @@ KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &
       } else {
         c[i] /= (le[i] / 2.);
       }
-    } else if ((cn[i] > 0) && axi && (abs(Th(i).x) < (Th.nt ? epsTh : le[i] * 1e-6))) {
-      // on the axis; without triangle (e.g. buildmeshborder), the tolerance from the selected edges at the vertex
+    } else if ((cn[i] > 0) && axi && (abs(Th(i).x) < le[i] * 1e-6)) {
+      // on the axis: the tolerance from the selected edges at the vertex (not from the whole mesh, which can have parts
+      // not selected)
       double ci = c[i];
       if (cn[i] == 2) {
         ci = pi + ci;

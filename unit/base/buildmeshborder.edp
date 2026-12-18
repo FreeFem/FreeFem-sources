@@ -148,6 +148,14 @@ test(Mf.nv == Ad.nv && abs(Mf(ivd).x - (Ad(ivd).x + ud(Ad(ivd).x, Ad(ivd).y))) <
     for (int j = 0; j < Ba.nv; ++j) if (Ba(j).x < .01) c0[m] = c[j];
   }
   test(c0[0] == c0[1] && c0[1] == c0[2]);
+  for (int m = 0; m < 3; ++m) {    // with an unrelated triangulated part refined
+    int n = 4^m;
+    mesh Q = square(n, n, [10 + 10000*x, 10000*y]);
+    mesh Ba = buildmeshborder(ba(1)) + Q;
+    real[int] c = raxicurvature(Ba, 10);
+    for (int j = 0; j < Ba.nv; ++j) if (Ba(j).x < .01) c0[m] = c[j];
+  }
+  test(c0[0] == c0[1] && c0[1] == c0[2]);
   real[int] cm(3);
   for (int i = -1; i <= 1; i++) {
     real m = 1.e-8*i;

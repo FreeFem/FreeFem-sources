@@ -34,6 +34,8 @@
 #include <iostream>
 #include <cfloat>
 #include <map>
+#include <vector>
+#include <algorithm>
 #include "ufunction.hpp"
 #include "error.hpp"
 #include "RNM.hpp"
@@ -397,6 +399,8 @@ struct Mesh2::FindData {
   FQuadTree *tree;
   KN<OVertex> P;            // middle of the boundary edges, lab = 3*k+e
   KN<double> delta;
+  double halfmax;           // the largest distance from a point of a side to a point of the tree
+  double boxsize;           // the size of the box of the tree
   mutable KN<OVertex *> lp;
 
   FindData(const Mesh2 & TTh);
@@ -439,7 +443,7 @@ void SetFindBox(const Mesh2 & Th, const R2 & Pmin, const R2 & Pmax)
 
 Mesh2::FindData::FindData(const Mesh2 & TTh)
   : Th(TTh), v(new OVertex[TTh.nv]), bnormalv(0), quadtree(0), contening(new int[TTh.nv]),
-    bhead(new int[TTh.nv]), blink(new int[2*TTh.nbe]), behl(new int[TTh.nbe]), tree(0)
+    bhead(new int[TTh.nv]), blink(new int[2*TTh.nbe]), behl(new int[TTh.nbe]), tree(0), halfmax(0), boxsize(0)
 {
   const int nv = Th.nv, nt = Th.nt, nbe = Th.nbe;
   for (int i = 0; i < nv; i++) {
@@ -529,48 +533,62 @@ void Mesh2::FindData::BuildBoundary()
 {
   if (tree) return;
   const int nbe = Th.nbe, nt = Th.nt;
-  // the sides of the triangles on the true boundary (no adjacent triangle) which are no boundary edge of the mesh
-  // (e.g. removed by gluemesh(..., labtodel=)): also in the tree, so that a point outside is projected on the true
-  // boundary; none for an ordinary mesh
+  // the sides in the tree: the boundary edges in a triangle, and the sides of the triangles on the true boundary (no
+  // adjacent triangle) which are no boundary edge of the mesh (e.g. removed by gluemesh(..., labtodel=)), so that a
+  // point outside is projected on the true boundary (none for an ordinary mesh)
   KN<bool> listed(3*nt);
   listed = false;
+  std::vector<int> sides;    // 3*k+e
   for (int be = 0; be < nbe; ++be)
-    if (behl[be] >= 0) listed[behl[be]] = true;
-  int nfree = 0;
+    if (behl[be] >= 0) {
+      listed[behl[be]] = true;
+      sides.push_back(behl[be]);
+    }
   for (int k = 0; k < nt; ++k)
     for (int e = 0; e < 3; ++e) {
       int ee = e, kk = Th.ElementAdj(k, ee);
-      if ((kk < 0 || kk == k) && !listed[3*k + e]) nfree++;
+      if ((kk < 0 || kk == k) && !listed[3*k + e]) sides.push_back(3*k + e);
     }
-  P.resize(nbe + nfree);
-  delta.resize(nbe + nfree);
-  int nv = 0;
-  for (int be = 0; be < nbe; ++be) {    // all the boundary edges in a triangle
-    if (behl[be] < 0) continue;
-    const BorderElement & E = Th.be(be);
-    R2 A = E[0], B = E[1];
-    R2 AB(A, B);
-    R2 G = (A + B)*0.5;
-    double l = AB.norme()*1.5;
-    delta[nv] = l;
-    P[nv].lab = behl[be];    // element and edge
-    (R2 &) P[nv++] = G;
+  const int ns = sides.size();
+  // points of the tree: each side is cut in m equal parts of length <= hs, with a point in the middle of each part,
+  // so that every point of a side is at a distance <= halfmax (the largest half part) from a point of the tree;
+  // hs is the median length of the sides, at least 1/4 of the mean (at most 5 ns points)
+  std::vector<double> len(ns);
+  double perimeter = 0;
+  for (int i = 0; i < ns; ++i) {
+    const Triangle2 & K(Th[sides[i]/3]);
+    int e = sides[i]%3;
+    len[i] = R2(K[(e + 1)%3], K[(e + 2)%3]).norme();
+    perimeter += len[i];
   }
-  if (nfree)
-    for (int k = 0; k < nt; ++k)
-      for (int e = 0; e < 3; ++e) {
-        int ee = e, kk = Th.ElementAdj(k, ee);
-        if ((kk < 0 || kk == k) && !listed[3*k + e]) {
-          const Triangle2 & K(Th[k]);
-          R2 A = K[(e + 1)%3], B = K[(e + 2)%3];
-          delta[nv] = R2(A, B).norme()*1.5;
-          P[nv].lab = 3*k + e;
-          (R2 &) P[nv++] = (A + B)*0.5;
-        }
-      }
+  double hs = 0;
+  if (ns) {
+    std::vector<double> sl(len);
+    std::nth_element(sl.begin(), sl.begin() + ns/2, sl.end());
+    hs = max(sl[ns/2], perimeter/(4.*ns));
+  }
+  std::vector<int> m(ns);
+  int np = 0;
+  for (int i = 0; i < ns; ++i) {
+    m[i] = hs > 0 ? max(1, (int) ceil(len[i]/hs)) : 1;
+    np += m[i];
+  }
+  P.resize(np);
+  delta.resize(np);
+  halfmax = 0;
+  int nv = 0;
+  for (int i = 0; i < ns; ++i) {
+    const Triangle2 & K(Th[sides[i]/3]);
+    int e = sides[i]%3;
+    R2 A = K[(e + 1)%3], AB(A, K[(e + 2)%3]);
+    halfmax = max(halfmax, len[i]/(2*m[i]));
+    for (int j = 0; j < m[i]; ++j) {
+      delta[nv] = 1.5*len[i]/m[i];    // only for outside = 1 (close) or 2 (far)
+      P[nv].lab = sides[i];    // element and edge
+      (R2 &) P[nv++] = A + AB*((j + 0.5)/m[i]);
+    }
+  }
   lp.resize(nv);
-  OVertex *P0 = &P[0];
-  KN<double> d0 = delta;
   R2 Pn, Px;
   int i0 = 0;    // the box of the vertices of the triangles, as for the quadtree (the tree has the sides of triangles)
   while (i0 < Th.nv - 1 && contening[i0] < 0) ++i0;
@@ -583,77 +601,66 @@ void Mesh2::FindData::BuildBoundary()
     Px.x = Max(Px.x, Q.x);
     Px.y = Max(Px.y, Q.y);
   }
+  boxsize = Norme_infty(Px - Pn);
   tree = new FQuadTree(&P[0], Pn, Px, nv);
-  for (int i = 0; i < nv; ++i) {
-    int lvp = tree->ListNearestVertex(lp, nv, d0[i], P[i]);
-    for (int j = 0, k; j < lvp; ++j) {
-      k = lp[j] - P0;
-      delta[k] = max(delta[k], d0[i]);
-    }
-  }
 }
 
 int Mesh2::FindData::FindBoundary(R2 PP, R *l, int & outside) const
 {   // outside : 0 inside, 1 out close, 2 out far, -1 restart towards the inside
-  int nu = -1, ne = -1;
-  R dnu = 1e200;
-  R dl[3];
+  // The nearest side of the boundary to PP: a point of the tree on this side is at a distance <= dm + halfmax from PP
+  // (dm the distance to any point of the tree: the distance to its side is >= that to the nearest side), so all the
+  // sides with a point in this disk are candidates, and for each one the distance from PP to the side itself is
+  // computed; the nearest one (and the smallest 3*k+e if equal) does not depend on the order of the candidates.
+  // The point is given by NearestVertex (a point close to PP, found from the box of PP): TrueNearestVertex can go
+  // through the whole tree before the boxes near PP.
   outside = 0;
-  OVertex *p = tree->TrueNearestVertex(PP);
+  OVertex *p = tree->NearestVertex(PP);
   int i = p - (OVertex *) P;
-  long lvp = tree->ListNearestVertex(lp, lp.N(), delta[i], P[i]);
+  R dm = R2(PP, P[i]).norme(), rad = dm + halfmax;
+  // a box with the disk; for a point far away, the box of the whole tree (its centre is moved in the tree, and a
+  // larger box would overflow the integer coordinates)
+  long lvp = tree->ListNearestVertex(lp, lp.N(), min(rad*(1 + 1e-6), 2*boxsize), PP);
+  int nu = -1, ne = -1, labnu = -1;
+  R dnu = 1e200, lnu = 0, denu = 0;
   for (int j = 0; j < lvp; ++j) {
-    int k = lp[j]->lab/3;
-    int e = lp[j]->lab%3;
+    if (R2(PP, *lp[j]).norme() > rad*(1 + 1e-6)) continue;
+    int lab = lp[j]->lab, k = lab/3, e = lab%3;
     const Triangle2 & K = Th[k];
-    int nl[3], n = 0;
     const R2 & A(K[0]), & B(K[1]), & C(K[2]);
     R area2 = Area2(A, B, C);
     R eps = -area2*1e-6;
     l[0] = Area2(PP, B, C);
     l[1] = Area2(A, PP, C);
     l[2] = area2 - l[0] - l[1];
-    if (l[0] < eps) nl[n++] = 0;
-    if (l[1] < eps) nl[n++] = 1;
-    if (l[2] < eps) nl[n++] = 2;
-    if (n == 0) {
+    if (l[0] >= eps && l[1] >= eps && l[2] >= eps) {    // in the triangle
       l[0] /= area2;
       l[1] /= area2;
       l[2] /= area2;
       return k;
     }
-    if (nu < 0) nu = k;
-    {   // distance to the edges
-      R dn[3];
-      R de[3];
-      for (int j = 0; j < n; ++j) {
-        int jj = nl[j], j0 = (jj + 1)%3, j1 = (jj + 2)%3;
-        R2 AB = R2(K[j0], K[j1]), AP(K[j0], PP), BP(K[j1], PP);
-        R la = (AB, AP);
-        R lb = -(AB, BP);
-        R lab2 = AB.norme2();
-        if (la <= 0) de[j] = 0, dn[j] = AP.norme();
-        else if (lb <= 0) de[j] = 1, dn[j] = BP.norme();
-        else de[j] = la/lab2, dn[j] = -l[jj]/sqrt(lab2);
-      }
-      int j = 0;
-      if (n == 2 && dn[1] < dn[0]) j = 1;
-      if (dnu > dn[j]) {
-        nu = k;
-        ne = e;
-        int jj = nl[j], j0 = (jj + 1)%3, j1 = (jj + 2)%3;
-        dnu = dn[j];
-        dl[jj] = 0;
-        dl[j0] = 1 - de[j];
-        dl[j1] = de[j];
-      }
+    // the distance to the side e (vertices j0 j1)
+    int j0 = (e + 1)%3, j1 = (e + 2)%3;
+    R2 AB(K[j0], K[j1]), AP(K[j0], PP), BP(K[j1], PP);
+    R la = (AB, AP), lb = -(AB, BP), lab2 = AB.norme2();
+    R d, de;
+    if (la <= 0) de = 0, d = AP.norme();
+    else if (lb <= 0) de = 1, d = BP.norme();
+    else de = la/lab2, d = fabs(l[e])/sqrt(lab2);
+    if (d < dnu || (d == dnu && lab < labnu)) {
+      nu = k;
+      ne = e;
+      labnu = lab;
+      dnu = d;
+      denu = de;
+      lnu = l[e];    // > 0: PP on the inner side of the side
     }
   }
-  if (l[ne] > 0) outside = -1;    // restart towards the inside
+  ffassert(nu >= 0);    // the side of the nearest middle is in the disk
+  if (lnu > 0) outside = -1;    // restart towards the inside
   else outside = (dnu <= delta[i]) ? 1 : 2;
-  l[0] = dl[0];
-  l[1] = dl[1];
-  l[2] = dl[2];
+  l[ne] = 0;
+  l[(ne + 1)%3] = 1 - denu;
+  l[(ne + 2)%3] = denu;
   return nu;
 }
 
@@ -678,6 +685,8 @@ const Mesh2::Element * Mesh2::Find(R2 P, R2 & Phat, bool & outside, const Elemen
   const Element *triangles = elements;
   int CasePichon = 0;
   int securesearch = 0;
+  int itsave = -1;    // the projection on the nearest side of the boundary, if the point was not found from there
+  R2 Phatsave;
   // it00 (starting triangle given by the quadtree) is not set when tstart is given,
   // and it is read after a search that ends outside (test "it != it00" below): it then has
   // the value left by the last search without tstart, kept in a static
@@ -851,7 +860,9 @@ SECURESEARCH:
     int loutside;
     int itt = fd.FindBoundary(P, l, loutside);
     outside = loutside;
-    if (loutside == -1) {    // the point is towards the inside
+    if (loutside == -1) {    // the point is towards the inside: the walk again from there, the projection kept
+      itsave = itt;
+      Phatsave = R2(l[1], l[2]);
       it = itt;
       goto RESTART;
     }
@@ -896,7 +907,11 @@ SECURESEARCH:
       return &K;
     }
   }
-
+  if (itsave >= 0) {    // outside: the projection on the nearest side of the boundary
+    outside = true;
+    Phat = Phatsave;
+    return triangles + itsave;
+  }
   return rett;
 }
 
