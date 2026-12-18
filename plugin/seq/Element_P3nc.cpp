@@ -38,6 +38,7 @@
  */
 #include "ff++.hpp"
 #include "AddNewFE.h"
+#include "Mesh2_jet.hpp"    // Jet2: second derivatives
 
 // Attention probleme de numerotation des inconnues
 // -------------------------------------------------
@@ -47,102 +48,121 @@
 //
 /// ---------------------------------------------------------------
 namespace Fem2D {
-  static const QuadratureFormular1d &QFE = QF_GaussLegendre4;
-  static const GQuadratureFormular< R2 > &QFK = QuadratureFormular_T_5;
-
-  class TypeOfFE_P3nc : public TypeOfFE {
+  // P3nc finite element on a 2D mesh (triangles)
+  // Degrees of freedom and local numbering:
+  //   3 dof per edge e (edge i opposite to vertex i):
+  //     int_e lambda^e_0 v , int_e lambda^e_1 v , int_e lambda^e_0 lambda^e_1 v   (reference length 1)
+  //     where lambda^e_0, lambda^e_1 are the barycentric coordinates on the oriented edge,
+  //   1 dof on the triangle: int_K v (reference area 1).
+  // Polynomial space: P3.
+  // The second derivatives are implemented.
+  class TypeOfFE_P3nc_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
-    static int Data[];
+    typedef Mesh2 Mesh;
+    typedef Mesh2::Element Element;
+    typedef GFElement< Mesh2 > FElement;
+    static int dfon[];
+    static const QuadratureFormular1d &QFE;
+    static const GQuadratureFormular< R2 > &QFK;
 
-    TypeOfFE_P3nc( ) : TypeOfFE(10, 1, Data, 4, 1, 3 * 3 * QFE.n +  QFK.n, 3 * QFE.n + QFK.n, 0) {
-      int p = 0, k = 0;
-      const R2 Ph[] = {R2(0, 0), R2(1, 0), R2(0, 1)};
-
-      for (int i = 0; i < 3; i++) {
-        R2 A = Ph[(i + 1) % 3], B = Ph[(i + 2) % 3];
-        for (int j = 0; j < QFE.n; j++) {
-          R l0 = QFE[j].x, l1 = 1 - l0;
-          if(verbosity>4) cout << "k = " << k << " AND pij = " <<  pij_alpha.N( ) << endl;
-          pij_alpha[k++] = IPJ(3 * i, p, 0);
-          pij_alpha[k++] = IPJ(3 * i + 1, p, 0);
-          pij_alpha[k++] = IPJ(3 * i + 2, p, 0);
-          P_Pi_h[p++] = A * l0 + B * l1;
-        }
-      }
-
-      for (int i = 0; i < QFK.n; i++) {
-        if(verbosity>4) cout << "k = " << k << " AND pij = " <<  pij_alpha.N( ) << endl;
-        pij_alpha[k++] = IPJ(9, p, 0);
-        P_Pi_h[p++] = QFK[i];
-      }
-      if(verbosity>4)
-      {
-      cout << " QFE.n " << QFE.n << endl;
-      cout << " QFK.n " << QFK.n << endl;
-      cout << "k = " << k << " AND pij = " <<  pij_alpha.N( ) << endl;
-      cout << "p = " << p << " AND P_Pi_h = " <<  P_Pi_h.N( )<< endl;
-}
-      ffassert(k == this->pij_alpha.N( ));
-      ffassert(p == this->P_Pi_h.N( ));
-    }
-
-    void FB(const bool *whatd, const Mesh &Th, const Triangle &K, const RdHat &PHat,
+    TypeOfFE_P3nc_Mesh2( );
+    void FBjet(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
+               RNMK_ &val) const;    // the jets: only for the second derivatives
+    void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
             RNMK_ &val) const;
-    void Pi_h_alpha(const baseFElement &K, KN_< double > &v) const;
+    void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
+             int *nump) const;
   };
 
-  // const QuadratureFormular1d & TypeOfFE_P2pnc::QFE=QF_GaussLegendre3;
-  // const GQuadratureFormular<R2> &  TypeOfFE_P2pnc::QFK=QuadratureFormular_T_5;
+  int TypeOfFE_P3nc_Mesh2::dfon[] = {0, 3, 1, 0};    // dof per vertex, edge, triangle, volume
+  const QuadratureFormular1d &TypeOfFE_P3nc_Mesh2::QFE = QF_GaussLegendre4;
+  const GQuadratureFormular< R2 > &TypeOfFE_P3nc_Mesh2::QFK = QuadratureFormular_T_5;
 
-  int TypeOfFE_P3nc::Data[] = {3, 3, 3,  4, 4, 4,  5, 5, 5,  6,    // the support number  of the node of the df
-                                0, 1, 2,  0, 1, 2,  0, 1, 2, 0,    // the number of the df on  the node
-                                0, 0, 0,  1, 1, 1,  2, 2, 2, 3,    // the node of the df
-                                0, 0, 0,  0, 0, 0,  0, 0, 0, 0,     // the df come from which FE (generaly 0)
-                                0, 1, 2,  3, 4, 5,  6, 7, 8, 9,    // which are de df on sub FE
-                                0,    // for each compontant $j=0,N-1$ it give the sub FE associated
-                                0, 10};
-  void TypeOfFE_P3nc::Pi_h_alpha(
-    const baseFElement &K, KN_< double > &v) const {    // compute the coef of interpolation ...
-    const Triangle &T(K.T);
-    int k = 0;
-    R oe[3] = {T.EdgeOrientation(0), T.EdgeOrientation(1), T.EdgeOrientation(2)};
-    static int ddd = 10;
-
-    ++ddd;
+  TypeOfFE_P3nc_Mesh2::TypeOfFE_P3nc_Mesh2( )
+    : GTypeOfFE< Mesh2 >(dfon, 1, 4, 3 * 3 * QFE.n + QFK.n, 3 * QFE.n + QFK.n, false, true) {
+    int p = 0, k = 0;
+    const R2 Ph[] = {R2(0, 0), R2(1, 0), R2(0, 1)};
 
     for (int i = 0; i < 3; i++) {
-      for (int p = 0; p < QFE.n; ++p) {
-          double x = QFE[p].x;
-        R L0 = QFE[p].x , L1 = 1-QFE[p].x , L2 = L0*L1 ;
-        if (oe[i] < 0) {
-          swap(L0, L1);  //depend on edge orientation //No need to swap L2 since symmetric
+      R2 A = Ph[(i + 1) % 3], B = Ph[(i + 2) % 3];
+      for (int j = 0; j < QFE.n; j++) {
+        R l0 = QFE[j].x, l1 = 1 - l0;
+        for (int m = 0; m < 3; ++m, ++k) {
+          this->pInterpolation[k] = p;
+          this->cInterpolation[k] = 0;
+          this->dofInterpolation[k] = 3 * i + m;
+          this->coefInterpolation[k] = 0.;    // filled by set (depends on the edge orientation)
         }
-
-        if (ddd < 3) {
-          cout << p << " " << oe[i] << " " << L0 << " " << L1 << endl;
-        }
-
-        R cc0 = L0 * QFE[p].a;
-        R cc1 = L1 * QFE[p].a;
-        R cc2 = L2 * QFE[p].a;
-        v[k++] = cc0;
-        v[k++] = cc1;
-        v[k++] = cc2;
+        this->PtInterpolation[p++] = A * l0 + B * l1;
       }
     }
 
-    for (int p = 0; p < QFK.n; ++p)
-      v[k++] =  QFK[p].a;
+    for (int i = 0; i < QFK.n; i++, ++k) {
+      this->pInterpolation[k] = p;
+      this->cInterpolation[k] = 0;
+      this->dofInterpolation[k] = 9;
+      this->coefInterpolation[k] = QFK[i].a;
+      this->PtInterpolation[p++] = QFK[i];
+    }
 
-
-    ffassert(k == this->pij_alpha.N( ));
+    ffassert(k == this->NbcoefforInterpolation);
+    ffassert(p == this->NbPtforInterpolation);
   }
 
-  void TypeOfFE_P3nc::FB(const bool *whatd, const Mesh &TH, const Triangle &K, const RdHat &PHat,
-                          RNMK_ &val) const {
+  void TypeOfFE_P3nc_Mesh2::set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M,
+                                int ocoef, int odf, int *nump) const {
+    int k = ocoef;
+    for (int i = 0; i < 3; i++) {
+      int oe = K.EdgeOrientation(i);
+      for (int p = 0; p < QFE.n; ++p) {
+        R L0 = QFE[p].x, L1 = 1 - QFE[p].x, L2 = L0 * L1;
+        if (oe < 0) swap(L0, L1);    // L2 is symmetric
+        M.coef[k++] = L0 * QFE[p].a;
+        M.coef[k++] = L1 * QFE[p].a;
+        M.coef[k++] = L2 * QFE[p].a;
+      }
+    }
+    for (int p = 0; p < QFK.n; ++p) M.coef[k++] = QFK[p].a;
+    ffassert(k == ocoef + this->NbcoefforInterpolation);
+  }
+
+  void TypeOfFE_P3nc_Mesh2::FBjet(const What_d whatd, const Mesh &, const Element &K,
+                               const RdHat &PHat, RNMK_ &val) const {
+    static const double C1[10][10] = {
+      {-6, -6, 30, 6, 6, -30, 6, 6, -30, 0},          {6, 6, -30, -6, -6, 30, 6, 6, -30, 0},
+      {6, 6, -30, 6, 6, -30, -6, -6, 30, 0},          {54, 54, -270, -54, -54, 270, 18, -42, 90, 0},
+      {54, 54, -270, -42, 18, 90, -54, -54, 270, 0},  {-54, -54, 270, 54, 54, -270, -42, 18, 90, 0},
+      {18, -42, 90, 54, 54, -270, -54, -54, 270, 0},  {-54, -54, 270, 18, -42, 90, 54, 54, -270, 0},
+      {-42, 18, 90, -54, -54, 270, 54, 54, -270, 0},  {12, 12, -180, 12, 12, -180, 12, 12, -180, 60}};
+    assert(val.N( ) >= 10);
+    assert(val.M( ) == 1);
+    // (val is set by FB)
+
+    Jet2 l[3];
+    BaryJets(K, PHat, l);
+    const Jet2 &l0 = l[0], &l1 = l[1], &l2 = l[2];
+    Jet2 mo[] = {l0 * l0 * l0, l1 * l1 * l1, l2 * l2 * l2, l0 * l0 * l1, l0 * l0 * l2,
+                 l1 * l1 * l0, l1 * l1 * l2, l2 * l2 * l0, l2 * l2 * l1, l0 * l1 * l2};    // 10 monomials
+
+    int p[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};    // dof 2, 5, 8 do not depend on the edge orientation
+    if (K.EdgeOrientation(0) < 0) swap(p[0], p[1]);
+    if (K.EdgeOrientation(1) < 0) swap(p[3], p[4]);
+    if (K.EdgeOrientation(2) < 0) swap(p[6], p[7]);
+
+    for (int i = 0; i < 10; ++i) {
+      Jet2 f;
+      for (int j = 0; j < 10; ++j) f += C1[j][i] * mo[j];
+      PutJet(whatd, val, p[i], 0, f);
+    }
+  }
+
+  void TypeOfFE_P3nc_Mesh2::FB(const What_d whatd, const Mesh &Th, const Element &K,
+                               const RdHat &PHat, RNMK_ &val) const {
+    // the order of the floating-point operations below is required for reproducible results
+
     R2 A(K[0]), B(K[1]), C(K[2]);
     R l0 = 1 - PHat.x - PHat.y, l1 = PHat.x, l2 = PHat.y;
-    R oe[3] = {K.EdgeOrientation(0), K.EdgeOrientation(1), K.EdgeOrientation(2)};
+    R oe[3] = {(R)K.EdgeOrientation(0), (R)K.EdgeOrientation(1), (R)K.EdgeOrientation(2)};
     R l12[] = {
       l0 * l0 * l0, l1 * l1 * l1, l2 * l2 * l2,                                            //3
       l0 * l0 * l1, l0 * l0 * l2, l1 * l1 * l0, l1 * l1 * l2, l2 * l2 * l0, l2 * l2 * l1,  //6
@@ -216,7 +236,7 @@ namespace Fem2D {
 
  //No need to swap elemet 2, 5 and 8 since they are symmetric = do not depends on edge orientation
 
-    if (whatd[op_id]) {
+    if ((whatd & Fop_id)) {
       for (int i = 0; i < 10; ++i) {
         for (int j = 0; j < 10; ++j) {
           f0[p[i]] += C1[j][i] * l12[j];
@@ -224,7 +244,7 @@ namespace Fem2D {
       }
     }
 
-    if (whatd[op_dx] || whatd[op_dy]) {
+    if ((whatd & Fop_dx) || (whatd & Fop_dy)) {
       R2 D0 = K.H(0), D1 = K.H(1), D2 = K.H(2);
       R2 D12[] = {
                  D0 * (l0 * l0*3.),
@@ -239,7 +259,7 @@ namespace Fem2D {
                  D0 * (l1 * l2)  + D1* (l0 * l2) + D2* (l0 * l1) ,
                 };
 
-      if (whatd[op_dx]) {
+      if ((whatd & Fop_dx)) {
         RN_ f0x(val('.', 0, op_dx));
 
         for (int i = 0; i < 10; ++i) {
@@ -249,7 +269,7 @@ namespace Fem2D {
         }
       }
 
-      if (whatd[op_dy]) {
+      if ((whatd & Fop_dy)) {
         RN_ f0y(val('.', 0, op_dy));
 
         for (int i = 0; i < 10; ++i) {
@@ -259,10 +279,13 @@ namespace Fem2D {
         }
       }
     }
+      if (whatd & Fop_D2) FBjet(whatd & Fop_D2, Th, K, PHat, val);    // second derivatives
   }
+
 }    // namespace Fem2D
-static TypeOfFE_P3nc VTypeOfFE_P3nc;
-static AddNewFE P1dcLagrange("P3nc", &VTypeOfFE_P3nc);
+// link with FreeFem++
+static Fem2D::TypeOfFE_P3nc_Mesh2 P3nc_Mesh2;
+static AddNewFE Reg_P3nc_Mesh2("P3nc", &P3nc_Mesh2);    // the name P3nc and its 2D element
 
 static void finit( ) {
   // link with FreeFem++

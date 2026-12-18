@@ -3614,6 +3614,7 @@ namespace Fem2D {
   void TypeOfFE_P0Edge3ds0::FB(const What_d whatd, const Mesh &, const Element &K,
                                const RdHat &PHat, RNMK_ &val) const {
     assert(0);
+    val = 0;    // no basis function: 0, not the uninitialised array, without the assertion
   }
 
   // FE space Edge13ds0 useful to build a partition of unity for the FE space Edge13d of
@@ -3701,6 +3702,7 @@ namespace Fem2D {
   void TypeOfFE_P1Edge3ds0::FB(const What_d whatd, const Mesh &, const Element &K,
                                const RdHat &PHat, RNMK_ &val) const {
     assert(0);
+    val = 0;    // no basis function: 0, not the uninitialised array, without the assertion
   }
 
   // FE space Edge23ds0 useful to build a partition of unity for the FE space Edge23d of
@@ -3826,6 +3828,7 @@ namespace Fem2D {
   void TypeOfFE_P2Edge3ds0::FB(const What_d whatd, const Mesh &Th, const Mesh3::Element &K,
                                const RdHat &PHat, RNMK_ &val) const {
     assert(0);
+    val = 0;    // no basis function: 0, not the uninitialised array, without the assertion
   }
 
   class TypeOfFE_RT1_3d : public GTypeOfFE< Mesh3 > {

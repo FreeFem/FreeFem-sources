@@ -32,6 +32,10 @@
 
 #include <fstream>
 #include <iostream>
+#include <cfloat>
+#include <map>
+#include <vector>
+#include <algorithm>
 #include "ufunction.hpp"
 #include "error.hpp"
 #include "RNM.hpp"
@@ -46,6 +50,8 @@
 #include "rgraph.hpp"
 #include "fem.hpp"
 #include "PlotStream.hpp"
+
+extern long npichon2d;    // number of brute force searches (Mesh2::Find)
 
 namespace Fem2D {
 
@@ -296,7 +302,7 @@ void GSave2(FILE * ff,const Mesh & Th)
 	f << Gsend;
     }
 
- template   void GSave2<Mesh>(FILE * ff,const Mesh & Th) ;
+ template   void GSave2<Mesh2>(FILE * ff,const Mesh2 & Th) ;    // used by PlotStream << Mesh2 (Mesh2::GSave)
 
 
     Mesh2::Mesh2(FILE *f)
@@ -365,6 +371,801 @@ void GSave2(FILE * ff,const Mesh & Th)
 	ffassert( s== Gsend);
     }
 
+// ---------------------------------------------------------------------------------------------------------
+//  Point location on a Mesh2: the starting triangle is given by a quadtree of the vertices (FQuadTree, integer
+//  coordinates, on a copy of the vertices), then a walk in the triangles; a point outside is projected on the
+//  boundary.  The triangle, the reference point and the outside flag returned for a point on an edge, on a
+//  vertex or outside are part of the results of the scripts: this algorithm must not change.
+// ---------------------------------------------------------------------------------------------------------
+static inline int BinaryRandFind() {    // one value of the sequence of rand() by call (reproducible results)
+#ifdef RAND_MAX
+  const long HalfRandMax = RAND_MAX/2;
+  return rand() < HalfRandMax;
+#else
+  return rand() & 16384;
+#endif
+}
+
+struct Mesh2::FindData {
+  typedef Fem2D::Vertex OVertex;    // a vertex with its exterior normal: the points of FQuadTree
+  const Mesh2 & Th;
+  OVertex *v;               // copy of the vertices
+  R2 *bnormalv;             // normals of the boundary vertices
+  FQuadTree *quadtree;      // quadtree of the vertices
+  int *contening;           // a triangle of each vertex (the last one)
+  int *bhead, *blink;       // boundary edges of each vertex (chained list)
+  int *behl;                // 3*k+e : the triangle k and the edge e of each boundary edge
+  // boundary data, built at the first point found outside
+  FQuadTree *tree;
+  KN<OVertex> P;            // middle of the boundary edges, lab = 3*k+e
+  KN<double> delta;
+  double halfmax;           // the largest distance from a point of a side to a point of the tree
+  double boxsize;           // the size of the box of the tree
+  mutable KN<OVertex *> lp;
+
+  FindData(const Mesh2 & TTh);
+  ~FindData();
+  void BuildBoundary();
+  int FindBoundary(R2 PP, R *l, int & outside) const;
+private:
+  FindData(const FindData &);
+  void operator=(const FindData &);
+};
+
+// The messages of the generic kernel (GMesh2, BuildAdj, item(k,i), nb adj, HashTable, GTree, ...) are not printed
+// for a Mesh2: it has its own messages (see PrintMeshSummary).
+namespace {
+  struct QuietGeneric {
+    long v;
+    QuietGeneric() : v(verbosity) { if (verbosity > 1) verbosity = 1; }
+    ~QuietGeneric() { verbosity = v; }
+  };
+}
+
+// the boxes given by SetFindBox / SetFindQuadTreeBox (see Mesh2dn.hpp)
+namespace {
+  struct FindBox { R2 cMin, cMax; double coef; };
+  std::map<const Mesh2 *, FindBox> & FindBoxes() { static std::map<const Mesh2 *, FindBox> m; return m; }
+}
+void SetFindQuadTreeBox(const Mesh2 & Th, const R2 & cMin, const R2 & cMax, double coef)
+{
+  FindBox b;
+  b.cMin = cMin;
+  b.cMax = cMax;
+  b.coef = coef;
+  FindBoxes()[&Th] = b;
+}
+void SetFindBox(const Mesh2 & Th, const R2 & Pmin, const R2 & Pmax)
+{   // same formulas as the constructors of FQuadTree
+  R2 cMin(Pmin - (Pmax - Pmin)/2), cMax(Pmax + (Pmax - Pmin)/2);
+  SetFindQuadTreeBox(Th, cMin, cMax, MaxISize/Norme_infty(cMax - cMin));
+}
+
+Mesh2::FindData::FindData(const Mesh2 & TTh)
+  : Th(TTh), v(new OVertex[TTh.nv]), bnormalv(0), quadtree(0), contening(new int[TTh.nv]),
+    bhead(new int[TTh.nv]), blink(new int[2*TTh.nbe]), behl(new int[TTh.nbe]), tree(0), halfmax(0), boxsize(0)
+{
+  const int nv = Th.nv, nt = Th.nt, nbe = Th.nbe;
+  for (int i = 0; i < nv; i++) {
+    (R2 &) v[i] = (const R2 &) Th.vertices[i];
+    v[i].lab = Th.vertices[i].lab;
+  }
+  // the last triangle of each vertex
+  for (int i = 0; i < nv; i++) contening[i] = -1;
+  for (int it = 0; it < nt; it++)
+    for (int j = 0; j < 3; j++)
+      contening[Th(it, j)] = it;
+  // the boundary edges of each vertex
+  for (int i = 0; i < nv; i++) bhead[i] = -1;
+  for (int j = 0, j2 = 0; j < nbe; j++)
+    for (int k = 0; k < 2; k++, j2++) {
+      int i = Th(Th.be(j)[k]);
+      blink[j2] = bhead[i];
+      bhead[i] = j2;
+    }
+  // the triangle of each boundary edge: the one of the mesh (see Mesh2::BuildAdj); -1 for an edge in no triangle
+  for (int i = 0; i < nbe; i++) {
+    int e, k = Th.BoundaryElement(i, e);
+    behl[i] = e < 0 ? -1 : 3*k + e;
+  }
+  // the exterior normal at the vertices of the true boundary
+  bnormalv = new R2[nv];
+  R2 *n = bnormalv;
+  for (int k = 0; k < nt; k++)
+    for (int i = 0; i < 3; i++) {
+      int ii(i), kk = Th.ElementAdj(k, ii);
+      if (kk < 0 || kk == k) {
+        const Triangle2 & K(Th[k]);
+        int i0 = Th(k, (i + 1)%3), i1 = Th(k, (i + 2)%3);
+        R2 E = (R2) K[(i + 2)%3] - (R2) K[(i + 1)%3];
+        R2 N = R2(E.y, -E.x)/Norme2(E);
+        v[i0].SetNormal(n, N);
+        v[i1].SetNormal(n, N);
+      }
+    }
+  ffassert(n - bnormalv <= nv);
+  // the quadtree, on the bounding box of the vertices
+  R2 Pn, Px;
+  // the box of the vertices of the triangles only: a vertex of no triangle is not in the tree, and a box larger than
+  // the tree makes the search of the nearest vertex slow for the points between (e.g. near a detached edge)
+  int i0 = 0;
+  while (i0 < nv - 1 && contening[i0] < 0) ++i0;
+  Pn = Px = v[i0];
+  for (int i = 0; i < nv; i++) {
+    if (contening[i] < 0 && contening[i0] >= 0) continue;
+    const R2 & Q = v[i];
+    Pn.x = Min(Pn.x, Q.x);
+    Pn.y = Min(Pn.y, Q.y);
+    Px.x = Max(Px.x, Q.x);
+    Px.y = Max(Px.y, Q.y);
+  }
+  // only the vertices of a triangle: a vertex of no triangle (allowed in a Mesh2) gives no starting triangle
+  bool allused = true;
+  for (int i = 0; i < nv; i++)
+    if (contening[i] < 0) allused = false;
+  std::map<const Mesh2 *, FindBox>::const_iterator ib = FindBoxes().find(&Th);
+  if (ib == FindBoxes().end())
+    quadtree = new FQuadTree(v, Pn, Px, allused ? nv : 0);
+  else {    // the box given by the tool which built the mesh
+    quadtree = new FQuadTree();
+    quadtree->cMin = ib->second.cMin;
+    quadtree->cMax = ib->second.cMax;
+    quadtree->coef = ib->second.coef;
+  }
+  if (ib != FindBoxes().end() || !allused)
+    for (int i = 0; i < nv; i++)
+      if (contening[i] >= 0) quadtree->Add(v[i]);
+}
+
+Mesh2::FindData::~FindData()
+{
+  delete tree;
+  delete quadtree;
+  delete [] behl;
+  delete [] blink;
+  delete [] bhead;
+  delete [] contening;
+  delete [] bnormalv;
+  delete [] v;
+}
+
+void Mesh2::FindData::BuildBoundary()
+{
+  if (tree) return;
+  const int nt = Th.nt;
+  // the sides in the tree: the sides of the triangles on the true boundary (no adjacent triangle), boundary edges of
+  // the mesh or not (e.g. removed by gluemesh(..., labtodel=)); not the internal boundary edges: the nearest point of
+  // the mesh to a point outside is on the true boundary, and a point near an internal edge is inside
+  std::vector<int> sides;    // 3*k+e
+  for (int k = 0; k < nt; ++k)
+    for (int e = 0; e < 3; ++e) {
+      int ee = e, kk = Th.ElementAdj(k, ee);
+      if (kk < 0 || kk == k) sides.push_back(3*k + e);
+    }
+  const int ns = sides.size();
+  // points of the tree: each side is cut in m equal parts of length <= hs, with a point in the middle of each part,
+  // so that every point of a side is at a distance <= halfmax (the largest half part) from a point of the tree;
+  // hs is the median length of the sides, at least 1/4 of the mean (at most 5 ns points)
+  std::vector<double> len(ns);
+  double perimeter = 0;
+  for (int i = 0; i < ns; ++i) {
+    const Triangle2 & K(Th[sides[i]/3]);
+    int e = sides[i]%3;
+    len[i] = R2(K[(e + 1)%3], K[(e + 2)%3]).norme();
+    perimeter += len[i];
+  }
+  double hs = 0;
+  if (ns) {
+    std::vector<double> sl(len);
+    std::nth_element(sl.begin(), sl.begin() + ns/2, sl.end());
+    hs = max(sl[ns/2], perimeter/(4.*ns));
+  }
+  std::vector<int> m(ns);
+  int np = 0;
+  for (int i = 0; i < ns; ++i) {
+    m[i] = hs > 0 ? max(1, (int) ceil(len[i]/hs)) : 1;
+    np += m[i];
+  }
+  P.resize(np);
+  delta.resize(np);
+  halfmax = 0;
+  int nv = 0;
+  for (int i = 0; i < ns; ++i) {
+    const Triangle2 & K(Th[sides[i]/3]);
+    int e = sides[i]%3;
+    R2 A = K[(e + 1)%3], AB(A, K[(e + 2)%3]);
+    halfmax = max(halfmax, len[i]/(2*m[i]));
+    for (int j = 0; j < m[i]; ++j) {
+      delta[nv] = 1.5*len[i]/m[i];    // only for outside = 1 (close) or 2 (far)
+      P[nv].lab = sides[i];    // element and edge
+      (R2 &) P[nv++] = A + AB*((j + 0.5)/m[i]);
+    }
+  }
+  lp.resize(nv);
+  R2 Pn, Px;
+  int i0 = 0;    // the box of the vertices of the triangles, as for the quadtree (the tree has the sides of triangles)
+  while (i0 < Th.nv - 1 && contening[i0] < 0) ++i0;
+  Pn = Px = v[i0];
+  for (int i = 0; i < Th.nv; i++) {
+    if (contening[i] < 0 && contening[i0] >= 0) continue;
+    const R2 & Q = v[i];
+    Pn.x = Min(Pn.x, Q.x);
+    Pn.y = Min(Pn.y, Q.y);
+    Px.x = Max(Px.x, Q.x);
+    Px.y = Max(Px.y, Q.y);
+  }
+  boxsize = Norme_infty(Px - Pn);
+  tree = new FQuadTree(&P[0], Pn, Px, nv);
+}
+
+int Mesh2::FindData::FindBoundary(R2 PP, R *l, int & outside) const
+{
+  // 2 * the signed area of the triangle k with its vertex e replaced by Q: > 0 if Q is on the inner side of the side e
+  auto Lambda = [this](int k, int e, const R2 & Q) {
+    const Triangle2 & K(Th[k]);
+    return Area2(e == 0 ? Q : (const R2 &) K[0], e == 1 ? Q : (const R2 &) K[1], e == 2 ? Q : (const R2 &) K[2]);
+  };   // outside : 0 inside, 1 out close, 2 out far, -1 restart towards the inside
+  // The nearest side of the boundary to PP: a point of the tree on this side is at a distance <= dm + halfmax from PP
+  // (dm the distance to any point of the tree: the distance to its side is >= that to the nearest side), so all the
+  // sides with a point in this disk are candidates, and for each one the distance from PP to the side itself is
+  // computed; the nearest one (and the smallest 3*k+e if equal) does not depend on the order of the candidates.
+  // The point is given by NearestVertex (a point close to PP, found from the box of PP): TrueNearestVertex can go
+  // through the whole tree before the boxes near PP.
+  outside = 0;
+  OVertex *p = tree->NearestVertex(PP);
+  int i = p - (OVertex *) P;
+  R dm = R2(PP, P[i]).norme(), rad = dm + halfmax;
+  // a box with the disk; for a point far away, the box of the whole tree (its centre is moved in the tree, and a
+  // larger box would overflow the integer coordinates)
+  // in the integer coordinates of the tree: rounded up, plus one cell (a truncation could exclude the next cell)
+  long hx = (long) ceil(tree->coef*min(rad*(1 + 1e-6), 2*boxsize)) + 1;
+  if (hx > MaxISize) hx = MaxISize;
+  FQuadTree::I2 IP = tree->R2ToI2(PP);
+  long lvp = tree->ListNearestVertex(lp, lp.N(), hx, IP.x, IP.y);
+  int nu = -1, ne = -1, labnu = -1;
+  R dnu = 1e200, lnu = 0, denu = 0;
+  for (int j = 0; j < lvp; ++j) {
+    if (R2(PP, *lp[j]).norme() > rad*(1 + 1e-6)) continue;
+    int lab = lp[j]->lab, k = lab/3, e = lab%3;
+    const Triangle2 & K = Th[k];
+    const R2 & A(K[0]), & B(K[1]), & C(K[2]);
+    R area2 = Area2(A, B, C);
+    R eps = -area2*1e-6;
+    l[0] = Area2(PP, B, C);
+    l[1] = Area2(A, PP, C);
+    l[2] = area2 - l[0] - l[1];
+    if (l[0] >= eps && l[1] >= eps && l[2] >= eps) {    // in the triangle
+      l[0] /= area2;
+      l[1] /= area2;
+      l[2] /= area2;
+      return k;
+    }
+    // the distance to the side e (vertices j0 j1)
+    int j0 = (e + 1)%3, j1 = (e + 2)%3;
+    R2 AB(K[j0], K[j1]), AP(K[j0], PP), BP(K[j1], PP);
+    R la = (AB, AP), lb = -(AB, BP), lab2 = AB.norme2();
+    R d, de;
+    if (la <= 0) de = 0, d = AP.norme();
+    else if (lb <= 0) de = 1, d = BP.norme();
+    else de = la/lab2, d = fabs(l[e])/sqrt(lab2);
+    if (d < dnu || (d == dnu && lab < labnu)) {
+      nu = k;
+      ne = e;
+      labnu = lab;
+      dnu = d;
+      denu = de;
+      lnu = l[e];    // > 0: PP on the inner side of the side
+    }
+  }
+  ffassert(nu >= 0);    // the side of the nearest middle is in the disk
+  bool inside = lnu > 0;    // PP on the inner side of its nearest side
+  if (denu == 0 || denu == 1) {
+    // the projection is a vertex V: the boundary sides at V are at the same distance, and PP is inside near V if it is
+    // on the inner side of the two sides at a convex vertex, of one of them at a reflex vertex
+    const int iv = Th(nu, (ne + (denu == 0 ? 1 : 2))%3);
+    int labs[8], ns = 0, nin = 0;
+    for (int j = 0; j < lvp && ns < 8; ++j) {
+      int lab = lp[j]->lab, k = lab/3, e = lab%3;
+      if (Th(k, (e + 1)%3) != iv && Th(k, (e + 2)%3) != iv) continue;
+      int ee = e, kk = Th.ElementAdj(k, ee);
+      if (kk >= 0 && kk != k) continue;    // an internal edge
+      bool seen = false;
+      for (int m = 0; m < ns; ++m) seen = seen || labs[m] == lab;
+      if (seen) continue;
+      labs[ns++] = lab;
+      if (Lambda(k, e, PP) > 0) nin++;
+    }
+    if (ns == 2) {    // convex at V: the other vertex of the second side on the inner side of the first one
+      int k2 = labs[1]/3, e2 = labs[1]%3;
+      int w = Th(k2, (e2 + 1)%3) == iv ? Th(k2, (e2 + 2)%3) : Th(k2, (e2 + 1)%3);
+      bool convex = Lambda(labs[0]/3, labs[0]%3, Th(w)) > 0;
+      inside = convex ? nin == 2 : nin >= 1;
+    }
+    else
+      inside = nin >= 1;    // (a vertex with more boundary sides) the walk again from the triangle
+  }
+  if (inside) outside = -1;    // restart towards the inside
+  else outside = (dnu <= delta[i]) ? 1 : 2;
+  l[ne] = 0;
+  l[(ne + 1)%3] = 1 - denu;
+  l[(ne + 2)%3] = denu;
+  return nu;
+}
+
+Mesh2::~Mesh2()
+{
+  delete [] beofelement;
+  delete finddata;
+  FindBoxes().erase(this);
+  {
+    QuietGeneric quiet;    // no message of the destructor of the GTree
+    delete gtree;
+    gtree = 0;
+  }
+}
+
+const Mesh2::Element * Mesh2::Find(R2 P, R2 & Phat, bool & outside, const Element * tstart) const
+{
+  if (nt == 0)    // no triangle: no point location (a script error, which can be caught)
+    throw(ErrorExec("mesh: no triangle in the mesh, the point cannot be located", 1));
+  if (!finddata) finddata = new FindData(*this);
+  FindData & fd = *finddata;
+  const Element *triangles = elements;
+  int CasePichon = 0;
+  int securesearch = 0;
+  int itsave = -1;    // the projection on the nearest side of the boundary, if the point was not found from there
+  R2 Phatsave;
+  // it00 (starting triangle given by the quadtree) is not set when tstart is given,
+  // and it is read after a search that ends outside (test "it != it00" below): it then has
+  // the value left by the last search without tstart, kept in a static
+  // variable (interpolation matrices, searchMethod > 0); required for reproducible results.
+  static int lastit00 = -1;
+  int it, j, it00 = lastit00;
+  const Element *rett = 0;
+  if (tstart)
+    it = (*this)(tstart);
+  else {
+    const FindData::OVertex *v = fd.quadtree->NearestVertex(P);
+    ffassert(v);
+    lastit00 = it00 = it = fd.contening[v - fd.v];
+  }
+RESTART:
+  outside = true;
+  int iib = -1;
+  R dP = DBL_MAX;
+  R2 PPhat;
+  const Element *tt = 0;
+  int k = 0, kout = 0;
+  kfind++;
+  while (1) {
+    const Element & K(triangles[it]);
+    kthrough++;
+    if (k++ >= 10000) {
+      ffassert(k++ < 10000);
+    }
+    int kk, n = 0, nl[3] = {};
+
+    const R2 & A(K[0]), & B(K[1]), & C(K[2]);
+    R l[3] = {0, 0, 0};
+    R area2 = Area2(A, B, C);    // 2*area of the triangle
+    R eps = -area2*1e-6;
+    l[0] = Area2(P, B, C);
+    l[1] = Area2(A, P, C);
+    l[2] = area2 - l[0] - l[1];
+    if (l[0] < eps) nl[n++] = 0;
+    if (l[1] < eps) nl[n++] = 1;
+    if (l[2] < eps) nl[n++] = 2;
+
+    if (n == 0) {    // interior => return
+      outside = false;
+      Phat = R2(l[1]/area2, l[2]/area2);
+      return &K;
+    }
+    else if (n == 1)
+      kk = 0;
+    else
+      kk = BinaryRandFind() ? 1 : 0;
+
+    j = nl[kk];
+
+    int jj0 = j;
+    int itt = ElementAdj(it, jj0);
+    if (itt != it && itt >= 0) {
+      dP = DBL_MAX;
+      it = itt;
+      continue;
+    }
+
+    // edge j on border
+    l[j] = 0;
+
+    if (n == 2) {
+      kk = 1 - kk;
+      j = nl[kk];
+      jj0 = j;
+      itt = ElementAdj(it, jj0);
+      if (itt >= 0 && itt != it) {
+        dP = DBL_MAX;
+        it = itt;
+        continue;
+      }
+      // on a corner of the mesh
+      l[0] = l[1] = l[2] = 0.;
+      l[3 - nl[0] - nl[1]] = 1.;
+      Phat = R2(l[1], l[2]);
+      rett = triangles + it;
+      if (outside) goto SECURESEARCH;
+      return rett;
+    }
+    // on the border: orthogonal projection
+
+    kout++;
+
+    int j0 = (j + 1)%3, i0 = (*this)(it, j0);
+    int j1 = (j + 2)%3, i1 = (*this)(it, j1);
+    int ii = 0, jj = 0, iii = 0;
+    bool ret = false;
+
+    R2 AB = R2(K[j0], K[j1]), AP(K[j0], P), BP(K[j1], P);
+    R la = (AB, AP);
+    R lb = -(AB, BP);
+    if (la < 0)
+      ii = i0, jj = j0, iii = i1;
+    else if (lb < 0)
+      ii = i1, jj = j1, iii = i0;
+    else    // projection between A and B
+      ret = true;
+    if (!ret) {    // check that the distance decreases
+      R2 Pjj(P, K[jj]);
+      R dd = (Pjj, Pjj);
+      if (dd >= dP) {
+        Phat = PPhat;
+        rett = tt;
+        if (outside) goto SECURESEARCH;
+        return tt;
+      }
+      else {
+        l[0] = l[1] = l[2] = 0;
+        l[jj] = 1;
+        PPhat.x = l[1];
+        PPhat.y = l[2];
+        dP = dd;
+        tt = triangles + it;
+      }
+    }
+    if (ret || ii == iib) {
+      l[j] = 0;
+      l[j0] = Max(0., Min(+lb/(la + lb), 1.));
+      l[j1] = 1 - l[j0];
+      Phat = R2(l[1], l[2]);
+      rett = triangles + it;
+      if (outside) goto SECURESEARCH;
+      return rett;
+    }
+    bool ok = false;
+    // next edge on the boundary
+    for (int p = fd.bhead[ii]; p >= 0; p = fd.blink[p]) {
+      int e = p/2;
+      const BorderElement & E = be(e);
+      if (fd.behl[e] >= 0 && (*this)(E[0]) != iii && (*this)(E[1]) != iii) {    // not the edge i0 i1, in a triangle
+        ok = true;
+        iib = ii;
+        it = fd.behl[e]/3;    // next triangle
+        break;
+      }
+    }
+    if (!ok) {    // no other boundary edge of the mesh at ii (e.g. removed by gluemesh(..., labtodel=)): the next side
+      // of the true boundary at ii, turning around ii from the side i0 i1 through the adjacent triangles
+      int t = it, s = j;    // the triangle and its side just crossed (or the side i0 i1)
+      for (int nturn = 0; nturn < nt && !ok; ++nturn) {    // at most all the triangles around ii
+        int a = (*this)(t, 0) == ii ? 0 : (*this)(t, 1) == ii ? 1 : 2;    // ii in t
+        int s2 = 3 - s - a;    // the other side of t with ii
+        int s3 = s2, t2 = ElementAdj(t, s3);
+        if (t2 < 0 || t2 == t) {    // s2 on the true boundary
+          ok = true;
+          iib = ii;
+          it = t;
+        }
+        else {
+          t = t2;
+          s = s3;
+        }
+      }
+      if (!ok) {    // not found (should not happen): stop at the vertex
+        Phat = PPhat;
+        rett = tt;
+        if (outside) goto SECURESEARCH;
+        return tt;
+      }
+    }
+  }
+SECURESEARCH:
+
+  static long count = 0;
+  if (securesearch++ == 0) fd.BuildBoundary();
+  if (securesearch == 1 && fd.lp.N() > 0) {    // no boundary edge in a triangle (all in no triangle): no boundary search
+    R l[3];
+    int loutside;
+    int itt = fd.FindBoundary(P, l, loutside);
+    outside = loutside;
+    if (loutside == -1) {    // the point is towards the inside: the walk again from there, the projection kept
+      itsave = itt;
+      Phatsave = R2(l[1], l[2]);
+      it = itt;
+      goto RESTART;
+    }
+    if (searchMethod == 0 || !outside) {
+      Phat = R2(l[1], l[2]);
+      return triangles + itt;
+    }
+  }
+
+  CasePichon++;
+  if (CasePichon == 1) {    // another starting triangle
+    R2 PF = (*rett)(Phat);
+    R2 PP = P + (P - PF);
+    const FindData::OVertex *v = fd.quadtree->NearestVertexWithNormal(PP);
+    if (!v) {
+      v = fd.quadtree->NearestVertex(P);
+      assert(v);
+    }
+    it = fd.contening[v - fd.v];
+    if (it != it00) goto RESTART;
+  }
+
+  ::npichon2d++;
+  // brute force
+  for (int k = 0; k < nt; ++k) {
+    int n = 0;
+    const Element & K = triangles[k];
+    const R2 & A(K[0]), & B(K[1]), & C(K[2]);
+    R l[3] = {0, 0, 0};
+    R area2 = 2*K.mesure();    // the stored area (as develop: K.area)
+    R eps = -area2*1e-6;
+    l[0] = Area2(P, B, C);
+    l[1] = Area2(A, P, C);
+    l[2] = area2 - l[0] - l[1];
+    if (l[0] < eps) n++;
+    if (l[1] < eps) n++;
+    if (l[2] < eps) n++;
+    if (n == 0) {    // interior => return
+      outside = false;
+      Phat = R2(l[1]/area2, l[2]/area2);
+      if (verbosity > 2 && count++ < 100) cout << " BUG in new search method????" << endl;
+      return &K;
+    }
+  }
+  if (itsave >= 0) {    // outside: the projection on the nearest side of the boundary
+    outside = true;
+    Phat = Phatsave;
+    return triangles + itsave;
+  }
+  return rett;
+}
+
+// The groups of equal edges (same two vertices) of the triangles: grp[3*k+e] is the group of the edge e of the triangle
+// k (the vertices (e+1)%3, (e+2)%3), numbered from 0, and, if bgrp is given, bgrp[i] is the group of the boundary edge i
+// (-1: its two vertices are the edge of no triangle). Returns the number of groups. Linear time and memory for any
+// numbering of the vertices (counting sort by the smallest vertex, then a mark by the other vertex): no hash table,
+// no chain by a function of the vertex numbers.
+static int EdgeGroups(const Mesh2 & Th, int *grp, int *bgrp)
+{
+	const int nv=Th.nv, ne=3*Th.nt, nbe = bgrp ? Th.nbe : 0;
+	int *first = new int[nv+1], *order = new int[ne], *mark = new int[nv];
+	int *va = new int[ne], *vb = new int[ne];    // the smallest and the largest vertex of each edge (itemadj)
+	for (int k=0,nk=0;k<Th.nt;++k)
+	  {
+	    const int i0=Th(k,0), i1=Th(k,1), i2=Th(k,2);
+	    const int e[3][2]={{i1,i2},{i2,i0},{i0,i1}};    // edge j: the vertices (j+1)%3, (j+2)%3 (nvadj)
+	    for (int j=0;j<3;++j,++nk)
+	      {
+	        va[nk]=Min(e[j][0],e[j][1]);
+	        vb[nk]=Max(e[j][0],e[j][1]);
+	      }
+	  }
+	for (int i=0;i<=nv;++i) first[i]=0;
+	for (int nk=0;nk<ne;++nk) first[va[nk]+1]++;
+	for (int i=0;i<nv;++i) first[i+1]+=first[i];
+	for (int nk=0;nk<ne;++nk) order[first[va[nk]]++]=nk;    // by smallest vertex, nk increasing
+	for (int i=nv;i>0;--i) first[i]=first[i-1];
+	first[0]=0;
+	// the boundary edges by smallest vertex
+	int *bfirst = 0, *border = 0, *bb = 0;
+	if (nbe)
+	  {
+	    bfirst = new int[nv+1];
+	    border = new int[nbe];
+	    bb = new int[nbe];    // the largest vertex
+	    for (int i=0;i<=nv;++i) bfirst[i]=0;
+	    for (int i=0;i<nbe;++i)
+	      {
+	        int i0=Th(Th.be(i)[0]), i1=Th(Th.be(i)[1]);
+	        bb[i]=Max(i0,i1);
+	        bfirst[Min(i0,i1)+1]++;
+	      }
+	    for (int i=0;i<nv;++i) bfirst[i+1]+=bfirst[i];
+	    for (int i=0;i<nbe;++i) border[bfirst[Min(Th(Th.be(i)[0]),Th(Th.be(i)[1]))]++]=i;
+	    for (int i=nv;i>0;--i) bfirst[i]=bfirst[i-1];
+	    bfirst[0]=0;
+	  }
+	for (int i=0;i<nv;++i) mark[i]=-1;
+	int ng=0;
+	for (int a=0;a<nv;++a)
+	  {
+	    for (int j=first[a];j<first[a+1];++j)
+	      {
+	        int b=vb[order[j]];
+	        if (mark[b]<0) mark[b]=ng++;
+	        grp[order[j]]=mark[b];
+	      }
+	    if (nbe)
+	      for (int j=bfirst[a];j<bfirst[a+1];++j) bgrp[border[j]]=mark[bb[border[j]]];
+	    for (int j=first[a];j<first[a+1];++j) mark[vb[order[j]]]=-1;
+	  }
+	delete [] bb;
+	delete [] border;
+	delete [] bfirst;
+	delete [] vb;
+	delete [] va;
+	delete [] mark;
+	delete [] order;
+	delete [] first;
+	return ng;
+}
+
+// beofelement from the groups of EdgeGroups: the last boundary edge of the group of each edge of triangle
+static void BoundaryEdgeOfGroups(int ne, int nbe, int ng, const int *grp, const int *bgrp, int *beofelement)
+{
+	int *lastb = new int[ng];
+	for (int g=0;g<ng;++g) lastb[g]=-1;
+	for (int ib=0;ib<nbe;++ib)
+	  if (bgrp[ib]>=0) lastb[bgrp[ib]]=ib;
+	for (int n=0;n<ne;++n) beofelement[n]=lastb[grp[n]];
+	delete [] lastb;
+}
+
+void Mesh2::BuildBoundaryEdgeOfElement()
+{
+	// beofelement[3*k+e] : the boundary edge with the two vertices of the edge e of the triangle k (or -1), seen
+	// from the two triangles of an internal boundary edge; the last one if an edge is given several times
+	delete [] beofelement;
+	beofelement = new int[3*nt];
+	for (int i=0;i<3*nt;i++) beofelement[i]=-1;
+	if (nt==0 || nbe==0) return;
+	int *grp = new int[3*nt], *bgrp = new int[nbe];
+	int ng = EdgeGroups(*this,grp,bgrp);
+	BoundaryEdgeOfGroups(3*nt,nbe,ng,grp,bgrp,beofelement);
+	delete [] bgrp;
+	delete [] grp;
+}
+
+// The messages of the construction of a 2D mesh, with
+// their verbosity conditions
+static void PrintMeshSummary(const Mesh2 & Th)
+{
+  if (verbosity <= 1) return;
+  int nbedges = 0, nbbedges = 0;    // edges, edges with one triangle
+  for (int k = 0; k < Th.nt; k++)
+    for (int i = 0; i < 3; i++) {
+      int ii(i), kk = Th.ElementAdj(k, ii);
+      if (kk < 0 || kk == k) nbbedges++, nbedges++;
+      else if (k < kk || (k == kk && i < ii)) nbedges++;
+    }
+  cout << "    Nb of Vertices " << Th.nv << " ,  Nb of Triangles " << Th.nt << endl;
+  cout << "    Nb of edge on user boundary  " << Th.nbe << " ,  Nb of edges on true boundary  " << nbbedges << endl;
+  if (verbosity > 2) cout << " number of real boundary edges " << nbbedges << endl;
+  if (verbosity > 4) {
+    cout << "    Number of Edges                 = " << nbedges << endl;
+    cout << "    Number of Boundary Edges        = " << nbbedges << " neb = " << Th.nbe << endl;
+    cout << "    Nb Of Mortars with Paper Def    = " << 0 << " Nb Of Mortars = " << 0;
+    cout << "    Euler Number nt- NbOfEdges + nv = " << Th.nt - nbedges + Th.nv
+         << "= Nb of Connected Componant - Nb Of Hole " << endl;
+  }
+}
+
+void Mesh2::BuildAdj()
+{
+	if (TheAdjacencesLink!=0) return;    // already built
+	// adjacency of the triangles: the generic construction (GenericMesh::BuildAdj without the boundary edges: with
+	// them, it changes the orientation of the boundary edges and stops if a boundary edge is in no triangle), with the
+	// same processing of the edges in the same order, but the equal edges are found by a linear grouping (EdgeGroups)
+	// instead of a hash table: linear time and memory for any numbering, same TheAdjacencesLink
+	int *grp = 0, *bgrp = 0, ng = 0;    // the groups of equal edges: triangles, boundary edges
+	{
+	  const int ne = 3*nt;
+	  TheAdjacencesLink = new int[ne];
+	  grp = new int[ne];
+	  bgrp = new int[nbe];
+	  ng = EdgeGroups(*this,grp,bgrp);
+	  // the loop of GenericMesh::BuildAdj, the state of a group being the value p->v of the hash table
+	  int *state = new int[ng];
+	  bool *present = new bool[ng];
+	  for (int g=0;g<ng;++g) present[g]=false;
+	  int nba=0;
+	  nadjnomanifold=0;
+	  for (int nk=0;nk<ne;++nk)
+	    {
+	      TheAdjacencesLink[nk]=-1;
+	      const int g=grp[nk];
+	      if (!present[g]) { present[g]=true; state[g]=nk; nba++; }
+	      else if (state[g]<0)
+	        {    // no manifold
+	          int nk1=-1-state[g];
+	          int nk2=TheAdjacencesLink[nk1];
+	          if (nk2>=0) { nadjnomanifold++; TheAdjacencesLink[nk1]=nk; TheAdjacencesLink[nk]=nk2; }
+	        }
+	      else
+	        {
+	          TheAdjacencesLink[nk]=state[g];
+	          TheAdjacencesLink[state[g]]=nk;
+	          state[g]=-1-nk;
+	          nba--;
+	        }
+	    }
+	  int nbordnomanifold=0;
+	  if (nadjnomanifold)
+	    {    // remove all adj of no manifold border: -2 in all the list (as GenericMesh::BuildAdj)
+	      for (int p=0;p<ne;++p)
+	        {
+	          int pp=TheAdjacencesLink[p];
+	          if (pp>0 && TheAdjacencesLink[pp]>=0 && TheAdjacencesLink[pp]!=p)
+	            {
+	              ++nbordnomanifold;
+	              TheAdjacencesLink[p]=-2;
+	              while (pp>=0 && TheAdjacencesLink[pp]>=0)
+	                {
+	                  int ppp=pp;
+	                  pp=TheAdjacencesLink[pp];
+	                  TheAdjacencesLink[ppp]=-2;
+	                }
+	            }
+	        }
+	      if (verbosity) cerr << "  --- Warning no manifold obj nb:" << nbordnomanifold << " adj " << nadjnomanifold << " of  dim =2" << endl;
+	    }
+	  delete [] present;
+	  delete [] state;
+	}
+	delete [] BoundaryElementHeadLink;
+	BoundaryElementHeadLink = new int[nbe];
+	// triangle and edge of each boundary edge (reproducible results: the order of this search is fixed). The equal
+	// edges of the triangles (one group of EdgeGroups) are chained, the last one first; a boundary edge (i0,i1)
+	// takes the first edge of the list of its group which goes from i0 to i1 (triangle on the left of the boundary
+	// edge), otherwise the last edge of the list (smallest 3*k+e), and -1 if the edge is in no triangle (tolerated,
+	// with a message). Linear for any numbering of the vertices.
+	const int ne = 3*nt;
+	int *head = new int[ng], *link = new int[ne];
+	for (int g=0;g<ng;g++) head[g]=-1;
+	for (int n=0;n<ne;n++)
+	  {
+	    link[n]=head[grp[n]];
+	    head[grp[n]]=n;
+	  }
+	int nbbadsensedge=0;
+	for (int i=0;i<nbe;i++)
+	  {
+	    int i0=(*this)(be(i)[0]), i1=(*this)(be(i)[1]);
+	    BoundaryElementHeadLink[i]=-1;
+	    int badsens=1;
+	    for (int n = bgrp[i]>=0 ? head[bgrp[i]] : -1; n>=0; n=link[n])
+	      {
+	        BoundaryElementHeadLink[i]=n;
+	        if (i0==(*this)(n/3,(n%3+1)%3)) {badsens=0;break;}    // the good side of the edge
+	      }
+	    if (BoundaryElementHeadLink[i]<0 && verbosity && nt)    // no triangle (buildmeshborder): no message
+	      cout << "   Warning: the boundary edge " << i << " is not in the mesh " << i0 << " " << i1 << endl;
+	    else if (badsens) nbbadsensedge++;
+	  }
+	delete [] link;
+	delete [] head;
+	// the boundary edge of each edge of triangle (as BuildBoundaryEdgeOfElement, with the groups already built)
+	delete [] beofelement;
+	beofelement = new int[ne];
+	for (int i=0;i<ne;i++) beofelement[i]=-1;
+	if (nt && nbe) BoundaryEdgeOfGroups(ne,nbe,ng,grp,bgrp,beofelement);
+	delete [] bgrp;
+	delete [] grp;
+}
+
 Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdge2 *bb)
 {
 
@@ -376,6 +1177,38 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	elements = tt;
 	borderelements = bb;
 
+	// A mesh given without boundary edge takes the edges which are in one triangle only, in the order of the
+	// triangles, with the label 1 and the orientation of the triangle
+	// (with a message)
+	if (nbe == 0 && nt > 0)
+	  {
+	    int *grp = new int[3*nt];
+	    int ng = EdgeGroups(*this,grp,0);
+	    int *count = new int[ng];    // number of triangles of each edge
+	    for (int g=0;g<ng;g++) count[g]=0;
+	    for (int n=0;n<3*nt;n++) count[grp[n]]++;
+	    for (int step=0;step<2;step++)
+	      {
+	        nbe=0;
+	        for (int k=0;k<nt;k++)
+	          for (int j=0;j<3;j++)
+	            if (count[grp[3*k+j]]==1)
+	              {
+	                int iv[2]={(*this)(k,(j+1)%3),(*this)(k,(j+2)%3)};
+	                if (step) borderelements[nbe].set(vertices,iv,1);
+	                nbe++;
+	              }
+	        if (step==0)
+	          {
+	            if (verbosity) cout << " we build " << nbe << " boundary edges" << endl;
+	            delete [] borderelements;
+	            borderelements = nbe ? new BoundaryEdge2[nbe] : nullptr;
+	          }
+	      }
+	    delete [] count;
+	    delete [] grp;
+	  }
+
 	mes=0.;
 	mesb=0.;
 
@@ -385,9 +1218,20 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	for (int i=0;i<nbe;i++)
 	  mesb += this->be(i).mesure();
 
-
-  if(verbosity>1)
-  cout << "  -- End of read: mesure = " << mes << " border mesure " << mesb << endl;
+	// same construction as MeshS / MeshL: boundary links, adjacency, vertex normals, element of a vertex
+	{
+	  QuietGeneric quiet;
+	  BuildBound();
+	}
+	BuildAdj();
+	{
+	  QuietGeneric quiet;
+	  Buildbnormalv();
+	  BuildjElementConteningVertex();
+	  // no GTree: Mesh2::Find has its own search structure (FindData, built at the first search); the generic
+	  // Find builds the GTree when it needs it
+	}
+	PrintMeshSummary(*this);
 
 }
 

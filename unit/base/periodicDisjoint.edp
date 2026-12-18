@@ -1,0 +1,84 @@
+// periodic conditions between disjoint boundaries sharing an abscissa
+include "test.idp"
+
+cout << functionDEFINITION << "periodic on disjoint boundaries" << endl;
+
+{ // a shared abscissa (y = 1)
+  mesh A = square(2, 2);
+  mesh B = square(2, 2, [x + 2, y + 1]);
+  mesh Th = A + B;
+  fespace Vh(Th, P1, periodic=[[2, y], [4, y]]);
+  test(Vh.ndof == 12);
+  Vh u = y; // periodic on each square: kept
+  test(abs(u(0, 0)) < HWERROR && abs(u(1, .5) - .5) < HWERROR && abs(u(2, 1.5) - 1.5) < HWERROR);
+}
+{ // close abscissas (0 and 0.01): each edge is matched with the edge of its own square
+  mesh A = square(2, 2);
+  mesh B = square(2, 2, [x + 2, y + 0.01]);
+  mesh Th = A + B;
+  fespace Vh(Th, P1, periodic=[[2, y], [4, y]]);
+  test(Vh.ndof == 12);
+  Vh u = y;
+  test(abs(u(0, 0)) < HWERROR && abs(u(1, 0)) < HWERROR);
+  test(abs(u(2, .01) - .01) < HWERROR && abs(u(3, .01) - .01) < HWERROR);
+}
+{ // three components with close abscissas, in both orders
+  mesh A = square(1, 1, [x, y + .25]);
+  mesh B = square(1, 1, [x + 2, y + .125]);
+  mesh C = square(1, 1, [x + 4, y]);
+  mesh Tabc = A + B + C;
+  mesh Tcba = C + B + A;
+  fespace Vh1(Tabc, P1, periodic=[[2, y], [4, y]]);
+  fespace Vh2(Tcba, P1, periodic=[[2, y], [4, y]]);
+  test(Vh1.ndof == 6 && Vh2.ndof == 6);
+  Vh1 u1 = y;
+  Vh2 u2 = y;
+  test(abs(u1(0, .25) - .25) < HWERROR && abs(u1(2, .125) - .125) < HWERROR && abs(u1(4, 0)) < HWERROR);
+  test(abs(u2(0, .25) - .25) < HWERROR && abs(u2(2, .125) - .125) < HWERROR && abs(u2(4, 0)) < HWERROR);
+}
+{ // adaptmesh with the same periodic conditions (close abscissas)
+  mesh A = square(2, 2);
+  mesh B = square(2, 2, [x + 2, y + 0.01]);
+  mesh Th = A + B;
+  mesh T = adaptmesh(Th, 0.2, IsMetric=1, periodic=[[2, y], [4, y]]);
+  test(abs(T.area - 2) < HWERROR);
+}
+{ // an ambiguous matching is a script error, and the current point of the caller is kept (interpolation)
+  mesh A = square(1, 1);
+  mesh B = square(1, 1, [x + 2, y]);
+  mesh T = A + B;
+  func real f() {
+    try {
+      fespace V(T, P1, periodic=[[2, y], [4, y]]);
+      int n = V.ndof;
+    } catch (...) {
+      return x;
+    }
+    return -1;
+  }
+  fespace W(A, P1);
+  W u = f();
+  W ux = x;
+  test(u[].linfty > 0.5);
+  u[] -= ux[];
+  test(u[].linfty < HWERROR);
+  func real g() { // the same for adaptmesh
+    real before = x;
+    try {
+      mesh U = adaptmesh(T, .2, IsMetric=1, periodic=[[2, y], [4, y]]);
+    } catch (...) {
+      return (x - before)^2;
+    }
+    return -1;
+  }
+  test(abs(int2d(A, qft=qf1pT)(g())) < HWERROR);
+  // a unique exact match is not ambiguous, even with large abscissas
+  func s = 2e9*y + (x > 1.5);
+  fespace V2(T, P1, periodic=[[2, s], [4, s]]);
+  test(V2.ndof == 4);
+}
+verbosity = 51; // the messages of the matching
+mesh A = square(2, 2);
+fespace Wh(A, P1, periodic=[[2, y], [4, y]]);
+verbosity = 0;
+test(Wh.ndof == 6);

@@ -7,17 +7,18 @@
 #include "memory.h"
 #include "mmg/libmmg.h"
 #include "GenericMesh.hpp"
+#include "mesh2d_generic.hpp"// Mesh2dTools: construction of a 2D mesh
 
 using namespace Fem2D;
 
 template<class ffmesh> int ffmesh_to_MMG5_pMesh(const ffmesh &, MMG5_pMesh&);
 
 template<>
-int ffmesh_to_MMG5_pMesh<Mesh>(const Mesh &Th, MMG5_pMesh& mesh) {
+int ffmesh_to_MMG5_pMesh<Mesh2>(const Mesh2 &Th, MMG5_pMesh& mesh) {
   int nVertices       = Th.nv;
   int nTriangles      = Th.nt;
   int nQuadrilaterals = 0;
-  int nEdges          = Th.neb;
+  int nEdges          = Th.nbe;
 
     if ( MMG2D_Set_meshSize(mesh,nVertices,nTriangles,
                            nQuadrilaterals,nEdges) != 1 ) {
@@ -32,15 +33,15 @@ int ffmesh_to_MMG5_pMesh<Mesh>(const Mesh &Th, MMG5_pMesh& mesh) {
     }
 
     for (int k = 0; k < Th.nt; k++) {
-      const Triangle &K(Th[k]);
+      const Mesh2::Element &K(Th[k]);
       if ( MMG2D_Set_triangle(mesh,Th.operator()(K[0])+1,Th.operator()(K[1])+1,
                                 Th.operator()(K[2])+1,K.lab,k+1) != 1 ) {
         exit(EXIT_FAILURE);
       }
     }
 
-    for (int k = 0; k < Th.neb; k++) {
-      const Mesh::BorderElement &K(Th.be(k));
+    for (int k = 0; k < nEdges; k++) {
+      const Mesh2::BorderElement &K(Th.be(k));
       if ( MMG2D_Set_edge(mesh,Th.operator()(K[0])+1,Th.operator()(K[1])+1,
                              K.lab,k+1) != 1 ) {
         exit(EXIT_FAILURE);
@@ -132,7 +133,8 @@ int ffmesh_to_MMG5_pMesh<MeshS>(const MeshS &Th, MMG5_pMesh& mesh) {
 template<class ffmesh> int MMG5_pMesh_to_ffmesh(const MMG5_pMesh&, ffmesh *&);
 
 template<>
-int MMG5_pMesh_to_ffmesh<Mesh>(const MMG5_pMesh& mesh, Mesh *&T_TH) {
+int MMG5_pMesh_to_ffmesh<Mesh2>(const MMG5_pMesh& mesh, Mesh2 *&T_TH) {
+    typedef Mesh2dTools Tools;
     int ier;
 
     int nVertices   = 0;
@@ -144,11 +146,11 @@ int MMG5_pMesh_to_ffmesh<Mesh>(const MMG5_pMesh& mesh, Mesh *&T_TH) {
       ier = MMG5_STRONGFAILURE;
     }
 
-    Vertex *v = new Vertex[nVertices];
-    Triangle *t = new Triangle[nTriangles];
-    Triangle *tt = t;
-    Mesh::BorderElement *b = new Mesh::BorderElement[nEdges];
-    Mesh::BorderElement *bb = b;
+    Tools::V *v = new Tools::V[nVertices];
+    Tools::T *t = new Tools::T[nTriangles];
+    Tools::T *tt = t;
+    Tools::B *b = new Tools::B[nEdges];
+    Tools::B *bb = b;
     int k;
 
     int corner, required;
@@ -172,7 +174,7 @@ int MMG5_pMesh_to_ffmesh<Mesh>(const MMG5_pMesh& mesh, Mesh *&T_TH) {
       }
       for (int i=0; i<3; i++)
         iv[i]--;
-      tt++->set(v, iv[0], iv[1], iv[2], lab);
+      Tools::setT(*tt++, v, iv[0], iv[1], iv[2], lab);
     }
 
     for ( k=0; k<nEdges; k++ ) {
@@ -185,17 +187,17 @@ int MMG5_pMesh_to_ffmesh<Mesh>(const MMG5_pMesh& mesh, Mesh *&T_TH) {
       }
       for (int i=0; i<2; i++)
         iv[i]--;
-      bb++->set(v, iv[0], iv[1], lab);
+      Tools::setB(*bb++, v, iv[0], iv[1], lab);
     }
 
-    T_TH = new Mesh(nVertices, nTriangles, nEdges, v, t, b);
+    T_TH = new Mesh2(nVertices, nTriangles, nEdges, v, t, b);
 
     if (verbosity > 1) {
       cout << "transformation maillage --> mesh " << endl;
       cout << "vertices =" << nVertices << endl;
       cout << "triangles =" << nTriangles << endl;
       cout << "edges =" << nEdges << endl;
-      cout << "T_TH" << T_TH->nv << " " << T_TH->nt << " " << T_TH->neb << endl;
+      cout << "T_TH" << T_TH->nv << " " << T_TH->nt << " " << T_TH->nbe << endl;
     }
 
   return 0;
@@ -417,8 +419,8 @@ basicAC_F0::name_and_type mmg_Op<Mesh3>::name_param[] = {
 {"localParameter"    , &typeid(KNM<double>*)}/*!< [val], Local parameters on given surfaces */
 };
 
-template<class Mesh>
-basicAC_F0::name_and_type mmg_Op<Mesh>::name_param[] = {
+template<class ffmesh>
+basicAC_F0::name_and_type mmg_Op<ffmesh>::name_param[] = {
 {"metric"            , &typeid(KN< double > *)},
 {"verbose"           , &typeid(long)},/*!< [-1..10], Tune level of verbosity */
 {"mem"               , &typeid(long)},/*!< [n/-1], Set memory size to n Mbytes or keep the default value */
@@ -455,16 +457,16 @@ class mmg_ff : public OneOperator {
 };
 
 template<>
-AnyType mmg_Op<Mesh>::operator( )(Stack stack) const {
+AnyType mmg_Op<Mesh2>::operator( )(Stack stack) const {
   // initialisation
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  Mesh *pTh = GetAny< Mesh * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
 
   ffassert(pTh);
-  Mesh &Th = *pTh;
+  const Mesh2 &Th = *pTh;
   int nv = Th.nv;
   int nt = Th.nt;
-  int nbe = Th.neb;
+  int nbe = Th.nbe;
 
   KN< double > *pmetric = 0;
   KN< long > *prequiredEdge = 0;
@@ -595,7 +597,7 @@ AnyType mmg_Op<Mesh>::operator( )(Stack stack) const {
   else
     ier = MMG2D_mmg2dls(mesh,sol,NULL);
 
-  Mesh *Th_T = nullptr;
+  Mesh2 *Th_T = nullptr;
 
   MMG5_pMesh_to_ffmesh(mesh,Th_T);
 
@@ -603,12 +605,9 @@ AnyType mmg_Op<Mesh>::operator( )(Stack stack) const {
                  MMG5_ARG_ppMesh,&mesh,MMG5_ARG_ppMet,&sol,
                  MMG5_ARG_end);
 
-  R2 Pn, Px;
-  Th_T->BoundingBox(Pn, Px);
-  Th_T->quadtree = new Fem2D::FQuadTree(Th_T, Pn, Px, Th_T->nv);
 
   Add2StackOfPtr2FreeRC(stack, Th_T);
-  return Th_T;
+  return SetAny< const Mesh2 * >(Th_T);
 }
 
 template<>
@@ -934,7 +933,7 @@ static void Load_Init( ) {
   }
 
   Global.Add("mmg3d", "(", new mmg_ff<Mesh3>);
-  Global.Add("mmg2d", "(", new mmg_ff<Mesh>);
+  Global.Add("mmg2d", "(", new mmg_ff<Mesh2>);
   Global.Add("mmgs", "(", new mmg_ff<MeshS>);
 }
 

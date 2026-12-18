@@ -37,7 +37,6 @@ using namespace std;
 #include "ff++.hpp"
 #include "AFunction_ext.hpp"    // [[file:../src/fflib/AFunction_ext.hpp]]
 #include "msh3.hpp"
-#include <fem.hpp>
 #include <cmath>
 
 using namespace Fem2D;
@@ -86,11 +85,7 @@ static void findPerm(int *ivt, int *pivt, Vertex3 *v) {
 Mesh3 const *SplitMesh12cas(Stack stack, Fem2D::Mesh3 const *const &pTh,int cas) {
   assert(pTh);
   const Mesh3 &Th(*pTh);    // le maillage d'origne a decoupe
-  using Fem2D::BoundaryEdge;
-  using Fem2D::Mesh;
   using Fem2D::R2;
-  using Fem2D::Triangle;
-  using Fem2D::Vertex;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
   int nbe = Th.nbe;    // nombre d'aretes fontiere

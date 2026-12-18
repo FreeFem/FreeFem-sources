@@ -464,7 +464,7 @@ class MetricKuate : public E_F0mps {
 
   MetricKuate(const basicAC_F0 &args) {
     args.SetNameParam( );
-    expTh = to< pmesh >(args[0]);       // a the expression to get the mesh
+    expTh = to< const Mesh2 * >(args[0]);       // a the expression to get the mesh
     expnp = to< long >(args[1]);        // a the expression to get the mesh
     exphmin = to< double >(args[2]);    // a the expression to get the mesh
     exphmax = to< double >(args[3]);    // a the expression to get the mesh
@@ -490,7 +490,7 @@ class MetricKuate : public E_F0mps {
   ~MetricKuate( ) {}
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< pmesh >( ), atype< long >( ), atype< double >( ), atype< double >( ),
+    return ArrayOfaType(atype< const Mesh2 * >( ), atype< long >( ), atype< double >( ), atype< double >( ),
                         atype< double >( ), atype< E_Array >( ), atype< E_Array >( ));
   }
 
@@ -502,7 +502,7 @@ class MetricKuate : public E_F0mps {
 // the evaluation routine
 AnyType MetricKuate::operator( )(Stack stack) const {
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  const Mesh *pTh = GetAny< pmesh >((*expTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*expTh)(stack));
   long np = GetAny< long >((*expnp)(stack));
   double hmin = GetAny< double >((*exphmin)(stack));
   double hmax = GetAny< double >((*exphmax)(stack));
@@ -516,7 +516,7 @@ AnyType MetricKuate::operator( )(Stack stack) const {
   pyy = GetAny< double * >((*py)(stack));
   ffassert(pTh);
   KN< R2 > Pt(np);
-  const Mesh &Th(*pTh);
+  const Mesh2 &Th(*pTh);
   cout << " MetricKuate " << np << " hmin = " << hmin << " hmax = " << hmax << " nv = " << Th.nv
        << endl;
 

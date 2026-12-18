@@ -1,0 +1,26 @@
+// ClosePoints(eps, Th, Q): the nearest vertex at a distance < eps among the boundary vertices and the vertices with a
+// nonzero label
+load "ClosePoints"
+include "test.idp"
+
+cout << functionDEFINITION << "ClosePoints nearest" << endl;
+
+mesh Th = square(2, 2);
+real[int, int] Q = [[0.84, 0.39]];
+int[int] I = ClosePoints(0.2, Th, Q);
+test(abs(Th(I[0]).x - 1) < HWERROR);
+test(abs(Th(I[0]).y - 0.5) < HWERROR);
+// a very small radius
+real[int, int] Q2 = [[0.5 - 1e-11, 0.]];
+int[int] J = ClosePoints(1e-10, Th, Q2);
+test(J[0] >= 0);
+test(abs(Th(J[0]).x - 0.5) < HWERROR && abs(Th(J[0]).y) < HWERROR);
+// a query on a vertex, with a large radius (no overflow of the integer search box)
+real[int, int] Q3 = [[1., 0.5]];
+int[int] K4 = ClosePoints(4., Th, Q3), K3 = ClosePoints(3., Th, Q3);
+test(K4[0] >= 0 && K4[0] == K3[0]);
+test(abs(Th(K4[0]).x - 1) < HWERROR && abs(Th(K4[0]).y - 0.5) < HWERROR);
+// a large radius and a query at the upper edge of the search box
+real[int, int] Q5 = [[1.5, 0.5]];
+int[int] K5 = ClosePoints(4., Th, Q5);
+test(K5[0] >= 0 && abs(Th(K5[0]).x - 1) < HWERROR && abs(Th(K5[0]).y - 0.5) < HWERROR);

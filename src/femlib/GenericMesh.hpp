@@ -506,6 +506,11 @@ class GenericMesh : public RefCounter
 {
 public:
   typedef GenericMesh GMesh;
+  // a number of the mesh, unique in the run: a mesh freed then another one built at the same address are not the
+  // same mesh for the current point (MeshPoint::meshuid). One counter for each kind of mesh (static of the
+  // template), and the kind of mesh in the 4 low bits: two meshes of different kinds never have the same number
+  static int NewMeshUid() { static int count = 0; return 16 * (++count) + 3 * (V::Rd::d - 1) + (T::RdHat::d - 1); }
+  int uid = NewMeshUid();
   typedef T Element;
   typedef typename V::Rd Rd;
   typedef typename Rd::R R;
@@ -618,16 +623,19 @@ public:
         return n;
     }
     double uniqueBE(int k,int j) const // add to have  unique BE
-    { int kk0=nea*k+j,kk= TheAdjacencesLink[kk0],kkm=kk0;
+    { // 1 on a boundary item, and on the shared items for one of the elements only (the smallest k*nea+j);
+      // non-manifold item: a face / edge of more than 2 elements (link -2, see BuildAdj) is 1 for each of its elements;
+      // a vertex of more than 2 segments of a curve stays in one cycle (1 for one segment)
+      int kk0=nea*k+j,kk= TheAdjacencesLink[kk0],kkm=kk0;
           int n =1;
           // add case of no manifold Juin 2021 FH..  value >2
           while ( kk!=kk0 && kk >=0)
-          {   kk = TheAdjacencesLink[kk];
-              kkm = min(kk,kkm);
+          {   kkm = min(kk,kkm);
+              kk = TheAdjacencesLink[kk];
               n++;
               ffassert(n<1000); // remove loop !!!!
           }
-          return kk0==kk;
+          return kk0==kkm;
       }
 
   int ElementAdj(int k,int &j) const  {
@@ -767,7 +775,9 @@ public:
 
   //  const Element * Find(const Rd & P) const ;
   const Element * Find(Rd P, RdHat & Phat,bool & outside,const Element * tstart=0) const
-  {return EF23::Find<GMesh>(*this,this->gtree,P,Phat,outside,tstart);}
+  { // the tree of the vertices is built at the first search if the mesh did not build it (2D mesh)
+    if(!this->gtree) const_cast<GenericMesh*>(this)->BuildGTree();
+    return EF23::Find<GMesh>(*this,this->gtree,P,Phat,outside,tstart);}
 
   R mesure(){ return mes;}
   R bordermesure(){ return mesb;}
@@ -776,6 +786,8 @@ public:
     delete [] ElementConteningVertex;
     delete [] TheAdjacencesLink;
     delete [] BoundaryElementHeadLink;
+    // only for positive sizes: some constructors leave the pointer of an empty array unset (the producers of the
+    // generic kernel give a null pointer for an empty array, see BuildMesh2)
     if(nt>0) delete [] elements;
     if(nbe>0) delete [] borderelements;
     delete [] vertices;
@@ -822,14 +834,16 @@ void GenericMesh<T,B,V>::BuildjElementConteningVertex()
     for(int i=0;i<nv;++i)
 	if (ElementConteningVertex[i]<0)
 	    if(kerr<10) lerr[kerr++]=i;
-    if(kerr)
+    // 2D mesh: a vertex in no triangle is accepted (some tools produce such meshes)
+    const bool orphanok = (Rd::d==2 && RdHat::d==2);
+    if(kerr && (!orphanok || verbosity>1))
       {
-	cerr << " Fatal error: some vertex are not at least in one element  \n       :   " ;
+	cerr << (orphanok ? " Warning: some vertex are not at least in one element  \n       :   " : " Fatal error: some vertex are not at least in one element  \n       :   ") ;
 	for(int i=0;i<kerr;++i)
 	    cerr << " " << lerr[i];
 	cerr << endl;
       }
-    ffassert(kerr==0);//  Sure Error.
+    ffassert(kerr==0 || orphanok);//  Sure Error.
 
 }
     template<typename T,typename B,typename V>
@@ -1285,6 +1299,7 @@ void GenericMesh<T,B,V>::SameVertex(const double precis_mesh, V *vertice, T *ele
 
     double hmin = 1e10;
     Rd bmin, bmax;
+    if (nv == 0) { new_nv = 0; return; }    // no vertex
     if (verbosity > 2) {cout << " BuilBound " << endl;}
     //Mesh::Vertex ?
     bmin.x = vertice[0].x;
@@ -1340,6 +1355,7 @@ void GenericMesh<T,B,V>::SameVertex(const double precis_mesh, V *vertice, T *ele
         }
 
     
+        if (nt == 0) hmin = longmini_box;    // no element, no edge: the size of the box (was 1e10: all vertices merged)
         if (verbosity > 5) {
             cout << "    longmini_box" << longmini_box << endl;
             cout << "    hmin =" << hmin << endl;
@@ -1350,7 +1366,7 @@ void GenericMesh<T,B,V>::SameVertex(const double precis_mesh, V *vertice, T *ele
             cout << "    Norme2(bmin-bmax)=" << Norme2(bmin - bmax) << endl;
     
         // assertion pour la taille de l octree
-        assert(hmin > Norme2(bmin - bmax) / 1e9);
+        assert(nt == 0 || hmin > Norme2(bmin - bmax) / 1e9);
     
     
         double hseuil = hmin / 1000.;
@@ -1918,7 +1934,7 @@ DataFENodeDF GenericMesh<T,B,V>::BuildDFNumbering(int ndfon[NbTypeItemElement],i
 	    for(int i=0;i<m;i++)
 	      {
 		Key ki=keys[i],kio=ki;
-		typename HashTable<Key,Key>::iterator pe= equi.find(ki);
+		typename HashTable<Key,Key>::iterator pe= equi.n ? equi.find(ki) : nullptr;
 		  if(pe) {   ki= pe->v;  }
 		typename HashTable<Key,int>::iterator pk= h.find(ki);
 		if(!pk)
@@ -1933,7 +1949,7 @@ DataFENodeDF GenericMesh<T,B,V>::BuildDFNumbering(int ndfon[NbTypeItemElement],i
 	      }
 	  }
       }
-       if(verbosity)
+       if(verbosity > ((Rd::d==2 && RdHat::d==2) ? 2 : 0))    // 2D mesh: no message at verbosity 1 and 2
 	 {   cout << "  -- Build Nodes/DF on mesh :   n.v. " << nv <<  ", n. elmt. " << nt << ", n b. elmt. " <<nbe << endl;
 	     cout << "     nb of Nodes " << nbNodes << "    nb of DoF   " << NbOfDF <<"  DFon="
 	          << ndfon[0]<<ndfon[1]<<ndfon[2]<<ndfon[3]<<endl ;

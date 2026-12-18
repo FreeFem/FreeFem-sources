@@ -1,0 +1,216 @@
+// buildmeshborder: the vertices and the boundary edges of the geometry, no triangle
+include "test.idp"
+load "msh3"
+load "Curvature"
+
+cout << functionDEFINITION << "buildmeshborder" << endl;
+
+// the total length of the boundary edges, and 1 if every edge goes from vertex i to vertex i+1 (closed: last to 0)
+func real borderLength(mesh & T) {
+  real l = 0;
+  for (int i = 0; i < T.nbe; i++) l += T.be(i).length;
+  return l;
+}
+func bool chained(mesh & T, bool closed) {
+  bool ok = true;
+  for (int i = 0; i < T.nbe; i++) {
+    int j = (closed && i == T.nbe - 1) ? 0 : i + 1;
+    ok = ok && T.be(i)[0] == i && T.be(i)[1] == j;
+  }
+  return ok;
+}
+
+// a closed border
+border c(t = 0, 2*pi) { x = cos(t); y = sin(t); label = 1; }
+mesh Th = buildmeshborder(c(10));
+test(Th.nv == 10 && Th.nt == 0 && Th.nbe == 10);
+test(chained(Th, true) && abs(borderLength(Th) - 20*sin(pi/10)) < 1e-12);
+test(Th.be(3).label == 1);
+
+// a straight line: no triangulation, the edges join two different vertices
+border line(t = 0, 1) { x = t; y = 0; label = 2; }
+for (int n = 1; n <= 8; n *= 2) {
+  mesh Bl = buildmeshborder(line(n));
+  test(Bl.nv == n + 1 && Bl.nt == 0 && Bl.nbe == n);
+  test(chained(Bl, false) && abs(borderLength(Bl) - 1) < 1e-12);
+}
+mesh B1 = buildmeshborder(line(1));
+test(B1.be(0)[0] == 0 && B1.be(0)[1] == 1 && abs(B1.be(0).length - 1) < 1e-12);
+
+// several borders
+border c2(t = 0, 2*pi) { x = 0.3*cos(t); y = 0.3*sin(t); label = 3; }
+mesh Bm = buildmeshborder(c(20) + c2(-8) + line(3));
+test(Bm.nt == 0 && Bm.nbe == 31 && abs(borderLength(Bm) - (40*sin(pi/20) + 4.8*sin(pi/8) + 1)) < 1e-12);
+
+// int1d needs the triangle of each boundary edge: an error, not a crash
+bool caught = false;
+try { real l = int1d(Th)(1.); }
+catch (...) { caught = true; }
+test(caught);
+
+// change on a mesh without triangle: labels of the edges
+int[int] lab15 = [1, 5];
+mesh Tc = change(Th, label = lab15);
+test(Tc.nbe == 10 && Tc.be(0).label == 5 && chained(Tc, true));
+
+// edges in no triangle: integrals stop with an error, the mesh tools use the edges themselves
+border cs(t = 0.2, 0.8) { x = 0.5 + 0.3*cos(2*pi*t); y = 0.5 + 0.3*sin(2*pi*t); label = 1; }
+mesh Tcs = buildmeshborder(cs(10));
+mesh Sq = square(5, 5);
+fespace Vsq(Sq, P1);
+varf vl(u, v) = int1d(Tcs)(v);
+varf vb(u, v) = int1d(Tcs)(u*v);
+caught = false;
+try { real[int] z = vl(0, Vsq); } catch (...) { caught = true; }
+test(caught);
+caught = false;
+try { matrix A = vb(Vsq, Vsq); } catch (...) { caught = true; }
+test(caught);
+// a detached edge glued to a square
+border d(t = 0, 1) { x = 2; y = t; label = 11; }
+mesh Td = buildmeshborder(d(1));
+mesh Ad = Sq + Td;
+test(abs(Ad.be(Ad.nbe - 1).length - 1) < 1e-12);
+caught = false;
+try { real l = int1d(Ad, 11)(1.); } catch (...) { caught = true; }
+test(caught);
+// change(flabel=) needs the triangle of each boundary edge (lenEdge, FE functions ...): error
+caught = false;
+try { mesh Ud = change(Ad, flabel = x > 1 ? 20 : label); } catch (...) { caught = true; }
+test(caught);
+caught = false;
+try { mesh Ub = change(B1, flabel = lenEdge < 1 ? 1 : 2); } catch (...) { caught = true; }
+test(caught);
+// movemesh: the vertices in no triangle move too
+mesh M1 = movemesh(B1, [x, y]);
+test(abs(M1.be(0).length - 1) < 1e-12 && abs(M1(1).x - 1) < 1e-12);
+mesh Md = movemesh(Ad, [x + 1, y]);
+test(abs(Md(Md.nv - 1).x - 3) < 1e-12 && abs(Md.be(Md.nbe - 1).length - 1) < 1e-12);
+// gluemesh of a single border mesh keeps its vertices
+mesh G1 = gluemesh([B1]);
+test(G1.nv == 2 && abs(G1.be(0).length - 1) < 1e-12);
+// extract (meshL) of a border mesh, curvature of a border mesh, as for the boundary of a triangulated disk
+meshL Le = extract(Th);
+test(Le.nt == 10 && abs(Le.measure - borderLength(Th)) < 1e-12);
+mesh Dk = buildmesh(c(10));
+real[int] cb = curvature(Th, 1), cd = curvature(Dk, 1);
+test(abs(cb.sum - cd.sum) < 1e-10 && abs(cb.max - cd.max) < 1e-10);
+real[int, int] bb(1, 3);
+int[int] l1 = [1];
+test(abs(extractborder(Th, l1, bb) - extractborder(Dk, l1, bb)) < 1e-12);
+// Dirichlet condition on an edge in no triangle: an error; on the other labels: as without the edge
+fespace Vd(Ad, P1);
+varf vd(u, v) = int2d(Ad)(u*v) + on(1, u = 1);
+varf vq(u, v) = int2d(Sq)(u*v) + on(1, u = 1);
+fespace Vq(Sq, P1);
+real[int] rd = vd(0, Vd, tgv = 1), rq = vq(0, Vq, tgv = 1);
+test(abs(rd.sum - rq.sum) < 1e-12);
+caught = false;
+try { varf ve(u, v) = int2d(Ad)(u*v) + on(11, u = 1); real[int] re = ve(0, Vd, tgv = 1); } catch (...) { caught = true; }
+test(caught);
+// an FE function evaluated at the vertices and edges in no triangle (point location skips these edges)
+Vd ud = x + y;
+mesh Mf = movemesh(Ad, [x + ud, y]);
+int ivd = Ad.nv - 1;    // a vertex in no triangle
+test(Mf.nv == Ad.nv && abs(Mf(ivd).x - (Ad(ivd).x + ud(Ad(ivd).x, Ad(ivd).y))) < 1e-12);
+// point location when every boundary edge is in no triangle: outside the triangles, no crash
+{
+  int[int] lab1 = [1, 1, 1, 1];
+  mesh Q1 = square(1, 1, label = lab1);
+  mesh Tg = gluemesh([Q1, Td], labtodel = 1);
+  test(chi(Tg)(2., .5) == 0 && chi(Tg)(.5, .5) == 1);
+}
+// an error caught inside a function integrated by int2d: the current point is restored
+{
+  varf vo(u, v) = int2d(Ad)(u*v) + on(1, 11, u = 1);    // a valid edge, then the edge in no triangle
+  func real fi() { try { real s = int1d(Ad)(1.); } catch (...) { ; } return x; }
+  func real fo() { try { real[int] z = vo(0, Vd); } catch (...) { ; } return x; }
+  real ai = int2d(Sq, qft = qf1pT)(fi()), ao = int2d(Sq, qft = qf1pT)(fo());
+  test(abs(ai - int2d(Sq)(x)) < 1e-12 && abs(ao - int2d(Sq)(x)) < 1e-12);
+}
+// raxicurvature without triangle: same as with an unrelated square
+{
+  border bd(t = 0, 1) { x = t; y = t; label = 10; }
+  mesh Bd = buildmeshborder(bd(1)), Qd = square(1, 1, [3 + x, y]);
+  mesh BQ = Bd + Qd;
+  real[int] c = raxicurvature(Bd, 10), d = raxicurvature(BQ, 10);
+  test(abs(c[0] - d[0]) < 1e-12);
+}
+// raxicurvature without triangle: the axis test does not depend on unselected edges; no jump of 4 pi at slope 0
+{
+  border ba(t = 0, 1) { x = .001 + t; y = t; label = 10; }
+  real[int] c0(3);
+  border aa(t = 0, 1) { x = 2; y = 10000*t; label = 20; }
+  for (int m = 0; m < 3; ++m) {
+    int n = 4^m;
+    mesh Ba = buildmeshborder(ba(1) + aa(n));
+    real[int] c = raxicurvature(Ba, 10);
+    for (int j = 0; j < Ba.nv; ++j) if (Ba(j).x < .01) c0[m] = c[j];
+  }
+  test(c0[0] == c0[1] && c0[1] == c0[2]);
+  for (int m = 0; m < 3; ++m) {    // with an unrelated triangulated part refined
+    int n = 4^m;
+    mesh Q = square(n, n, [10 + 10000*x, 10000*y]);
+    mesh Ba = buildmeshborder(ba(1)) + Q;
+    real[int] c = raxicurvature(Ba, 10);
+    for (int j = 0; j < Ba.nv; ++j) if (Ba(j).x < .01) c0[m] = c[j];
+  }
+  test(c0[0] == c0[1] && c0[1] == c0[2]);
+  real[int] cm(3);
+  for (int i = -1; i <= 1; i++) {
+    real m = 1.e-8*i;
+    border br(t = 1, 0) { x = t; y = m*t; label = 10; }
+    mesh Br = buildmeshborder(br(1));
+    real[int] c = raxicurvature(Br, 10);
+    cm[i + 1] = c[1];
+  }
+  test(abs(cm[0]) < 1e-6 && abs(cm[1]) < 1e-6 && abs(cm[2]) < 1e-6);
+}
+// gluemesh removing all the edges
+{
+  mesh Tn = gluemesh([B1], labtodel = B1.be(0).label, eps = 1e-6);
+  test(Tn.nbe == 0 && Tn.nv == B1.nv && Tn.nt == 0);
+}
+// point location outside a mesh whose boundary edges were partly removed: no assertion near a corner
+{
+  mesh Tl = gluemesh([square(2, 2)], labtodel = 1);
+  fespace Wl(Tl, P1);
+  Wl wl = x + 2*y;
+  test(chi(Tl)(0.3, -1.) == 0 && abs(wl(0.75, -0.3) - 0.75) < 1e-12);
+  // the same values as on the full square, whatever the path of the search (the true boundary is used)
+  mesh S8 = square(8, 8), T8 = gluemesh([S8], labtodel = 1);
+  fespace VS8(S8, P1), VT8(T8, P1);
+  VS8 us8 = x + 2*y;
+  VT8 ut8 = x + 2*y;
+  real e8 = 0;
+  for (int rep = 0; rep < 3; ++rep)
+    for (int i = 0; i < 100; ++i) {
+      real a = 2*pi*i/100., r = 0.8 + 0.07*(i%11), px = .5 + r*cos(a), py = .5 + r*sin(a);
+      e8 = max(e8, abs(ut8(px, py) - us8(px, py)));
+    }
+  test(e8 < 1e-12);
+}
+// the normal of a boundary edge in no triangle: error
+caught = false;
+try { real nx = B1.be(0).N.x; } catch (...) { caught = true; }
+test(caught);
+// readmesh of a .msh file with an isolated vertex: error (was a crash); with an edge in no triangle: removed, warning
+{
+  { ofstream f("buildmeshborder_iso.msh");
+    f << "5 2 5\n0 0 1\n1 0 1\n1 1 1\n0 1 1\n2 0 11\n1 2 3 0\n1 3 4 0\n1 2 1\n2 3 1\n3 4 1\n4 1 1\n2 4 11\n"; }
+  caught = false;
+  try { mesh Ri = readmesh("buildmeshborder_iso.msh"); } catch (...) { caught = true; }
+  test(caught);
+  { ofstream f("buildmeshborder_diag.msh");
+    f << "4 2 5\n0 0 1\n1 0 1\n1 1 1\n0 1 1\n1 2 3 0\n1 3 4 0\n1 2 1\n2 3 1\n3 4 1\n4 1 1\n2 4 11\n"; }
+  mesh Rd = readmesh("buildmeshborder_diag.msh");
+  test(Rd.nt == 2 && Rd.nbe == 4);
+  mesh Rn("buildmeshborder_iso.msh");    // the native reader keeps the vertex
+  test(Rn.nv == 5 && Rn.nt == 2);
+  // a removed given edge before an edge built by bamg (between two regions, label 0 from its vertices): the labels
+  // of the file are kept
+  { ofstream f("buildmeshborder_reg.msh");
+    f << "4 2 5\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n1 2 3 1\n1 3 4 2\n2 4 5\n1 2 1\n2 3 2\n3 4 3\n4 1 4\n"; }
+  mesh Rr = readmesh("buildmeshborder_reg.msh");
+  test(Rr.nbe == 5 && abs(int1d(Rr, 1, 2, 3, 4)(1.) - 4) < 1e-12);
+}

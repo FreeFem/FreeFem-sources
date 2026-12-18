@@ -1,0 +1,16 @@
+// trunc(labels=, region=) without flabel= / fregion=
+include "test.idp"
+
+cout << functionDEFINITION << "trunc labels region" << endl;
+
+mesh Th = square(2, 2, region=5);
+int[int] eb = [1, 10], tr = [5, 12];
+mesh T = trunc(Th, true, labels=eb, region=tr);
+test(T(.5, .5).region == 12);
+test(abs(int1d(T, 10)(1.) - 1) < HWERROR);
+test(abs(int1d(T, 1)(1.)) < HWERROR);
+// an odd size: a script error
+int[int] odd = [1];
+int caught = 0;
+try { mesh T2 = trunc(Th, true, labels=odd); } catch (...) { caught = 1; }
+test(caught == 1);

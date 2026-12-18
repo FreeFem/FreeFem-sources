@@ -41,6 +41,10 @@
 //
 //  Offset in (void *)
 const int MeshPointStackOffset =0;
+// the current point of the stack saved by try (see TTry in AFunction.cpp and SaveMeshPoint in global.cpp)
+const int SizeOfSavedMeshPoint = 1000;
+void SaveMeshPoint(void *buf, const void *p);
+void RestoreMeshPoint(void *p, const void *buf);
 const int ParamPtrOffset = 1;
 const int ElemMatPtrOffset = 2;
 const int ExprPtrs = 4;

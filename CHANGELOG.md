@@ -26,16 +26,99 @@ All notable changes to this project will be documented in this file.
 -
 
 ### Changed
--
+- the 2D mesh (`mesh`) is now built on the generic kernel (`GenericMesh`), like `mesh3`, `meshS` and `meshL`: same language, same numbering of vertices, triangles, boundary edges and degrees of freedom, same results; the old 2D kernel (classes `Mesh`, `FESpace`, `TypeOfFE` of `fem.hpp` / `FESpace.hpp`) is removed, so a plugin written on it must be ported to `Mesh2`, `FESpace2`, `GTypeOfFE<Mesh2>` (`AddNewFE("name", &element)`)
+- `mesh2` and `readmesh2` are aliases of `mesh` and `readmesh`
+- `ffglut` no longer reads the plot streams of version 2 (`#!ffglutdata2..`, FreeFem++ 3.0, 2008); the current streams (versions 3 and 4) are unchanged
 
 ### Deprecated
 -
 
 ### Removed
--
+- the old 2D kernel: classes `Fem2D::Mesh`, `FESpace`, `TypeOfFE`, `FElement` (`fem.hpp`, `FESpace.hpp`), the
+  language types `pmesh`, `pfes` / `v_fes`, `pfer` / `pfec`, and the files `FESpace.cpp`, `FESpace-v0.cpp`,
+  `Element_RT.cpp`, `Element_P2h.cpp`, `mortar.cpp`, `glutdraw.cpp`, `glumesh2D.cpp`; the old, uncompiled plugins
+  `LayerMesh.cpp`, `buildlayer.cpp`, `TransfoMesh_v2.cpp` (`buildlayers` is in the kernel). Scripts are not affected
+  (`mesh` is the new 2D mesh); plugins (including external ones) written on the old classes no longer compile and
+  must be ported. Migration note for plugin authors:
+
+  | old (2D) | new (2D) |
+  |---|---|
+  | `Fem2D::Mesh`, `Mesh::Triangle`, `Mesh::Vertex`, `BoundaryEdge` | `Fem2D::Mesh2`, `Mesh2::Element` (`Triangle2`), `Vertex2`, `BoundaryEdge2` (generic interface, as `Mesh3` / `MeshS` / `MeshL`: `Th.nv`, `Th.nt`, `Th.nbe`, `Th[k]`, `Th(k, i)`, `Th(K[i])`, `Th.be(e)`, `Th.ElementAdj`, `K.mesure()`) |
+  | `FESpace`, `TypeOfFE`, `FElement` | `FESpace2` (`GFESpace<Mesh2>`), `TypeOfFE2d` (`GTypeOfFE<Mesh2>`), `FElement2` |
+  | `pmesh` | `pmesh2` (`const Mesh2 *`) |
+  | `pfes`, `v_fes` | `pfes2d`, `v_fes2d` |
+  | `pfer`, `pfec` | `pf2r`, `pf2c` |
+  | 2D element registered with the old `TypeOfFE` | `static AddNewFE Reg("P3", &elt2d);` with `elt2d` a `TypeOfFE2d`; the 3D / surface / curve versions are bound to the 2D name: `AddNewFE3("P33d", &elt3d, "P3")` (also `AddNewFES`, `AddNewFEL`) |
+
+  The plugins of `plugin/seq` and `plugin/mpi` (e.g. `Element_P3.cpp`, `Element_PkEdge.cpp`, `splitmesh3.cpp`,
+  `mshmet.cpp`) are ported and can be used as examples.
 
 ### Fixed
--
+- bamg: the reference numbers of the vertices on geometry vertices are initialised (`buildmesh` from a geometry file, `adaptmesh`)
+- 2D mesh tools: `gluemesh` with `eps=0` keeps the boundary labels and `eps=` is read as a real (output of
+  `tutorial/glumesh.edp` changed); `splitmesh` no longer loses 2 triangles next to a clockwise hole; `trunc(labels=,
+  region=)` are applied; `change(rmInternalEdges=false)` keeps the internal edges; `SameMesh` no longer asserts;
+  `binside=` of `intalledges` works; `ClosePoints` returns the nearest vertex (the old one was approximate)
+- 2D finite elements: sign of `dx`, `dy` of `P1edge` … `P5edge`; second derivatives of `P1dc1`, `P1dcnc` (were
+  `dy`), `P2pnc`, `P3nc`, `P3pnc` (were 0); no NaN in the second derivatives of `HCT`; second derivatives of `RT1`,
+  `RT2`, `BDM2`, `PkEdgedc`, `P1bnc` computed (were `ffassert(0)`)
+- the derivatives of the piecewise constant elements on faces, edges and vertices (`P0face3d`, `P0VF3d`, …) are 0 in
+  `interpolate(…, op=)` (the array of basis functions was not cleared)
+- Delaunay kernel `mshptg8_`: read past the end of an array when all the points are aligned (random result or crash)
+- `buildmeshborder`: each boundary edge goes from the first to the second vertex of its edge of the border (both were the
+  first vertex: edges of length 0), no triangulation (a straight line or an open border is accepted), no leak
+- 2D boundary edges in no triangle (`buildmeshborder`, or an edge glued to a mesh without touching its triangles):
+  `int1d` (value, linear and bilinear forms), `on()`, `change(flabel=)` and the normal `Th.be(k).N` stop with an error
+  instead of a crash or a wrong value; `movemesh` and `gluemesh` use the edge and its vertices themselves
+- `raxicurvature`: the tolerance of the axis test comes from the selected edges at the vertex (it came from the mean
+  size of the triangles: a part of the mesh not selected changed the curvature)
+- `raxicurvature`: at a vertex on the axis, the angle is taken in ]-pi, pi] (a curve reaching the axis downwards gave a
+  jump of 2 pi, e.g. 1.0273 instead of -0.0334); without triangle the axis tolerance comes from the edges at the vertex
+- 2D: `square(nx, ny)` with nx or ny not positive is a script error; `triangulate` sets the regions to 0; `lenEdge`
+  without current edge (e.g. in `int2d`) is the length of the edge 2 of the triangle, as before, without reading out
+  of bounds; with vertices in no triangle, their dof are 0 after an interpolation, and an element with dof of
+  different kinds (e.g. P3, or [P2, P1]) gives them the dof of a vertex, as the separate spaces do
+- `readmesh` (read by bamg): a given edge between triangles that is the side of none no longer gives the error 888
+  (the table of edges had no room for it)
+- `readmesh` (read by bamg): a vertex in no triangle stops with an error instead of a crash; a boundary edge in no
+  triangle is removed with a warning (it was removed silently); `mesh Th("file.msh")` keeps both
+- 2D point location outside a mesh whose true boundary (sides without neighbour) is not all in the boundary edges
+  (`gluemesh(..., labtodel=)`, `emptymesh(Th, ssd)`): the value at an outside point is that of its projection on the
+  true boundary, independent of the search path (it depended on the path, e.g. in `examples/tutorial/shur-comp.edp`);
+  no assertion failure, and the search near edges or vertices in no triangle is no longer slow
+- 2D point location outside a mesh: the value is that of the orthogonal projection on the nearest side of the boundary
+  (the nearest side was searched among a few sides near the nearest middle, with the distance to another side of the
+  triangle: a point on another side or component could be taken); with several components, and faster
+- 2D point location: a point whose projection on the boundary is a vertex is inside if it is on the inner side of the
+  two sides at a convex vertex, of one of them at a reflex vertex (a point inside near a reflex corner was projected,
+  a point outside near an acute corner went through all the triangles)
+- 2D point location outside a mesh: the projection is on the true boundary only, not on an internal boundary edge
+  (a point inside near an internal labelled edge could be taken outside); the search box of the nearest side is
+  rounded up in the integer coordinates of the tree (an assert with components far apart)
+- periodic `adaptmesh` of a mesh with a given edge in no triangle: the periodic edges keep their pair after its removal
+- `raxicurvature`: no nan at a vertex of two selected edges oriented towards it
+- the matrix of a varf on one space has 1 on the diagonal of the dof of no element (e.g. on a vertex in no triangle):
+  a solve gives them 0 instead of nan
+- `try`/`catch` restores the current point (`x`, `y`, label ...) when it catches an error thrown in the middle of an
+  integral or an assembly
+- 2D: label of the edge (not the region) in the linear form `intalledges` (B2); `interpolate` from a 2D fespace to a
+  curve or surface out of the plane z=0 (B7); `vtkload*(…, fields=)` on binary files (B38); `gmshload*` on MSH 4
+  files ends with a message (B54); `plot`: `aspectratio=` in file outputs (B73), `varrow=` no longer changes the
+  number of isovalues (B74), heap overflows with empty `viso=`/`varrow=`, `nbiso=0`, `nbarrow=0` (B75)
+- `solve` / `problem` with several unknowns in the same space (`[u, v]` in `Vh`): the product space keeps the periodic
+  conditions of the space and the right number of dof per node for a discontinuous space (singular matrix with
+  `P1dc`); also in 3D. Spaces with a variable number of dof per node (e.g. `P3`) still use the general sum of spaces,
+  without the periodic conditions (as before)
+- `uniqueBE`: 1 on the boundary and on one side only of the internal edges / faces, for all the mesh types (it was 0
+  on the boundary and 1 on both sides in 3D, on surfaces and on curves); in 3D and on surfaces, a non-manifold item
+  (face or edge of more than 2 elements) is 1 for each element; on a curve, a vertex shared by more than 2 segments is
+  1 for one segment only
+- periodic conditions between disjoint boundaries with shared or close abscissas: the border elements are matched one
+  to one by their exact abscissas, whatever the order of the components (an ambiguous matching is an error); the same
+  matching for `adaptmesh(periodic=)` (it aborted for close abscissas)
+- 2D mesh: a point location, `dist`, `projection` on a mesh without triangle is a script error (`chi` is 0); the 2D
+  importers (`gmshload`, `vtkload`) triangulate a file without triangle (boundary edges, or points only) and report a clockwise triangle as a script error
+- `adaptmesh(splitin2=true)`: room for the split vertices; `nbvx=` too small is a script error
 
 ## [4.17]
 

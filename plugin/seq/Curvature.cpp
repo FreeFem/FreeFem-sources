@@ -152,10 +152,10 @@ R3 *courbe(Stack stack, const KNM_< double > &b, const double &ss) {
  *
  *
  */
-KN< double > *courbure(Stack stack, pmesh const &pTh, KN< long > *const &lab, bool axi) {
+KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &lab, bool axi) {
   const double pi = M_PI;
   const double twopi = 2 * M_PI;
-  const Mesh &Th = *pTh;
+  const Mesh2 &Th = *pTh;
 
   KN< double > *pc = new KN< double >(Th.nv);
   KN< double > &c = *pc;
@@ -178,14 +178,19 @@ KN< double > *courbure(Stack stack, pmesh const &pTh, KN< long > *const &lab, bo
   le = 0.;
   nr = 0.;
 
-  for (int ee = 0; ee < Th.neb; ++ee) {
-    BoundaryEdge e = Th.be(ee);
+  for (int ee = 0; ee < Th.nbe; ++ee) {
+    const Mesh2::BorderElement &e = Th.be(ee);
     if (mlab.find(e.lab) != mlab.end( )) {
       int ie, i = Th.BoundaryElement(ee, ie);
-      const Triangle &K(Th[i]);
-      R2 E = K.Edge(ie);
+      // the edge oriented by its triangle, or by itself if it is in no triangle (ie < 0, e.g. buildmeshborder)
+      int iv[] = {Th(e[0]), Th(e[1])};
+      if (ie >= 0) {
+        const Mesh2::Element &K(Th[i]);
+        iv[0] = Th(K[VerticesOfTriangularEdge[ie][0]]);
+        iv[1] = Th(K[VerticesOfTriangularEdge[ie][1]]);
+      }
+      R2 E(Th(iv[0]), Th(iv[1]));
       double lE = E.norme( );
-      int iv[] = {Th(K[VerticesOfTriangularEdge[ie][0]]), Th(K[VerticesOfTriangularEdge[ie][1]])};
 
       for (int j = 0; j < 2; ++j) {
         int k = iv[j];
@@ -203,8 +208,6 @@ KN< double > *courbure(Stack stack, pmesh const &pTh, KN< long > *const &lab, bo
       }
     }
   }
-
-  double epsTh = sqrt(Th.area / Th.nt) * 1e-6;    // bofbof
 
   for (int i = 0; i < Th.nv; ++i) {
     if (cn[i] == 3) {
@@ -226,14 +229,21 @@ KN< double > *courbure(Stack stack, pmesh const &pTh, KN< long > *const &lab, bo
       } else {
         c[i] /= (le[i] / 2.);
       }
-    } else if ((cn[i] > 0) && (abs(Th(i).x) < epsTh && axi)) {
+    } else if ((cn[i] > 0) && axi && (abs(Th(i).x) < le[i] * 1e-6)) {
+      // on the axis: the tolerance from the selected edges at the vertex (not from the whole mesh, which can have parts
+      // not selected)
       double ci = c[i];
       if (cn[i] == 2) {
         ci = pi + ci;
       }
+      if (ci > pi) {    // in ]-pi, pi], as at the other vertices (atan2 jumps by 2 pi at the angle pi)
+        ci -= twopi;
+      } else if (ci <= -pi) {
+        ci += twopi;
+      }
 
       ci *= 2;
-      double rm = le[i] * sqrt(1 - nr[i] * nr[i]) / 2;
+      double rm = le[i] * sqrt(max(0., 1 - nr[i] * nr[i])) / 2;    // nr can exceed 1 when the selected edges at the vertex are not oriented as one curve
       if (verbosity > 999) {
         cout << Th(i).y << " R1 " << ci / le[i] << " ci " << ci << " le " << le[i] << " cn "
              << cn[i] << " " << c[i] << " " << nr[i] << " " << asin(nr[i]) << endl;
@@ -248,21 +258,21 @@ KN< double > *courbure(Stack stack, pmesh const &pTh, KN< long > *const &lab, bo
   return Add2StackOfPtr2FreeRC(stack, pc);
 }
 
-KN< double > *courbure(Stack stack, pmesh const &pTh, KN< long > *const &lab) {
+KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &lab) {
   return courbure(stack, pTh, lab, 0);
 }
 
-KN< double > *courbure(Stack stack, pmesh const &pTh, const long &lab) {
+KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, const long &lab) {
   KN< long > ll(1);
   ll = lab;
   return courbure(stack, pTh, &ll, 0);
 }
 
-KN< double > *courbureaxi(Stack stack, pmesh const &pTh, KN< long > *const &lab) {
+KN< double > *courbureaxi(Stack stack, Mesh2 const *const &pTh, KN< long > *const &lab) {
   return courbure(stack, pTh, lab, 1);
 }
 
-KN< double > *courbureaxi(Stack stack, pmesh const &pTh, const long &lab) {
+KN< double > *courbureaxi(Stack stack, Mesh2 const *const &pTh, const long &lab) {
   KN< long > ll(1);
   ll = lab;
   return courbure(stack, pTh, &ll, 1);
@@ -326,9 +336,9 @@ KNM< double > *equiparametre(Stack stack, const KNM_< double > &bb, const long &
   return Add2StackOfPtr2FreeRC(stack, pc);
 }
 
-double ExtractBorder(Stack stack, pmesh const &pTh, KN_< long > const &lab,
+double ExtractBorder(Stack stack, Mesh2 const *const &pTh, KN_< long > const &lab,
                      KNM< double > *const &bb) {
-  const Mesh &Th = *pTh;
+  const Mesh2 &Th = *pTh;
 
   map< long, int > mlab;
 
@@ -341,18 +351,22 @@ double ExtractBorder(Stack stack, pmesh const &pTh, KN_< long > const &lab,
     mlab[l] = i;
   }
 
-  KN< long > nx(Th.nv), nee(Th.neb * 2), mark(Th.nv);
+  KN< long > nx(Th.nv), nee(Th.nbe * 2), mark(Th.nv);
   nx = -1;
   mark = -1;
   int nel = 0;
 
-  for (int ee = 0, k = 0; ee < Th.neb; ++ee) {
-    BoundaryEdge e = Th.be(ee);
+  for (int ee = 0, k = 0; ee < Th.nbe; ++ee) {
+    const Mesh2::BorderElement &e = Th.be(ee);
     if (mlab.find(e.lab) != mlab.end( )) {
       int ie, i = Th.BoundaryElement(ee, ie);
-      const Triangle &K(Th[i]);
-      R2 E = K.Edge(ie);
-      int iv[] = {Th(K[VerticesOfTriangularEdge[ie][0]]), Th(K[VerticesOfTriangularEdge[ie][1]])};
+      // the edge oriented by its triangle, or by itself if it is in no triangle (ie < 0, e.g. buildmeshborder)
+      int iv[] = {Th(e[0]), Th(e[1])};
+      if (ie >= 0) {
+        const Mesh2::Element &K(Th[i]);
+        iv[0] = Th(K[VerticesOfTriangularEdge[ie][0]]);
+        iv[1] = Th(K[VerticesOfTriangularEdge[ie][1]]);
+      }
       nx[iv[0]] = nel;
       mark[iv[1]] = nel;
       nee[nel++] = iv[1];
@@ -425,7 +439,7 @@ double ExtractBorder(Stack stack, pmesh const &pTh, KN_< long > const &lab,
   return reparametrage(stack, b);
 }
 
-double ExtractBorder(Stack stack, pmesh const &pTh, long const &lab, KNM< double > *const &bb) {
+double ExtractBorder(Stack stack, Mesh2 const *const &pTh, long const &lab, KNM< double > *const &bb) {
   KN< long > tab(1);
   tab = lab;
   return ExtractBorder(stack, pTh, tab, bb);
@@ -511,15 +525,15 @@ double VonMises(const double &arr, const double &arz, const double &azz, const d
 
 static void finit( ) {
   Global.Add("extractborder", "(",
-             new OneOperator3s_< double, pmesh, KN_< long >, KNM< double > * >(ExtractBorder));
+             new OneOperator3s_< double, pmesh2, KN_< long >, KNM< double > * >(ExtractBorder));
   Global.Add("extractborder", "(",
-             new OneOperator3s_< double, pmesh, long, KNM< double > * >(ExtractBorder));
+             new OneOperator3s_< double, pmesh2, long, KNM< double > * >(ExtractBorder));
 
-  Global.Add("curvature", "(", new OneOperator2s_< KN< double > *, pmesh, KN< long > * >(courbure));
-  Global.Add("curvature", "(", new OneOperator2s_< KN< double > *, pmesh, long >(courbure));
+  Global.Add("curvature", "(", new OneOperator2s_< KN< double > *, pmesh2, KN< long > * >(courbure));
+  Global.Add("curvature", "(", new OneOperator2s_< KN< double > *, pmesh2, long >(courbure));
   Global.Add("raxicurvature", "(",
-             new OneOperator2s_< KN< double > *, pmesh, KN< long > * >(courbureaxi));
-  Global.Add("raxicurvature", "(", new OneOperator2s_< KN< double > *, pmesh, long >(courbureaxi));
+             new OneOperator2s_< KN< double > *, pmesh2, KN< long > * >(courbureaxi));
+  Global.Add("raxicurvature", "(", new OneOperator2s_< KN< double > *, pmesh2, long >(courbureaxi));
   Global.Add("curves", "(", new OneOperator2s_< R3 *, KNM_< double >, double >(courbe));
   Global.Add("setcurveabcisse", "(", new OneOperator1s_< double, KNM_< double > >(reparametrage));
   Global.Add("setcurveabcisse", "(", new OneOperator3s_< double, KNM_< double > , long , long >(reparametrage));

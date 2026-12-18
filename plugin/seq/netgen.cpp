@@ -44,25 +44,7 @@
 #include <cmath>
 #include <complex>
 using namespace std;
-#include "error.hpp"
-#include "AFunction.hpp"
-using namespace std;
-#include "rgraph.hpp"
-#include "RNM.hpp"
-#include "fem.hpp"
-
-#include "FESpacen.hpp"
-#include "FESpace.hpp"
-
-#include "MatriceCreuse_tpl.hpp"
-#include "MeshPoint.hpp"
-#include "Operator.hpp"
-#include "lex.hpp"
-
-#include "lgfem.hpp"
-#include "lgmesh3.hpp"
-#include "lgsolver.hpp"
-#include "problem.hpp"
+#include "ff++.hpp"
 #include "msh3.hpp"
 
 #include <set>

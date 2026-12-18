@@ -1003,7 +1003,7 @@ mshtri_ (double *cr, long *c, long *nbs, long *tri, LONG8  *nu, double *trfri, l
      }
   k = 2;
 L50:
-  if (k <= *nbs)
+  if (k < *nbs)    // k + 1 <= nbs: tri has nbs entries (with k <= nbs, aligned points read tri[nbs + 1])
      {
        ++k;
        det = (LONG8) c[(tri[2] << 1) + 1] * (LONG8) c[(tri[k] << 1) + 2] 

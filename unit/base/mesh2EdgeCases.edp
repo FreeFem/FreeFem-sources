@@ -1,0 +1,172 @@
+// 2D mesh: edge cases of the generic kernel compared with the old one (values of develop, no undefined value)
+include "test.idp"
+load "Element_P3"
+
+cout << functionDEFINITION << "mesh2 edge cases" << endl;
+
+// square with nx or ny not positive: error (as develop)
+{
+  bool caught = false;
+  try { mesh Th = square(3, 0); } catch (...) { caught = true; }
+  test(caught);
+}
+// triangulate: the regions are set (0)
+{
+  real[int] xx = [0, 1, 0, 1, 0.3], yy = [0, 0, 1, 1, 0.6];
+  mesh T = triangulate(xx, yy);
+  real s = 0;
+  for (int k = 0; k < T.nt; ++k) s += abs(T[k].region);
+  test(s == 0);
+}
+// lenEdge without current edge (int2d, interpolation at the vertices): the edge 2 of the triangle, as develop
+{
+  mesh Q = square(1, 1, [2*x, y]);
+  test(abs(int2d(Q)(lenEdge) - (2 + sqrt(5.))) < 1e-12);
+}
+// vertices in no triangle: their dof is 0 (not undefined); P3 is built (a node of no element has no dof)
+{
+  { ofstream f("mesh2EdgeCases_iso.msh");
+    f << "6 2 4\n0 0 1\n1 0 1\n1 1 1\n0 1 1\n5 5 0\n6 5 0\n1 2 3 0\n1 3 4 0\n1 2 1\n2 3 1\n3 4 1\n4 1 1\n"; }
+  mesh Th("mesh2EdgeCases_iso.msh");
+  fespace V1(Th, P1);
+  V1 a = x;
+  V1 b;
+  b = x + 1;
+  test(a[](4) == 0 && a[](5) == 0 && b[](4) == 0 && b[](5) == 0);
+  fespace V3(Th, P3);
+  V3 c = x*x + y;
+  test(abs(int2d(Th)(c) - (1./3 + 0.5)) < 1e-12);
+}
+// point location outside, through a vertex of more than 1000 triangles with removed boundary edges: no assertion
+{
+  int n = 1500;    // a half disk: the triangles around (0,0)
+  { ofstream f("mesh2EdgeCases_fan.msh");
+    f << (n + 2) << " " << n << " " << (n + 2) << "\n0 0 2\n";
+    for (int i = 0; i <= n; ++i) f << cos(pi*i/n) << " " << sin(pi*i/n) << " " << (i == 0 || i == n ? 2 : 1) << "\n";
+    for (int i = 0; i < n; ++i) f << "1 " << (i + 2) << " " << (i + 3) << " 0\n";
+    for (int i = 0; i < n; ++i) f << (i + 2) << " " << (i + 3) << " 1\n";
+    f << (n + 2) << " 1 2\n1 2 2\n"; }
+  mesh F("mesh2EdgeCases_fan.msh");
+  mesh G = gluemesh([F], labtodel = 2);
+  fespace VF(F, P1), VG(G, P1);
+  VF uf = x + 2*y;
+  VG ug = x + 2*y;
+  real e = 0;
+  for (int i = 0; i < 20; ++i) { real px = -0.9 + 1.8*i/19., py = -0.3; e = max(e, abs(ug(px, py) - uf(px, py))); }
+  test(e < 1e-12);
+}
+// point outside: the value is that of the orthogonal projection on the nearest side of the true boundary, with or
+// without the boundary edges listed, for several components
+{
+  mesh A = square(4, 4), B = square(4, 4, [2 + x, y + .1]);
+  mesh S = gluemesh([A, B]), T = gluemesh([A, B], labtodel = 1);
+  fespace V(T, P1), W(S, P1);
+  V u = x;
+  W v = x;
+  test(abs(u(1.3, .05) - 1) < 1e-12 && abs(v(1.3, .05) - 1) < 1e-12);
+}
+{
+  int[int] lab = [2, 1, 1, 1];
+  mesh S = square(4, 4, label = lab), T = gluemesh([S], labtodel = 1);
+  fespace V(T, P1), W(S, P1);
+  V u = x;
+  W v = x;
+  test(abs(u(.45, 1.5) - .45) < 1e-12 && abs(v(.45, 1.5) - .45) < 1e-12);
+}
+{    // distance to the returned point = distance to the boundary (computed here), on an L shape with a hole
+  border a1(t=0, 1) { x = t; y = 0; label = 1; }
+  border a2(t=0, .5) { x = 1; y = t; label = 2; }
+  border a3(t=0, .5) { x = 1 - t; y = .5; label = 3; }
+  border a4(t=.5, 1) { x = .5; y = t; label = 4; }
+  border a5(t=0, .5) { x = .5 - t; y = 1; label = 5; }
+  border a6(t=0, 1) { x = 0; y = 1 - t; label = 6; }
+  border h(t=0, 2*pi) { x = .25 + .1*cos(-t); y = .25 + .1*sin(-t); label = 7; }
+  mesh S = buildmesh(a1(8) + a2(4) + a3(4) + a4(4) + a5(4) + a6(8) + h(10));
+  mesh T = gluemesh([S], labtodel = 3);
+  fespace VS(S, P1), VT(T, P1);
+  VS xs = x, ys = y;
+  VT xt = x, yt = y;
+  real err = 0;
+  for (int q = 0; q < 200; ++q) {
+    real px = -.5 + 2*(q%20)/19., py = -.5 + 2*(q/20)/9.;
+    real dmin = 1e30;
+    for (int b = 0; b < S.nbe; ++b) {
+      real ax = S.be(b)[0].x, ay = S.be(b)[0].y, ux = S.be(b)[1].x - ax, uy = S.be(b)[1].y - ay;
+      real t = max(0., min(1., ((px - ax)*ux + (py - ay)*uy)/(ux*ux + uy*uy)));
+      dmin = min(dmin, sqrt(square(ax + t*ux - px) + square(ay + t*uy - py)));
+    }
+    real dS = sqrt(square(xs(px, py) - px) + square(ys(px, py) - py));
+    real dT = sqrt(square(xt(px, py) - px) + square(yt(px, py) - py));
+    if (dS > 1e-12) err = max(err, abs(dS - dmin));    // outside (inside: the point itself)
+    if (dT > 1e-12) err = max(err, abs(dT - dmin));
+  }
+  test(err < 1e-12);
+}
+// separate spaces on a mesh with vertices in no triangle: the numbering of [E1,E2] is that of E1 and E2
+{
+  border b(t=0, 1) { x = 2; y = t; label = 10; }
+  mesh Q = square(1, 1), B = buildmeshborder(b(1));
+  mesh T = gluemesh([Q, B]);
+  fespace V(T, P2), W(T, P1);
+  V u, v;
+  W p, q;
+  solve pb([u, p], [v, q]) = int2d(T)(u*v + p*q) - int2d(T)(v + 2*q);
+  test(abs(int2d(T)(u) - 1) < 1e-10 && abs(int2d(T)(p) - 2) < 1e-10);
+}
+// readmesh: a given edge between two disjoint triangles (the side of no triangle) is removed, no bamg error
+{
+  { ofstream f("mesh2EdgeCases_bridge.msh");
+    f << "6 2 1\n0 0 7\n1 0 7\n0 1 7\n2 0 7\n3 0 7\n2 1 7\n1 2 3 0\n4 5 6 0\n2 4 11\n"; }
+  mesh B = readmesh("mesh2EdgeCases_bridge.msh");
+  test(B.nt == 2 && B.nbe == 6 && abs(int1d(B, 7)(1.) - (4 + 2*sqrt(2.))) < 1e-12);
+}
+// periodic spaces with a boundary edge in no triangle: [E1,E2] has the dof of E1 and E2
+{
+  border b(t=0, 1) { x = 2; y = t; label = 10; }
+  mesh Q = square(1, 1), B = buildmeshborder(b(1));
+  mesh T = gluemesh([Q, B]);
+  fespace V2(T, P2, periodic = [[1, x], [3, x]]), V1(T, P1, periodic = [[1, x], [3, x]]);
+  fespace W(T, [P2, P1], periodic = [[1, x], [3, x]]);
+  test(W.ndof == V2.ndof + V1.ndof);
+}
+// point inside near a reflex corner (projection on a vertex): found inside, not projected
+{
+  mesh T = trunc(square(24, 8, [3*x - .5, (y - .5)/4.]), y < 0 || x > .75 || y > x/4.);
+  mesh R = square(1, 1, [2.5*x - .025, .04 + .01*y]);
+  fespace V(T, P1), W(R, P1);
+  V u = x + 2*y;
+  matrix M = interpolate(W, V);
+  real[int] w = M*u[];
+  test(abs(w[0] - .055) < 1e-12 && abs(w[2] - .075) < 1e-12);
+  V one = 1;
+  matrix Mi = interpolate(W, V, inside = 1);
+  real[int] wi = Mi*one[];
+  test(abs(wi.min - 1) < 1e-12);
+}
+// point outside near a component far away (search box in the integer coordinates of the tree)
+{
+  mesh A = square(1, 1), B = square(1, 1, [5e8 + x, y]);
+  mesh T = A + B;
+  test(chi(T)(-.1, .5) == 0);
+}
+// mixed space on a mesh with vertices in no triangle: the dof of no element are 0 after a solve (not nan)
+{
+  border b(t=0, 1) { x = 2; y = t; label = 10; }
+  mesh Q = square(1, 1), B = buildmeshborder(b(1));
+  mesh T = gluemesh([Q, B]);
+  fespace V(T, [P2, P1]);
+  V [u, p], [v, q];
+  solve pb([u, p], [v, q]) = int2d(T)(u*v + p*q) - int2d(T)(v + 2*q);
+  test(abs(int2d(T)(u) - 1) < 1e-10 && abs(int2d(T)(p) - 2) < 1e-10 && abs(u[].sum - 17) < 1e-9);
+}
+// readmesh: the periodic edges keep their pair when a given edge in no triangle is removed before them
+{
+  string data = "0 0 1\n1 0 1\n0 1 1\n2 0 1\n3 0 1\n3 1 1\n1 2 3 0\n4 5 6 0\n";
+  string ee = "1 2 1\n2 3 1\n3 1 4\n4 5 1\n5 6 2\n6 4 1\n", bridge = "2 4 11\n";
+  { ofstream f("mesh2EdgeCases_pbridge.msh"); f << "6 2 7\n" << data << bridge << ee; }
+  mesh T("mesh2EdgeCases_pbridge.msh");
+  mesh M = adaptmesh(T, .01 + .2*(1 - cos(2*pi*(x - .3)/3)), IsMetric = 1, periodic = [[2, y], [4, y]]);
+  int n2 = 0, n4 = 0;
+  for (int i = 0; i < M.nbe; i++) { if (M.be(i).label == 2) n2++; if (M.be(i).label == 4) n4++; }
+  test(n2 == n4);
+}
