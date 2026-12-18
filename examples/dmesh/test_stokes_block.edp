@@ -1,0 +1,236 @@
+// Validation : Stokes par blocs avec des Mat issues de varf sur fespaces distribues.
+//   ff-mpirun -np 4 test_stokes_block.edp -v 0
+//
+// Reference : problem monolithique [u1, u2, p] (LU MUMPS) sur le meme Dmesh.
+// Les blocs dA = vPbA(Vdh, Vdh), dB = vPbB(Qdh, Vdh) (rectangulaire) forment le Nest
+// [[dA, dB], [dB', 0]] ; chaque resolution est comparee a la reference en norme L2 relative.
+// Boucle sur overlap = 1 et overlap = 0.
+//
+//   S1  Nest + dS^-1 * rhs (numerotation FreeFEM), LU MUMPS            : exact
+//   S2  Nest + FGMRES / fieldsplit Schur selfp, GAMG sur la vitesse     : exact a la tolerance
+//   S3  ChangeNumbering([dA, dC]) + KSPSolve, fieldsplit Schur selfp    : exact a la tolerance
+//   S4  stokes-block-2d-PETSc.edp transpose : tgv = -1, MatZeroRows(dB),
+//       dBT = vPbBT(Vdh, Qdh), MatConvert + LU MUMPS                    : exact
+//   S5  S4 en fieldsplit, fields = ..., schur = masse en pression, GAMG : exact a la tolerance, < 80 iterations
+//   S6  3D [P2, P2, P2, P1] sur cube, Nest + dS^-1 * rhs, LU MUMPS     : exact
+//
+// LU : -pc_factor_mat_solver_type mumps est indispensable a np = 1 (la LU native de PETSc
+// echoue sur le bloc de pression nul). Les sparams sont ecrits ici et non passes en argument :
+// ff-mpirun decoupe aux espaces un argument comme -sp "...".
+// Les sparams de set() restent dans la base d'options globale de PETSc (fuite connue) : chaque
+// jeu d'options fixe donc explicitement toutes les cles utilisees ici, et chaque configuration
+// a son propre Nest (un Nest deja resolu en LU garde un preconditionneur converti en AIJ,
+// sur lequel un fieldsplit ulterieur echoue).
+
+load "PETSc"
+load "msh3"
+include "getARGV.idp"
+
+int npass = 0, nfail = 0;
+
+macro VERDICT(name, ok) {
+  int lok = ok, gok;
+  mpiAllReduce(lok, gok, mpiCommWorld, mpiMIN);
+  if (gok) npass++; else nfail++;
+  if (mpirank == 0) cout << "  " << name << (gok ? "  PASS" : "  FAIL") << endl;
+}//
+
+macro grad(u)[dx(u), dy(u)]//
+macro div(u1, u2)(dx(u1) + dy(u2))//
+macro grad3(u)[dx(u), dy(u), dz(u)]//
+macro div3(u1, u2, u3)(dx(u1) + dy(u2) + dz(u3))//
+
+string lu = "-ksp_type preonly -pc_type lu -pc_factor_mat_solver_type mumps";
+string selfp = "-ksp_type fgmres -ksp_rtol 1e-10 -pc_type fieldsplit -pc_fieldsplit_type schur"
+             + " -pc_fieldsplit_schur_fact_type full -pc_fieldsplit_schur_precondition selfp"
+             + " -fieldsplit_0_ksp_type gmres -fieldsplit_0_ksp_rtol 1e-12 -fieldsplit_0_pc_type gamg"
+             + " -fieldsplit_1_ksp_type gmres -fieldsplit_1_ksp_rtol 1e-12 -fieldsplit_1_pc_type jacobi"
+             + " -fieldsplit_1_ksp_max_it 10000";
+string massAL = "-pc_type fieldsplit -pc_fieldsplit_type multiplicative -ksp_type fgmres -ksp_rtol 1e-10"
+              + " -fieldsplit_0_pc_type gamg -fieldsplit_0_ksp_type gmres -fieldsplit_0_ksp_rtol 1e-2"
+              + " -fieldsplit_1_pc_type jacobi -fieldsplit_1_ksp_type cg -fieldsplit_1_ksp_rtol 1e-5"
+              + " -fieldsplit_1_ksp_max_it 5";
+real tolD = 1e-10;   // resolutions directes
+real tolI = 1e-6;    // resolutions iteratives
+
+if (mpirank == 0) cout << "test_stokes_block : np = " << mpisize << endl;
+
+// ---------- Stokes 2D sur un carre plan (meshS) ----------
+{
+  meshS ThG = square3(16, 16, [x, y, 0]);
+  func uin = y * (1 - y);
+  for (int ov = 1; ov >= 0; --ov) {
+    if (mpirank == 0) cout << "-- meshS, overlap = " << ov << endl;
+    DmeshS Th = distribute(ThG, overlap = ov, partmethod = "metis");
+    fespace Vdh(Th, [P2, P2]);
+    fespace Qdh(Th, P1);
+    fespace Wdh(Th, [P2, P2, P1]);
+
+    /* reference monolithique */
+    Wdh [u1, u2, p], [v1, v2, q];
+    problem stokes([u1, u2, p], [v1, v2, q], sparams = lu)
+      = int2d(Th)(grad(u1)' * grad(v1) + grad(u2)' * grad(v2) - p * div(v1, v2) - q * div(u1, u2))
+      + on(1, 3, u1 = 0, u2 = 0) + on(4, u1 = uin, u2 = 0);
+    stokes;
+    real nu = sqrt(int2d(Th)(square(u1) + square(u2)));
+    real np = sqrt(int2d(Th)(square(p)));
+
+    varf vPbA([w1, w2], [z1, z2]) = int2d(Th)(grad(w1)' * grad(z1) + grad(w2)' * grad(z2))
+      + on(1, 3, w1 = 0, w2 = 0) + on(4, w1 = uin, w2 = 0);
+    varf vPbB([r], [z1, z2]) = int2d(Th)(-div(z1, z2) * r);
+    varf vPbBT([z1, z2], [r]) = int2d(Th)(-div(z1, z2) * r);
+
+    Vdh [s1, s2];
+    Qdh sp1;
+    real eu, ep;
+    macro ERRS() {
+      eu = sqrt(int2d(Th)(square(s1 - u1) + square(s2 - u2))) / nu;
+      ep = sqrt(int2d(Th)(square(sp1 - p))) / np;
+    }//
+
+    /* S1, S2 : Nest, numerotation FreeFEM */
+    {
+      Mat dA(Vdh);
+      dA = vPbA(Vdh, Vdh);
+      Mat dB = vPbB(Qdh, Vdh);
+      real[int] rhsV = vPbA(0, Vdh);
+      real[int] rhs(Vdh.ndof + Qdh.ndof);
+      rhs = 0;
+      rhs(0:Vdh.ndof - 1) = rhsV;
+      {
+        Mat dS = [[dA, dB], [dB', 0]];
+        set(dS, sparams = lu);
+        real[int] sol = dS^-1 * rhs;
+        s1[] = sol(0:Vdh.ndof - 1);
+        sp1[] = sol(Vdh.ndof:sol.n - 1);
+        ERRS
+        VERDICT("S1 Nest + dS^-1, LU (u " + eu + ", p " + ep + ")", eu < tolD && ep < tolD)
+      }
+      {
+        Mat dS = [[dA, dB], [dB', 0]];
+        set(dS, sparams = selfp);
+        real[int] sol = dS^-1 * rhs;
+        s1[] = sol(0:Vdh.ndof - 1);
+        sp1[] = sol(Vdh.ndof:sol.n - 1);
+        ERRS
+        VERDICT("S2 Nest + fieldsplit Schur selfp (u " + eu + ", p " + ep + ")", eu < tolI && ep < tolI)
+      }
+    }
+
+    /* S3 : numerotation PETSc, KSPSolve */
+    {
+      Mat dA(Vdh), dC(Qdh);
+      dA = vPbA(Vdh, Vdh);
+      Mat dB = vPbB(Qdh, Vdh);
+      Mat dS = [[dA, dB], [dB', 0]];
+      real[int] rhsV = vPbA(0, Vdh);
+      sp1[] = 0;
+      real[int] rhsPETSc, sol;
+      ChangeNumbering([dA, dC], [rhsV, sp1[]], rhsPETSc);
+      set(dS, sparams = selfp);
+      KSPSolve(dS, rhsPETSc, sol);
+      ChangeNumbering([dA, dC], [s1[], sp1[]], sol, inverse = true, exchange = true);
+      ERRS
+      VERDICT("S3 ChangeNumbering + KSPSolve (u " + eu + ", p " + ep + ")", eu < tolI && ep < tolI)
+    }
+
+    /* S4, S5 : stokes-block-2d-PETSc.edp transpose aux fespaces distribues */
+    {
+      Mat dA(Vdh), dC(Qdh);
+      dA = vPbA(Vdh, Vdh, tgv = -1);
+      Mat dB = vPbB(Qdh, Vdh);
+      {
+        varf onGamma([w1, w2], [z1, z2]) = on(1, 3, 4, w1 = 1, w2 = 1);
+        Vdh [g1, g2];
+        g1[] = onGamma(0, Vdh, tgv = -1);
+        real[int] gPETSc;
+        ChangeNumbering(dA, g1[], gPETSc);
+        MatZeroRows(dB, gPETSc);
+      }
+      Mat dBT = vPbBT(Vdh, Qdh);
+      Mat dS = [[dA, dB], [dBT, 0]];
+      real[int] rhsPETSc, rV;
+      {
+        real[int] rhs = vPbA(0, Vdh, tgv = -1);
+        sp1[] = 0;
+        ChangeNumbering([dA, dC], [rhs, sp1[]], rhsPETSc);
+        ChangeNumbering(dA, rhs, rV);
+      }
+      {
+        Mat dF;
+        MatConvert(dS, dF);
+        set(dF, sparams = lu);
+        real[int] sol;
+        KSPSolve(dF, rhsPETSc, sol);
+        ChangeNumbering([dA, dC], [s1[], sp1[]], sol, inverse = true, exchange = true);
+        ERRS
+        VERDICT("S4 tgv = -1, MatZeroRows, dBT, MatConvert + LU (u " + eu + ", p " + ep + ")", eu < tolD && ep < tolD)
+      }
+      {
+        varf vSAL(r, t) = int2d(Th)(r * t);
+        Mat dSAL = vSAL(Qdh, Qdh);
+        Mat[int] tab(1);
+        tab[0] = dSAL;
+        real[int] list(rhsPETSc.n);
+        list(0:rV.n - 1) = 1.0;
+        list(rV.n:list.n - 1) = 2.0;
+        set(dS, sparams = massAL, fields = list, schur = tab);
+        real[int] sol;
+        KSPSolve(dS, rhsPETSc, sol);
+        int its = KSPGetIterationNumber(dS);
+        ChangeNumbering([dA, dC], [s1[], sp1[]], sol, inverse = true, exchange = true);
+        ERRS
+        VERDICT("S5 fieldsplit + schur = masse (" + its + " it., u " + eu + ", p " + ep + ")",
+                eu < tolI && ep < tolI && its < 80)
+      }
+    }
+  }
+}
+
+// ---------- Stokes 3D sur un cube (mesh3) ----------
+{
+  mesh3 ThG = cube(4, 4, 4);
+  func uin = x * (1 - x) * y * (1 - y);    /* entree z = 0 (label 5), sortie libre z = 1 (label 6) */
+  for (int ov = 1; ov >= 0; --ov) {
+    if (mpirank == 0) cout << "-- mesh3, overlap = " << ov << endl;
+    Dmesh3 Th = distribute(ThG, overlap = ov, partmethod = "metis");
+    fespace Vdh(Th, [P2, P2, P2]);
+    fespace Qdh(Th, P1);
+    fespace Wdh(Th, [P2, P2, P2, P1]);
+
+    Wdh [u1, u2, u3, p], [v1, v2, v3, q];
+    problem stokes([u1, u2, u3, p], [v1, v2, v3, q], sparams = lu)
+      = int3d(Th)(grad3(u1)' * grad3(v1) + grad3(u2)' * grad3(v2) + grad3(u3)' * grad3(v3)
+                  - p * div3(v1, v2, v3) - q * div3(u1, u2, u3))
+      + on(1, 2, 3, 4, u1 = 0, u2 = 0, u3 = 0) + on(5, u1 = 0, u2 = 0, u3 = uin);
+    stokes;
+    real nu = sqrt(int3d(Th)(square(u1) + square(u2) + square(u3)));
+    real np = sqrt(int3d(Th)(square(p)));
+
+    varf vPbA([w1, w2, w3], [z1, z2, z3]) = int3d(Th)(grad3(w1)' * grad3(z1) + grad3(w2)' * grad3(z2) + grad3(w3)' * grad3(z3))
+      + on(1, 2, 3, 4, w1 = 0, w2 = 0, w3 = 0) + on(5, w1 = 0, w2 = 0, w3 = uin);
+    varf vPbB([r], [z1, z2, z3]) = int3d(Th)(-div3(z1, z2, z3) * r);
+
+    /* S6 */
+    Mat dA(Vdh);
+    dA = vPbA(Vdh, Vdh);
+    Mat dB = vPbB(Qdh, Vdh);
+    Mat dS = [[dA, dB], [dB', 0]];
+    real[int] rhsV = vPbA(0, Vdh);
+    real[int] rhs(Vdh.ndof + Qdh.ndof);
+    rhs = 0;
+    rhs(0:Vdh.ndof - 1) = rhsV;
+    set(dS, sparams = lu);
+    real[int] sol = dS^-1 * rhs;
+    Vdh [s1, s2, s3];
+    Qdh sp1;
+    s1[] = sol(0:Vdh.ndof - 1);
+    sp1[] = sol(Vdh.ndof:sol.n - 1);
+    real eu = sqrt(int3d(Th)(square(s1 - u1) + square(s2 - u2) + square(s3 - u3))) / nu;
+    real ep = sqrt(int3d(Th)(square(sp1 - p))) / np;
+    VERDICT("S6 3D Nest + dS^-1, LU (u " + eu + ", p " + ep + ")", eu < tolD && ep < tolD)
+  }
+}
+
+if (mpirank == 0) cout << "test_stokes_block : " << npass << " PASS, " << nfail << " FAIL" << endl;
+assert(nfail == 0);

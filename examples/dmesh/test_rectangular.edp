@@ -1,0 +1,213 @@
+// Validation du chantier "varf rectangulaire" sur fespaces distribues (Mat dB = vPbB(Qdh, Vdh)).
+//   ff-mpirun -np 4 test_rectangular.edp -v 0 [-stage k]
+//
+// -stage : etape du chantier a valider (defaut 2 : etat final, utilise par make check).
+// Les valeurs 0 et 1 rejouent les etapes intermediaires du developpement :
+//   0 : refus explicites. Mat dB = vPbB(Qdh, Vdh) et dB = vPbB(...) sont refuses ;
+//       Mat dB(dA, dC, B) est refuse a overlap = 0 quand np > 1.
+//   1 : Mat dB = vPbB(Qdh, Vdh) accepte a overlap >= 1 (toujours refuse a overlap = 0, np > 1).
+//   2 : overlap = 0 accepte partout (varf, constructeur, affectation d'une matrice locale).
+//
+// Verification : masse mixte B = int(p*v), p dans Qdh (colonnes), v dans Vdh (lignes).
+// w'Bq = int(q*w) est connu exactement pour q, w polynomiaux, sur chaque famille de maillage.
+// La somme distribuee passe par ChangeNumbering(dA, ...) : elle exige que dB ait la
+// numerotation des lignes de Mat dA(Vdh), comme pour un Nest [[dA, dB], [dB', 0]].
+//
+//   R1  Mat dB = vPbB(Qdh, Vdh)                  : refus (etape 0) / exact (etape >= 1)
+//   R2  Mat dB(dA, dC, B), B sur Th.local        : exact quand accepte
+//   R3  dB = vPbB2(...) sur une Mat rectangulaire : refus sans toucher dB / 2*exact (valeurs mises a jour)
+//   R4  Mat dB(dA, dC, B) a overlap = 0, np > 1  : refus (etapes 0-1) ; a l'etape 2, couvert par R2
+//   R5  Mat carree dA = vPbA(Vdh, Vdh)           : inchangee (non-regression)
+//   R6  deux fespaces identiques mais distincts  : refus (etape 0) / exact (etape >= 1)
+//   R7  dB rectangulaire <- varf carree          : exact (etape >= 1 ; non execute a l'etape 0)
+//   R8  dB = vPbB(...) apres redistribute        : reconstruit, exact (etape >= 1)
+//   R9  Mat dB = vPbB(...) puis dB = vPbB2(...)  : reutilisation, 2*exact (etape >= 1)
+//   R10 varf transposee Mat dBt = vPbBt(Vdh, Qdh) : lignes Qdh (numerotation de dC), exact (etape >= 1)
+//   R11 produit transpose dB' * w                 : exact (etape >= 1)
+//   R12 Mat dA2(Vdh); dA2 = Al (matrice locale)   : exact (avant l'etape 2 : faux a overlap = 0, np > 1)
+//   R13 Mat dB(dA, dC); dB = B (matrice locale)   : exact
+//   R14 ChangeOperator(dA3, Al)                   : exact (avant l'etape 2 : faux a overlap = 0, np > 1)
+//   R12-R14 ne sont executes que si stage >= 2, ou si overlap > 0, ou si np = 1.
+
+load "PETSc"
+load "msh3"
+include "getARGV.idp"
+
+int stage = getARGV("-stage", 2);
+int npass = 0, nfail = 0;
+
+macro VERDICT(name, ok) {
+  int lok = ok, gok;
+  mpiAllReduce(lok, gok, mpiCommWorld, mpiMIN);
+  if (gok) npass++; else nfail++;
+  if (mpirank == 0) cout << "  " << name << (gok ? "  PASS" : "  FAIL") << endl;
+}//
+
+// w'(M q) en numerotation globale ; N : Mat carree qui numerote les lignes de M, Wh : leur fespace
+macro WMQN(N, Wh, M, q, w, res) {
+  Wh rv;
+  rv[] = M * q[];
+  real[int] wp, rp;
+  ChangeNumbering(N, w[], wp);
+  ChangeNumbering(N, rv[], rp);
+  real sl = wp' * rp;
+  mpiAllReduce(sl, res, mpiCommWorld, mpiSUM);
+}//
+// M de lignes Vdh (numerotation de dA)
+macro WMQ(M, q, w, res) WMQN(dA, Vdh, M, q, w, res) //
+
+// meshT : type du maillage local ; DmeshT : type distribue ; intN : integrale de la dimension
+// ThG : maillage global ; qexpr, wexpr : fonctions test ; exact = int(qexpr*wexpr)
+macro TESTFAMILY(name, meshT, DmeshT, intN, ThG, qexpr, wexpr, exact)
+for (int ov = 1; ov >= 0; --ov) {
+  if (mpirank == 0) cout << "-- " << name << ", overlap = " << ov << endl;
+  DmeshT Th = distribute(ThG, overlap = ov, partmethod = "metis");
+  fespace Vdh(Th, P2);
+  fespace Qdh(Th, P1);
+  fespace Wdh(Th, P2);                 /* meme espace que Vdh, autre objet (R6) */
+  Mat dA(Vdh), dC(Qdh);
+  varf vPbB(p, v) = intN(Th)(p * v);
+  varf vPbB2(p, v) = intN(Th)(2. * p * v);
+  varf vPbBt(u, r) = intN(Th)(u * r);
+  varf vPbA(u, v) = intN(Th)(u * v);
+  meshT Tl = Th.local;
+  fespace Vl(Tl, P2);
+  fespace Ql(Tl, P1);
+  varf vPbBl(p, v) = intN(Tl)(p * v);
+  matrix B = vPbBl(Ql, Vl);
+  Qdh q = qexpr;
+  Vdh w = wexpr;
+  bool rectOK = stage >= 2 || (stage == 1 && (ov > 0 || mpisize == 1));
+  bool ctorOK = stage >= 2 || ov > 0 || mpisize == 1;
+  real tol = 1e-10;
+
+  /* R1 */
+  {
+    int refused = 0;
+    real g = 0;
+    try { Mat dB = vPbB(Qdh, Vdh); WMQ(dB, q, w, g) } catch (...) { refused = 1; }
+    if (rectOK) VERDICT("R1 Mat dB = vPbB(Qdh, Vdh) exact (" + g + ")", !refused && abs(g - exact) < tol)
+    else        VERDICT("R1 Mat dB = vPbB(Qdh, Vdh) refuse", refused)
+  }
+  /* R2, R3 */
+  if (ctorOK) {
+    Mat dB(dA, dC, B);
+    real g;
+    WMQ(dB, q, w, g)
+    VERDICT("R2 Mat dB(dA, dC, B) exact (" + g + ")", abs(g - exact) < tol)
+    int refused = 0;
+    try { dB = vPbB2(Qdh, Vdh); } catch (...) { refused = 1; }
+    if (rectOK) VERDICT("R3 dB = vPbB2(Qdh, Vdh) accepte", !refused)
+    else        VERDICT("R3 dB = vPbB2(Qdh, Vdh) refuse", refused)
+    WMQ(dB, q, w, g)
+    real expect = rectOK ? 2. * exact : exact;   /* refus : dB intact */
+    VERDICT("R3 dB apres l'affectation ou le refus (" + g + ", attendu " + expect + ")", abs(g - expect) < tol)
+  }
+  /* R4 */
+  else {
+    int refused = 0;
+    try { Mat dB(dA, dC, B); } catch (...) { refused = 1; }
+    VERDICT("R4 Mat dB(dA, dC, B) refuse a overlap = 0", refused)
+  }
+  /* R5 */
+  {
+    dA = vPbA(Vdh, Vdh);
+    Vdh one = 1;
+    real g;
+    WMQ(dA, one, one, g)
+    real meas = intN(ThG)(1.);
+    VERDICT("R5 Mat carree dA = vPbA(Vdh, Vdh) (" + g + ")", abs(g - meas) < tol)
+  }
+  /* R6 */
+  {
+    int refused = 0;
+    real g = 0;
+    Vdh one = 1;                       /* hors du try : une variable du bloc try jamais construite plante a la sortie */
+    try { Mat dW = vPbA(Wdh, Vdh); WMQ(dW, one, one, g) } catch (...) { refused = 1; }
+    real meas = intN(ThG)(1.);
+    if (rectOK) VERDICT("R6 vPbA(Wdh, Vdh), Wdh identique a Vdh, exact (" + g + ")", !refused && abs(g - meas) < tol)
+    else        VERDICT("R6 vPbA(Wdh, Vdh), Wdh identique a Vdh, refuse", refused)
+  }
+  /* R7 : a l'etape 0, coquille carree batie sur une Mat rectangulaire sans la detruire */
+  if (stage >= 1 && ctorOK) {
+    Mat dB(dA, dC, B);
+    Vdh one = 1;
+    real g;
+    dB = vPbA(Vdh, Vdh);
+    WMQ(dB, one, one, g)
+    real meas = intN(ThG)(1.);
+    VERDICT("R7 dB rectangulaire <- vPbA(Vdh, Vdh) (" + g + ")", abs(g - meas) < tol)
+  }
+  /* R12, R13, R14 : matrice locale affectee a une Mat (=, ChangeOperator) */
+  if (stage >= 2 || ov > 0 || mpisize == 1) {
+    varf vPbAl(u, v) = intN(Tl)(u * v);
+    matrix Al = vPbAl(Vl, Vl);
+    Vdh qv = qexpr;
+    real g;
+    Mat dA2(Vdh);
+    dA2 = Al;
+    WMQN(dA2, Vdh, dA2, qv, w, g)
+    VERDICT("R12 Mat dA2(Vdh); dA2 = Al (" + g + ")", abs(g - exact) < tol)
+    Mat dB(dA, dC);
+    dB = B;
+    WMQ(dB, q, w, g)
+    VERDICT("R13 Mat dB(dA, dC); dB = B (" + g + ")", abs(g - exact) < tol)
+    Mat dA3(Vdh);
+    ChangeOperator(dA3, Al);
+    WMQN(dA3, Vdh, dA3, qv, w, g)
+    VERDICT("R14 ChangeOperator(dA3, Al) (" + g + ")", abs(g - exact) < tol)
+  }
+  /* R9, R10, R11 */
+  if (rectOK) {
+    real g;
+    Mat dB = vPbB(Qdh, Vdh);
+    dB = vPbB2(Qdh, Vdh);
+    WMQ(dB, q, w, g)
+    VERDICT("R9 Mat dB = vPbB puis dB = vPbB2 (" + g + ")", abs(g - 2. * exact) < tol)
+    Mat dBt = vPbBt(Vdh, Qdh);
+    WMQN(dC, Qdh, dBt, w, q, g)
+    VERDICT("R10 Mat dBt = vPbBt(Vdh, Qdh) (" + g + ")", abs(g - exact) < tol)
+    dB = vPbB(Qdh, Vdh);
+    Qdh rq;
+    rq[] = dB' * w[];
+    real[int] qp, rp;
+    ChangeNumbering(dC, q[], qp);
+    ChangeNumbering(dC, rq[], rp);
+    real sl = qp' * rp;
+    mpiAllReduce(sl, g, mpiCommWorld, mpiSUM);
+    VERDICT("R11 dB' * w (" + g + ")", abs(g - exact) < tol)
+  }
+  /* R8 : en dernier, Th change */
+  if (rectOK) {
+    Mat dB = vPbB(Qdh, Vdh);
+    Th = distribute(ThG, overlap = ov, partmethod = "metis");
+    {
+      Mat dA(Vdh);
+      Qdh q2 = qexpr;
+      Vdh w2 = wexpr;
+      real g;
+      dB = vPbB(Qdh, Vdh);
+      WMQ(dB, q2, w2, g)
+      VERDICT("R8 dB = vPbB(Qdh, Vdh) apres redistribute (" + g + ")", abs(g - exact) < tol)
+    }
+  }
+}
+// EOM
+
+if (mpirank == 0) cout << "test_rectangular : stage = " << stage << ", np = " << mpisize << endl;
+
+{
+  meshS ThG = square3(8, 8, [x, y, 0]);
+  TESTFAMILY("meshS", meshS, DmeshS, int2d, ThG, x, y, 0.25)
+}
+{
+  mesh3 ThG = cube(4, 4, 4);
+  TESTFAMILY("mesh3", mesh3, Dmesh3, int3d, ThG, x, y, 0.25)
+}
+{
+  meshL ThG = segment(20);
+  TESTFAMILY("meshL", meshL, DmeshL, int1d, ThG, x, x, 1./3.)
+}
+
+if (mpirank == 0) cout << "test_rectangular : " << npass << " PASS, " << nfail << " FAIL" << endl;
+assert(nfail == 0);

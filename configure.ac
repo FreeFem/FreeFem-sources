@@ -2659,6 +2659,7 @@ AC_CONFIG_FILES([Makefile
     examples/mpi/Makefile
     examples/bem/Makefile
     examples/hpddm/Makefile
+    examples/dmesh/Makefile
     examples/ffddm/Makefile
     examples/eigen/Makefile
     examples/examples/Makefile

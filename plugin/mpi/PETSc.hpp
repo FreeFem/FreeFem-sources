@@ -70,6 +70,8 @@ class DistributedCSR {
             }
             delete [] _num;
             _num = nullptr;
+            _cnum = nullptr;
+            _cfirst = _clast = 0;
             if(_D) {
                 _D->destroy();
                 delete _D;

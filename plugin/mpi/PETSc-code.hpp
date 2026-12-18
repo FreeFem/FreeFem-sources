@@ -561,6 +561,82 @@ namespace PETSc {
     return st;
   }
 
+  // overlap of Dmesh of a Mat; -1 if unknown
+  inline int dmeshOverlap (const RefCounter* d) {
+    if (!d) return -1;
+    if (auto m = dynamic_cast<const DistributedMesh<Mesh3>*>(d)) return m->overlap;
+    if (auto m = dynamic_cast<const DistributedMesh<MeshS>*>(d)) return m->overlap;
+    if (auto m = dynamic_cast<const DistributedMesh<MeshL>*>(d)) return m->overlap;
+    return -1;
+  }
+
+  // Mat rectangulaire distribuee : lignes numerotees comme ptB, colonnes comme ptC.
+  // Extraites de initRectangularCSRfromDMatrix, partagees avec Mat = varf(Uh, Vh).
+  template<class HpddmType>
+  void rectHeader(DistributedCSR<HpddmType>* ptA, DistributedCSR<HpddmType>* ptB, DistributedCSR<HpddmType>* ptC) {
+    if (ptA->_petsc) ptA->dtor( );
+    ptA->_first = ptB->_first;
+    ptA->_last = ptB->_last;
+    ptA->_cfirst = ptC->_first;
+    ptA->_clast = ptC->_last;
+    PetscInt bsB, bsC;
+    MatGetBlockSize(ptB->_petsc, &bsB);
+    MatGetBlockSize(ptC->_petsc, &bsC);
+    MatCreate(PetscObjectComm((PetscObject)ptB->_petsc), &ptA->_petsc);
+    if (bsB == bsC && bsB > 1) MatSetBlockSize(ptA->_petsc, bsB);
+    MatSetSizes(ptA->_petsc, ptB->_last - ptB->_first, ptC->_last - ptC->_first, PETSC_DECIDE, PETSC_DECIDE);
+    MatSetType(ptA->_petsc, MATAIJ);
+  }
+
+  template<class HpddmType>
+  void rectFillCSR(DistributedCSR<HpddmType>* ptA, DistributedCSR<HpddmType>* ptB, DistributedCSR<HpddmType>* ptC,
+                   MatriceMorse<upscaled_type<PetscScalar>>* mA, KN<PetscScalar>* numbering) {
+    PetscInt* ia = nullptr;
+    PetscInt* ja = nullptr;
+    PetscScalar* a = nullptr;
+    bool free = true;
+    if (mA) {
+      ff_HPDDM_MatrixCSR< PetscScalar > dA(mA);
+      ptA->_num = new PetscInt[mA->n + (ptC->_A && ptC->_A->getMatrix() ? ptC->_A->getMatrix()->HPDDM_m : mA->m)];
+      ptA->_cnum = ptA->_num + mA->n;
+      std::copy_n(ptB->_num, mA->n, ptA->_num);
+      std::copy_n(ptC->_num, (ptC->_A && ptC->_A->getMatrix() ? ptC->_A->getMatrix()->HPDDM_m : mA->m), ptA->_cnum);
+      if (!numbering)
+        free = HPDDM::template Subdomain< PetscScalar >::distributedCSR(
+          ptA->_num, ptA->_first, ptA->_last, ia, ja, a, &dA, ptA->_num + mA->n);
+      else {
+          KN<PetscInt> col(mA->m);
+          ffassert(mA->m == numbering->N());
+          for(int i = 0; i < col.N(); ++i)
+              col[i] = std::lround(std::real(numbering->operator[](i)));
+          free = HPDDM::template Subdomain< PetscScalar >::distributedCSR(
+            ptA->_num, ptA->_first, ptA->_last, ia, ja, a, &dA, col.operator PetscInt*());
+      }
+    } else
+      ia = new PetscInt[ptB->_last - ptB->_first + 1]( );
+    MatSeqAIJSetPreallocationCSR(ptA->_petsc, ia, ja, a);
+    MatMPIAIJSetPreallocationCSR(ptA->_petsc, ia, ja, a);
+    if (free) {
+      delete[] ia;
+      delete[] ja;
+      delete[] a;
+    }
+  }
+
+  template<class HpddmType>
+  void rectExchange(DistributedCSR<HpddmType>* ptA, DistributedCSR<HpddmType>* ptB, DistributedCSR<HpddmType>* ptC) {
+    if(ptB->_A && ptC->_A) {
+        ptA->_exchange = new HPDDM::template Subdomain< PetscScalar >*[2];
+        ptA->_exchange[0] = new HPDDM::template Subdomain< PetscScalar >(*ptB->_A);
+        ptA->_exchange[0]->setBuffer( );
+        ptA->_exchange[1] = new HPDDM::template Subdomain< PetscScalar >(*ptC->_A);
+        ptA->_exchange[1]->setBuffer( );
+    } else ptA->_exchange = nullptr;
+    if (ptA->_dmesh) ptA->_dmesh->destroy();
+    ptA->_dmesh = ptB->_dmesh ? ptB->_dmesh : ptC->_dmesh;
+    if (ptA->_dmesh) ptA->_dmesh->increment();
+  }
+
   // nearnullspace=, deflation=, vectors= : chaque element doit avoir la taille locale de
   // la Mat (sinon distributedVec lit hors bornes, ex. Rb calcule avant un redistribute).
   // requireSet : un element jamais affecte est une erreur (faux pour vectors= de SLEPc,
@@ -672,6 +748,7 @@ namespace PETSc {
         rebuildShellFromDfes<MMesh>(B,V,ndof, ds.sym);
       return;
       }
+    if (B._petsc) B.dtor();   // Mat non carree (rectangulaire, Nest, shell) : repartir d'une Mat vide
     buildShellFromDfes(B, V, ndof, ds.sym, static_cast<MPI_Comm*>(ds.commworld));
   }
 
@@ -717,14 +794,15 @@ namespace PETSc {
     if (size == 1) return;
     if (usesNeumann(B._ksp))
       distributedError(&comm, "GenEO (-pc_hpddm_has_neumann) needs the elements of the overlap: use distribute(..., overlap = 1) or -pc_type asm -sub_pc_type lu");
-    const PetscInt n = mA->n;
+    const bool rect = B._cnum != nullptr;
+    const PetscInt n = mA->n, m = rect ? mA->m : mA->n;
     std::vector<PetscInt> nnz(n, 0);
     for (size_t k = 0; k < mA->nnz; ++k) {
       ++nnz[mA->i[k]];
       if (mA->half && mA->i[k] != mA->j[k]) ++nnz[mA->j[k]];
     }
     Mat loc;
-    MatCreateSeqAIJ(PETSC_COMM_SELF, n, n, 0, nnz.data(), &loc);
+    MatCreateSeqAIJ(PETSC_COMM_SELF, n, m, 0, nnz.data(), &loc);
     for (size_t k = 0; k < mA->nnz; ++k) {
       const PetscInt i = mA->i[k], j = mA->j[k];
       const PetscScalar v = PetscScalar(mA->aij[k]);
@@ -735,11 +813,17 @@ namespace PETSc {
     MatAssemblyEnd(loc, MAT_FINAL_ASSEMBLY);
     PetscInt M, N;
     MatGetSize(B._petsc, &M, &N);
-    ISLocalToGlobalMapping l2g;
+    ISLocalToGlobalMapping l2g, cl2g;
     ISLocalToGlobalMappingCreate(comm, 1, n, B._num, PETSC_COPY_VALUES, &l2g);
+    if (rect) ISLocalToGlobalMappingCreate(comm, 1, m, B._cnum, PETSC_COPY_VALUES, &cl2g);
+    else {
+      cl2g = l2g;
+      PetscObjectReference((PetscObject)cl2g);
+    }
     Mat is;
-    MatCreateIS(comm, 1, B._last - B._first, B._last - B._first, M, N, l2g, l2g, &is);
+    MatCreateIS(comm, 1, B._last - B._first, rect ? B._clast - B._cfirst : B._last - B._first, M, N, l2g, cl2g, &is);
     ISLocalToGlobalMappingDestroy(&l2g);
+    ISLocalToGlobalMappingDestroy(&cl2g);
     MatISSetLocalMat(is, loc);
     MatDestroy(&loc);
     MatAssemblyBegin(is, MAT_FINAL_ASSEMBLY);
@@ -747,7 +831,7 @@ namespace PETSc {
     Mat aij;
     MatConvert(is, MATAIJ, MAT_INITIAL_MATRIX, &aij);
     MatDestroy(&is);
-    if (mA->half) MatSetOption(aij, MAT_SYMMETRIC, PETSC_TRUE);
+    if (mA->half && !rect) MatSetOption(aij, MAT_SYMMETRIC, PETSC_TRUE);
     MatHeaderReplace(B._petsc, &aij);
   }
 
@@ -766,6 +850,58 @@ namespace PETSc {
   typename std::enable_if< !std::is_same<fes1, v_dfes<MMesh> >::value >::type
   checkDistributedEval(DistributedEvalScope&, typename fes1::pfes*) {}
 
+  // Mat = varf(Uh, Vh), Uh != Vh distribues : Mat rectangulaire (lignes Vh, colonnes Uh).
+  // Controles collectifs, conditions identiques sur tous les rangs.
+  template<class MMesh, class fes1, class fes2>
+  typename std::enable_if< std::is_same<fes1, v_dfes<MMesh> >::value, bool >::type
+  rectangularVarf(const typename fes1::FESpace* PUh, const typename fes2::FESpace* PVh, bool sym) {
+    if (!PUh || !PVh || (const void*)PUh == (const void*)PVh) return false;
+    const DistributedMesh<MMesh>& D = dist(*PVh).DTh();
+    if (&dist(*PUh).DTh() != &D)
+      distributedError(D.comm, "Mat = varf(Uh, Vh): Uh and Vh must be built on the same distributed mesh");
+    if (sym)
+      distributedError(D.comm, "Mat = varf(Uh, Vh): sym = 1 is meaningless for a rectangular Mat");
+    return true;
+  }
+
+  template<class MMesh, class fes1, class fes2>
+  typename std::enable_if< !std::is_same<fes1, v_dfes<MMesh> >::value, bool >::type
+  rectangularVarf(const typename fes1::FESpace*, const typename fes2::FESpace*, bool) { return false; }
+
+  // 0 : B est deja une Mat rectangulaire (lignes Vr, colonnes Vc) sur le meme Dmesh, reutilisable
+  template<class MMesh>
+  int checkRectMatches(Dmat& B, const DGFESpace<MMesh>& Vr, const DGFESpace<MMesh>& Vc, int nr, int nc) {
+    int st = 0;
+    if (!B._petsc || B._A || !B._cnum || !B._exchange || !B._exchange[0] || !B._exchange[1]) st = 1;
+    else if (B._dmesh != &Vr.DTh()) st = 1;                       // redistribute : reconstruction
+    else if (B._exchange[0]->getDof() != nr || B._exchange[1]->getDof() != nc) st = 1;
+    return agreeOnStatus(st, Vr.DTh().comm);
+  }
+
+  template<class MMesh, class fes1, class fes2, class R>
+  typename std::enable_if< std::is_same<fes1, v_dfes<MMesh> >::value >::type
+  assembleRectangular(Dmat& B, const typename fes1::FESpace* PUh, const typename fes2::FESpace* PVh,
+                      Matrice_Creuse<R>& A) {
+    const DGFESpace<MMesh>& Vr = dist(*PVh);   // lignes : fonctions test
+    const DGFESpace<MMesh>& Vc = dist(*PUh);   // colonnes : inconnues
+    MatriceMorse<R>* mA = A.A ? static_cast<MatriceMorse<R>*>(&*A.A) : nullptr;
+    if (checkRectMatches<MMesh>(B, Vr, Vc, PVh->NbOfDF, PUh->NbOfDF) == 0)
+      changeOperatorSimple(&B, &A);              // branche _cnum de change()
+    else {
+      // coquilles carrees temporaires : meme numerotation que Mat dA(Vdh) et Mat dC(Qdh)
+      Dmat Rs, Cs;
+      buildShellFromDfes(Rs, Vr, PVh->NbOfDF, false, nullptr);
+      buildShellFromDfes(Cs, Vc, PUh->NbOfDF, false, nullptr);
+      rectHeader(&B, &Rs, &Cs);
+      rectFillCSR(&B, &Rs, &Cs, mA, nullptr);
+      rectExchange(&B, &Rs, &Cs);
+    }   // Rs, Cs detruites ici
+    assembleWithoutOverlapData(B, Vr.DTh().overlap, mA);   // overlap = 0 : somme des matrices locales
+  }   // Rs, Cs detruites ici : B n'en garde que des copies (_num copie, Subdomain copies)
+
+  template<class MMesh, class fes1, class fes2, class R>
+  typename std::enable_if< !std::is_same<fes1, v_dfes<MMesh> >::value >::type
+  assembleRectangular(Dmat&, const typename fes1::FESpace*, const typename fes2::FESpace*, Matrice_Creuse<R>&) {}
   template<class K, class MMesh, class fes1, class fes2>
   AnyType varfToMat<K, MMesh, fes1, fes2>::Op::operator()(Stack stack) const {
     typedef typename fes1::pfes pfes1;
@@ -779,12 +915,12 @@ namespace PETSc {
     pfes2* pVh = GetAny<pfes2*>((*b->evh)(stack));
     const FESpace1* PUh = (FESpace1*)**pUh;
     const FESpace2* PVh = (FESpace2*)**pVh;
-
     Data_Sparse_Solver ds;
     ds.factorize = 0;
     ds.initmat = true;
     int np = OpCall_FormBilinear_np::n_name_param - NB_NAME_PARM_HMAT;
     SetEnd_Data_Sparse_Solver<upscaled_type<K>>(stack, ds, b->nargs, np);
+    const bool rect = rectangularVarf<MMesh, fes1, fes2>(PUh, PVh, ds.sym);
 
     WhereStackOfPtr2Free(stack) = new StackOfPtr2Free(stack);
 
@@ -792,7 +928,7 @@ namespace PETSc {
     const FESpace1& Uh = *PUh;
     const FESpace2& Vh = *PVh;
 
-    buildShellIfNeeded<MMesh, fes1>(B, pUh, Uh.NbOfDF, ds);
+    if (!rect) buildShellIfNeeded<MMesh, fes1>(B, pUh, Uh.NbOfDF, ds);
     DistributedEvalScope dscope(IsDistributedFE<fes1>::value);
 
     bool same = isSameMesh(b->largs, PUh ? &Uh.Th : nullptr, PVh ? &Vh.Th : nullptr, stack);
@@ -833,11 +969,14 @@ namespace PETSc {
           AssembleBC<upscaled_type<K>>(stack, *((MMesh*)&PUh->Th), Uh, Vh, ds.sym, A.A, nullptr, nullptr, b->largs, ds.tgv);
       }
       checkDistributedEval<MMesh, fes1>(dscope, pUh);   // avant changeOperatorSimple (collectif)
-      applyVarfSparams<MMesh, fes1>(B, ds);
-      changeOperatorSimple(&B, &A);
-      assembleWithoutOverlap<MMesh, fes1>(B, pUh,
-          A.A ? static_cast<MatriceMorse<upscaled_type<K>>*>(&*A.A) : nullptr);
-
+      if (rect)
+        assembleRectangular<MMesh, fes1, fes2>(B, PUh, PVh, A);
+      else {
+        applyVarfSparams<MMesh, fes1>(B, ds);
+        changeOperatorSimple(&B, &A);
+        assembleWithoutOverlap<MMesh, fes1>(B, pUh,
+            A.A ? static_cast<MatriceMorse<upscaled_type<K>>*>(&*A.A) : nullptr);
+      }
       if(B._A)
           B._A->setMatrix(nullptr);
     }
@@ -1512,6 +1651,8 @@ namespace PETSc {
       nargs[0] ? GetAny< Matrice_Creuse< double >* >((*nargs[0])(stack)) : nullptr;
     Type* ptParent = nargs[1] ? GetAny< Type* >((*nargs[1])(stack)) : nullptr;
     change(ptA, mat, ptB, ptParent, pList);
+    if (mat && mat->A && !pList)
+      assembleWithoutOverlapData(*ptA, dmeshOverlap(ptA->_dmesh), static_cast<MatriceMorse< upscaled_type<PetscScalar> >* >(&*mat->A));
     return 0L;
   }
   Dmat* changeOperatorSimple(Dmat* const& dA, Dmat* const& A) {
@@ -1524,6 +1665,17 @@ namespace PETSc {
     change(dA, A, null, null);
     return dA;
   }
+
+  // A = matrice locale dans un script : a overlap = 0 (Dmesh connu), somme des matrices locales.
+  // Les appels internes (varf, problem) font eux-memes ce passage apres changeOperatorSimple.
+  Dmat* assignLocalMatrix(Dmat* const& dA, Matrice_Creuse< upscaled_type<PetscScalar> >* const& A) {
+    changeOperatorSimple(dA, A);
+    if (A && A->A)
+      assembleWithoutOverlapData(*dA, dmeshOverlap(dA->_dmesh),
+                                 static_cast< MatriceMorse< upscaled_type<PetscScalar> >* >(&*A->A));
+    return dA;
+  }
+
   template<class A, class B>
   struct scale {
     using first_argument_type  = A;
@@ -4598,51 +4750,18 @@ namespace PETSc {
     Matrice_Creuse< upscaled_type<PetscScalar> >* ptK =
       (c == 0 || c == 3 ? GetAny< Matrice_Creuse< upscaled_type<PetscScalar> >* >((*K)(stack)) : nullptr);
     if (ptB->_petsc && ptC->_petsc) {
-      if (ptA->_petsc) ptA->dtor( );
-      ptA->_first = ptB->_first;
-      ptA->_last = ptB->_last;
-      ptA->_cfirst = ptC->_first;
-      ptA->_clast = ptC->_last;
-      PetscInt bsB, bsC;
-      MatGetBlockSize(ptB->_petsc, &bsB);
-      MatGetBlockSize(ptC->_petsc, &bsC);
-      MatCreate(PetscObjectComm((PetscObject)ptB->_petsc), &ptA->_petsc);
-      if (bsB == bsC && bsB > 1) MatSetBlockSize(ptA->_petsc, bsB);
-      MatSetSizes(ptA->_petsc, ptB->_last - ptB->_first, ptC->_last - ptC->_first, PETSC_DECIDE, PETSC_DECIDE);
-      MatSetType(ptA->_petsc, MATAIJ);
+      if (c == 3 && nargs[1]) {
+        MPI_Comm comm = PetscObjectComm((PetscObject)ptB->_petsc);
+        PetscMPIInt size;
+        MPI_Comm_size(comm, &size);
+        const int ov = dmeshOverlap(ptB->_dmesh ? ptB->_dmesh : ptC->_dmesh);
+        if (size > 1 && ov == 0)
+          distributedError(&comm, "constructor(dB, dA, dC, B, numbering = ...): overlap = 0 is not supported");
+      }
+      rectHeader(ptA, ptB, ptC);
       if (c == 0 || c == 3) {
-        PetscInt* ia = nullptr;
-        PetscInt* ja = nullptr;
-        PetscScalar* a = nullptr;
-        bool free = true;
-        if (ptK && ptK->A) {
-          MatriceMorse< upscaled_type<PetscScalar> >* mA = static_cast< MatriceMorse< upscaled_type<PetscScalar> >* >(&(*ptK->A));
-          ff_HPDDM_MatrixCSR< PetscScalar > dA(mA);
-          ptA->_num = new PetscInt[mA->n + (ptC->_A && ptC->_A->getMatrix() ? ptC->_A->getMatrix()->HPDDM_m : mA->m)];
-          ptA->_cnum = ptA->_num + mA->n;
-          std::copy_n(ptB->_num, mA->n, ptA->_num);
-          std::copy_n(ptC->_num, (ptC->_A && ptC->_A->getMatrix() ? ptC->_A->getMatrix()->HPDDM_m : mA->m), ptA->_cnum);
-          KN<PetscScalar>* numbering = nargs[1] ? GetAny< KN<PetscScalar>* >((*nargs[1])(stack)) : NULL;
-          if (c == 0 || !numbering)
-            free = HPDDM::template Subdomain< PetscScalar >::distributedCSR(
-              ptA->_num, ptA->_first, ptA->_last, ia, ja, a, &dA, ptA->_num + mA->n);
-          else {
-              KN<PetscInt> col(mA->m);
-              ffassert(mA->m == numbering->N());
-              for(int i = 0; i < col.N(); ++i)
-                  col[i] = std::lround(std::real(numbering->operator[](i)));
-              free = HPDDM::template Subdomain< PetscScalar >::distributedCSR(
-                ptA->_num, ptA->_first, ptA->_last, ia, ja, a, &dA, col.operator PetscInt*());
-          }
-        } else
-          ia = new PetscInt[ptB->_last - ptB->_first + 1]( );
-        MatSeqAIJSetPreallocationCSR(ptA->_petsc, ia, ja, a);
-        MatMPIAIJSetPreallocationCSR(ptA->_petsc, ia, ja, a);
-        if (free) {
-          delete[] ia;
-          delete[] ja;
-          delete[] a;
-        }
+        rectFillCSR(ptA, ptB, ptC, 
+          ptK && ptK->A ? static_cast< MatriceMorse< upscaled_type<PetscScalar> >* >(&(*ptK->A)) : nullptr, c == 3 && nargs[1] ? GetAny< KN<PetscScalar>* >((*nargs[1])(stack)) : nullptr);
       } else {
         if (c == 2) {
           MatSetType(ptA->_petsc, MATSHELL);
@@ -4685,13 +4804,10 @@ namespace PETSc {
           std::copy_n(ptC->_num, ptC->_last - ptC->_first, ptA->_cnum);
         }
       }
-      if(ptB->_A && ptC->_A) {
-        ptA->_exchange = new HPDDM::template Subdomain< PetscScalar >*[2];
-        ptA->_exchange[0] = new HPDDM::template Subdomain< PetscScalar >(*ptB->_A);
-        ptA->_exchange[0]->setBuffer( );
-        ptA->_exchange[1] = new HPDDM::template Subdomain< PetscScalar >(*ptC->_A);
-        ptA->_exchange[1]->setBuffer( );
-      } else ptA->_exchange = nullptr;
+      rectExchange(ptA, ptB, ptC);
+      if ((c == 0 || (c == 3 && !nargs[1])) && ptK && ptK->A)
+        assembleWithoutOverlapData(*ptA, dmeshOverlap(ptA->_dmesh),
+                                   static_cast< MatriceMorse< upscaled_type<PetscScalar> >* >(&*ptK->A));
     }
     if (c == 0 && nargs[0] && GetAny< bool >((*nargs[0])(stack))) ptK->destroy( );
     if (c != 3)
@@ -7620,7 +7736,7 @@ static void Init_PETSc( ) {
   PETSc::init<PetscReal>();
   Global.Add("ChangeOperator", "(", new PETSc::changeOperator< Dmat >( ));
   Global.Add("ChangeOperator", "(", new PETSc::changeOperator< Dmat >(1));
-  TheOperators->Add("=", new OneOperator2_< Dmat*, Dmat*, Matrice_Creuse< upscaled_type<PetscScalar> >* >(PETSc::changeOperatorSimple));
+  TheOperators->Add("=", new OneOperator2_< Dmat*, Dmat*, Matrice_Creuse< upscaled_type<PetscScalar> >* >(PETSc::assignLocalMatrix));
   TheOperators->Add("=", new OneOperator2_< Dmat*, Dmat*, Dmat* >(PETSc::changeOperatorSimple));
   TheOperators->Add("*=", new OneBinaryOperator< PETSc::scale<Dmat*, upscaled_type<PetscScalar>> >);
   Dcl_Type< std::pair<upscaled_type<PetscScalar>, Dmat*>* >();
