@@ -10431,7 +10431,7 @@ static void registerDistributedMeshOps() {
   TheOperators->Add("=", new OneOperator2<DM*, DM*, DM>(&set_eqdestroy_incr));
   Add<DM*>("local", ".", new OneOperator1s_<const Mesh*, DM*>(get_localmesh<Mesh>));
   atype<const Mesh*>()->AddCast(new OneOperator1s_<const Mesh*, DM*>(get_localmesh<Mesh>));
-  Add<long>("interfacelabel", ".", new OneOperator1_<long, DM*>(get_interfacelabel<Mesh>));
+  Add<DM*>("interfacelabel", ".", new OneOperator1_<long, DM*>(get_interfacelabel<Mesh>));
   Add<DM*>("bordermesh", ".", new OneOperator1s_<const Mesh*, DM*>(get_bordermesh<Mesh>));
   Add<DM*>("cover", ".", new OneOperator1s_<const Mesh*, DM*>(get_covermesh<Mesh>));
   Global.Add("distribute", "(", new DistributeMesh<Mesh>);
