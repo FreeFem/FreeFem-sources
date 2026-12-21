@@ -3321,6 +3321,14 @@ namespace PETSc {
       }
       if (nargs[4] && c != 2)
         KSPSetOptionsPrefix(ptA->_ksp, GetAny< std::string* >((*nargs[4])(stack))->c_str( ));
+      if (ptA->_ksp && c != 2) {
+        Mat Amat, Pmat;
+        KSPGetOperators(ptA->_ksp, &Amat, &Pmat);
+        PetscBool nestA = PETSC_FALSE, nestP = PETSC_FALSE;
+        PetscObjectTypeCompare((PetscObject)Amat, MATNEST, &nestA);
+        PetscObjectTypeCompare((PetscObject)Pmat, MATNEST, &nestP);
+        if (nestA && !nestP) KSPSetOperators(ptA->_ksp, Amat, Amat);   // AIJ issue de prepareConvert : on repart du Nest
+      }
       if (c == 1 || c == 3) {
         KN< Matrice_Creuse< double > >* mP = (c == 1 ? GetAny< KN< Matrice_Creuse< double > >* >((*P)(stack)) : nullptr);
         KN< Dmat >* mD = (c == 3 ? GetAny< KN< Dmat >* >((*P)(stack)) : nullptr);

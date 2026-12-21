@@ -7,7 +7,10 @@
 // Boucle sur overlap = 1 et overlap = 0.
 //
 //   S1  Nest + dS^-1 * rhs (numerotation FreeFEM), LU MUMPS            : exact
-//   S2  Nest + FGMRES / fieldsplit Schur selfp, GAMG sur la vitesse     : exact a la tolerance
+//   S2  meme Nest que S1 (deja resolu en LU) + FGMRES / fieldsplit Schur selfp,
+//       GAMG sur la vitesse                                             : exact a la tolerance
+//       (avant la correction de set() : la LU de S1 laissait comme preconditionneur
+//        une copie AIJ du Nest, et le fieldsplit echouait sur MatNestGetSize_C)
 //   S3  ChangeNumbering([dA, dC]) + KSPSolve, fieldsplit Schur selfp    : exact a la tolerance
 //   S4  stokes-block-2d-PETSc.edp transpose : tgv = -1, MatZeroRows(dB),
 //       dBT = vPbBT(Vdh, Qdh), MatConvert + LU MUMPS                    : exact
@@ -23,9 +26,8 @@
 // echoue sur le bloc de pression nul). Les sparams sont ecrits ici et non passes en argument :
 // ff-mpirun decoupe aux espaces un argument comme -sp "...".
 // Les sparams de set() restent dans la base d'options globale de PETSc (fuite connue) : chaque
-// jeu d'options fixe donc explicitement toutes les cles utilisees ici, et chaque configuration
-// a son propre Nest (un Nest deja resolu en LU garde un preconditionneur converti en AIJ,
-// sur lequel un fieldsplit ulterieur echoue).
+// jeu d'options fixe donc explicitement toutes les cles utilisees ici. S1 et S2 partagent
+// volontairement le meme Nest ; les autres configurations ont chacune le leur.
 
 load "PETSc"
 load "msh3"
@@ -107,8 +109,8 @@ if (mpirank == 0) cout << "test_stokes_block : np = " << mpisize << endl;
       real[int] rhs(Vdh.ndof + Qdh.ndof);
       rhs = 0;
       rhs(0:Vdh.ndof - 1) = rhsV;
+      Mat dS = [[dA, dB], [dB', 0]];
       {
-        Mat dS = [[dA, dB], [dB', 0]];
         set(dS, sparams = lu);
         real[int] sol = dS^-1 * rhs;
         s1[] = sol(0:Vdh.ndof - 1);
@@ -117,13 +119,12 @@ if (mpirank == 0) cout << "test_stokes_block : np = " << mpisize << endl;
         VERDICT("S1 Nest + dS^-1, LU (u " + eu + ", p " + ep + ")", eu < tolD && ep < tolD)
       }
       {
-        Mat dS = [[dA, dB], [dB', 0]];
         set(dS, sparams = selfp);
         real[int] sol = dS^-1 * rhs;
         s1[] = sol(0:Vdh.ndof - 1);
         sp1[] = sol(Vdh.ndof:sol.n - 1);
         ERRS
-        VERDICT("S2 Nest + fieldsplit Schur selfp (u " + eu + ", p " + ep + ")", eu < tolI && ep < tolI)
+        VERDICT("S2 meme Nest apres LU + fieldsplit Schur selfp (u " + eu + ", p " + ep + ")", eu < tolI && ep < tolI)
       }
     }
 
