@@ -400,6 +400,26 @@ namespace bamg {
     for (i = 0; i < nbe; i++) oldofnew[i] = -1;
     for (i = 0; i < nbeold; i++)
       if (newofold[i] >= 0 && newofold[i] < nbe) oldofnew[newofold[i]] = i;
+    // the periodic link of each given edge with the numbers of now: equiedges gives the first given edge of its class,
+    // which can be removed; the first edge of the class still there then takes its place
+    Int4 *equilink = nullptr;    // 2 * (edge of now) + sens, -1: none
+    if (equiedges) {
+      equilink = new Int4[nbeold];
+      Int4 *rep = new Int4[nbeold];    // the edge in place of a removed first edge of a class (-1: not yet)
+      for (i = 0; i < nbeold; i++) rep[i] = equilink[i] = -1;
+      for (i = 0; i < nbeold; i++) {
+        if (equiedges[i] < 0 || newofold[i] < 0 || newofold[i] >= nbe) continue;
+        Int4 c = equiedges[i] / 2, sens = equiedges[i] % 2;
+        if (c < 0 || c >= nbeold || c == i) continue;
+        if (newofold[c] >= 0 && newofold[c] < nbe)
+          equilink[i] = 2 * newofold[c] + sens;
+        else if (rep[c] < 0)
+          rep[c] = i;    // the first of its class now
+        else
+          equilink[i] = 2 * newofold[rep[c]] + (sens + equiedges[rep[c]] % 2) % 2;
+      }
+      delete[] rep;
+    }
     for (i = 0; i < nbe; i++) {
       const Int4 io = oldofnew[i];
       Int4 i0 = Number(edges[i][0]);
@@ -415,11 +435,10 @@ namespace bamg {
       bool requis = edges[i].on;
       if (requis) kreq++;
       edges[i].on = Gh.edges + i;
-      if (equiedges && io >= 0 && io < nbeold) {    // io: the given edge of the edge i
-        int j = equiedges[io] / 2;
-        int sens = equiedges[io] % 2;
-        if (j >= 0 && j < nbeold) j = newofold[j];    // its number now
-        if (i != j && equiedges[io] >= 0 && j >= 0) {
+      if (equilink && io >= 0 && io < nbeold && equilink[io] >= 0) {    // io: the given edge of the edge i
+        int j = equilink[io] / 2;
+        int sens = equilink[io] % 2;
+        if (i != j) {
           if (verbosity > 9)
             cout << " Edges Equi " << i << " <=> " << j << " sens = " << sens << endl;
           if (sens == 0)
@@ -455,6 +474,7 @@ namespace bamg {
     }
     delete[] oldofnew;
     delete[] newofold;
+    delete[] equilink;
     if (verbosity > 6) {
       int nbr = 0;
       for (i = 0; i < Gh.nbv; i++)

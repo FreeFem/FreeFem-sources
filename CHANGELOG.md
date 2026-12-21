@@ -76,8 +76,7 @@ All notable changes to this project will be documented in this file.
   jump of 2 pi, e.g. 1.0273 instead of -0.0334); without triangle the axis tolerance comes from the edges at the vertex
 - 2D: `square(nx, ny)` with nx or ny not positive is a script error; `triangulate` sets the regions to 0; `lenEdge`
   without current edge (e.g. in `int2d`) is the length of the edge 2 of the triangle, as before, without reading out
-  of bounds; with vertices in no triangle, their dof are 0 after an interpolation, and an element with dof of
-  different kinds (e.g. P3, or [P2, P1]) gives them the dof of a vertex, as the separate spaces do
+  of bounds; with vertices in no triangle, their dof are 0 after an interpolation
 - `readmesh` (read by bamg): a given edge between triangles that is the side of none no longer gives the error 888
   (the table of edges had no room for it)
 - `readmesh` (read by bamg): a vertex in no triangle stops with an error instead of a crash; a boundary edge in no
@@ -89,16 +88,18 @@ All notable changes to this project will be documented in this file.
 - 2D point location outside a mesh: the value is that of the orthogonal projection on the nearest side of the boundary
   (the nearest side was searched among a few sides near the nearest middle, with the distance to another side of the
   triangle: a point on another side or component could be taken); with several components, and faster
-- 2D point location: a point whose projection on the boundary is a vertex is inside if it is on the inner side of the
-  two sides at a convex vertex, of one of them at a reflex vertex (a point inside near a reflex corner was projected,
-  a point outside near an acute corner went through all the triangles)
+- 2D point location: a point whose nearest point of the boundary is a vertex is inside if it is in the cone of a
+  triangle at this vertex (a point inside near a reflex corner was projected, a point outside near an acute corner or
+  a vertex shared by several parts went through all the triangles); with two parts of the boundary at the same place
+  (meshes glued with sides which do not match), a point is inside if one of the sides at the smallest distance says so;
+  `searchMethod = 1` gives the same projection as the default method for a point outside (a point outside by less
+  than the tolerance of the walk, 1e-6 in barycentric coordinates, can be taken inside by one method only)
 - 2D point location outside a mesh: the projection is on the true boundary only, not on an internal boundary edge
   (a point inside near an internal labelled edge could be taken outside); the search box of the nearest side is
   rounded up in the integer coordinates of the tree (an assert with components far apart)
-- periodic `adaptmesh` of a mesh with a given edge in no triangle: the periodic edges keep their pair after its removal
+- periodic `adaptmesh` of a mesh with a given edge in no triangle: the periodic edges keep their pair after its removal,
+  also when it is the first edge of its periodic class
 - `raxicurvature`: no nan at a vertex of two selected edges oriented towards it
-- the matrix of a varf on one space has 1 on the diagonal of the dof of no element (e.g. on a vertex in no triangle):
-  a solve gives them 0 instead of nan
 - `try`/`catch` restores the current point (`x`, `y`, label ...) when it catches an error thrown in the middle of an
   integral or an assembly
 - 2D: label of the edge (not the region) in the linear form `intalledges` (B2); `interpolate` from a 2D fespace to a

@@ -9349,27 +9349,6 @@ void  Element_rhs3(Expression const * const mapt,const  Mesh3 & ThI,const Mesh3:
 }
 
 // generic template for AssembleVarForm
-// The dof of no element (e.g. on a vertex in no triangle, from buildmeshborder glued to a mesh, or a .msh file with
-// unused vertices) have an empty row and column in the matrix of a varf on one space: 1 on their diagonal, so that a
-// solve gives them 0 (their right-hand side is 0) instead of nan; nothing for an ordinary mesh
-template<class FESpace,typename MC>
-static void SetDiagOfDofOfNoElement(const FESpace & Uh,MC & A)
-{
-    const int n = Uh.NbOfDF;
-    KN<char> used(n);
-    used = (char) 0;
-    int nused = 0;
-    for (int k = 0; k < Uh.NbOfElements; ++k)
-    {
-        const typename FESpace::FElement K(Uh[k]);
-        for (int i = 0; i < K.NbDoF(); ++i)
-            if (!used[K(i)]) { used[K(i)] = 1; nused++; }
-    }
-    if (nused < n)
-        for (int i = 0; i < n; ++i)
-            if (!used[i]) A.diag(i) += 1.;
-}
-
 template<class R,typename MC,class MMesh,class FESpace1,class FESpace2>
 bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESpace2 & Vh,bool sym,
                      MC  * A,KN_<R> * B,const list<C_F0> &largs, int * mpirankandsize)
@@ -9481,9 +9460,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
             throw(ErrorExec("AssembleVarForm invalid type in varf",1));
         }
     }
-    // a square matrix on one space (once in an assembly split between the processes)
-    if (A && A->n == A->m && (const void *) &Uh == (const void *) &Vh && !(mpirankandsize && mpirankandsize[0] != 0))
-        SetDiagOfDofOfNoElement(Uh, *A);
     return ret;
 }
 

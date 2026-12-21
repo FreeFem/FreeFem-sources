@@ -102,32 +102,12 @@ cout << functionDEFINITION << "mesh2 edge cases" << endl;
   }
   test(err < 1e-12);
 }
-// separate spaces on a mesh with vertices in no triangle: the numbering of [E1,E2] is that of E1 and E2
-{
-  border b(t=0, 1) { x = 2; y = t; label = 10; }
-  mesh Q = square(1, 1), B = buildmeshborder(b(1));
-  mesh T = gluemesh([Q, B]);
-  fespace V(T, P2), W(T, P1);
-  V u, v;
-  W p, q;
-  solve pb([u, p], [v, q]) = int2d(T)(u*v + p*q) - int2d(T)(v + 2*q);
-  test(abs(int2d(T)(u) - 1) < 1e-10 && abs(int2d(T)(p) - 2) < 1e-10);
-}
 // readmesh: a given edge between two disjoint triangles (the side of no triangle) is removed, no bamg error
 {
   { ofstream f("mesh2EdgeCases_bridge.msh");
     f << "6 2 1\n0 0 7\n1 0 7\n0 1 7\n2 0 7\n3 0 7\n2 1 7\n1 2 3 0\n4 5 6 0\n2 4 11\n"; }
   mesh B = readmesh("mesh2EdgeCases_bridge.msh");
   test(B.nt == 2 && B.nbe == 6 && abs(int1d(B, 7)(1.) - (4 + 2*sqrt(2.))) < 1e-12);
-}
-// periodic spaces with a boundary edge in no triangle: [E1,E2] has the dof of E1 and E2
-{
-  border b(t=0, 1) { x = 2; y = t; label = 10; }
-  mesh Q = square(1, 1), B = buildmeshborder(b(1));
-  mesh T = gluemesh([Q, B]);
-  fespace V2(T, P2, periodic = [[1, x], [3, x]]), V1(T, P1, periodic = [[1, x], [3, x]]);
-  fespace W(T, [P2, P1], periodic = [[1, x], [3, x]]);
-  test(W.ndof == V2.ndof + V1.ndof);
 }
 // point inside near a reflex corner (projection on a vertex): found inside, not projected
 {
@@ -149,7 +129,7 @@ cout << functionDEFINITION << "mesh2 edge cases" << endl;
   mesh T = A + B;
   test(chi(T)(-.1, .5) == 0);
 }
-// mixed space on a mesh with vertices in no triangle: the dof of no element are 0 after a solve (not nan)
+// mixed space on a mesh with vertices in no triangle: a node of no element has no dof
 {
   border b(t=0, 1) { x = 2; y = t; label = 10; }
   mesh Q = square(1, 1), B = buildmeshborder(b(1));
@@ -169,4 +149,247 @@ cout << functionDEFINITION << "mesh2 edge cases" << endl;
   int n2 = 0, n4 = 0;
   for (int i = 0; i < M.nbe; i++) { if (M.be(i).label == 2) n2++; if (M.be(i).label == 4) n4++; }
   test(n2 == n4);
+}
+// searchMethod = 1: a point in a hole has the value of its projection on the nearest side, as the default method
+{
+  mesh T = trunc(square(8, 8, [4*x - 2, 2*y - 1]), x < -.5 || x > 1 || abs(y) > .75 || (y > 0 && 2*y < x));
+  fespace V(T, P1);
+  V u = y;
+  searchMethod = 1;
+  real u1 = u(-.05, -.05);
+  searchMethod = 0;
+  test(abs(u1) < 1e-12 && abs(u(-.05, -.05)) < 1e-12);
+}
+// point outside near a vertex shared by two components (four sides of the boundary at the vertex)
+{
+  int n = 8;
+  mesh A = square(n, n, [-x - y, -.25*x - .5*y]), B = square(n, n, [-x - y, .5*x + .25*y]);
+  mesh T = B + A;
+  fespace V(T, P1);
+  V u = x + 2*y;
+  test(abs(u(.2/n, 0.)) < 1e-12 && chi(T)(.2/n, 0.) == 0 && chi(T)(-1., -.375) == 1 && chi(T)(-1., .375) == 1 && chi(T)(-1e-3, -.4e-3) == 1);
+}
+// the sum of the mass matrices of two meshes with the same vertices, each with vertices in no triangle
+{
+  string nodes = "4 1 3\n0 0 1\n1 0 1\n1 1 1\n0 1 1\n";
+  { ofstream f("mesh2EdgeCases_a.msh"); f << nodes << "1 2 3 0\n1 2 1\n2 3 1\n3 1 1\n"; }
+  { ofstream f("mesh2EdgeCases_b.msh"); f << nodes << "1 3 4 0\n1 3 1\n3 4 1\n4 1 1\n"; }
+  mesh A("mesh2EdgeCases_a.msh"), B("mesh2EdgeCases_b.msh");
+  fespace V(A, P1), W(B, P1);
+  varf a(u, v) = int2d(A)(u*v) + int2d(A)(v);
+  varf b(u, v) = int2d(B)(u*v) + int2d(B)(v);
+  matrix MA = a(V, V), MB = b(W, W), M = MA + MB;
+  real[int] ra = a(0, V), rb = b(0, W), r = ra + rb;
+  set(M, solver = sparsesolver);
+  real[int] z = M^-1*r;
+  z -= 1;
+  test(z.linfty < 1e-12);
+}
+// periodic adaptmesh: the first given edge of a periodic class is in no triangle (removed)
+{
+  border b(t=1, 2) { x = t; y = 0; label = 11; }
+  mesh B = buildmeshborder(b(1));
+  int[int] left = [1, 1, 1, 4], right = [1, 2, 1, 1];
+  mesh A = square(2, 1, label = left), C = square(1, 1, [2 + x, y], label = right);
+  mesh T = gluemesh([B, A, C]);
+  mesh M = adaptmesh(T, .04, IsMetric = 1, periodic = [[2, y], [4, y], [11, x - 1], [4, y]]);
+  int n2 = 0, n4 = 0;
+  for (int i = 0; i < M.nbe; i++) { if (M.be(i).label == 2) n2++; if (M.be(i).label == 4) n4++; }
+  test(n2 == n4);
+}
+// two meshes glued with sides which do not match (two parts of the boundary at the same place): the points near the
+// interface are inside
+{
+  mesh A = square(4, 4), H = square(5, 5, [x + 1, y]);
+  mesh T = A + H;
+  fespace V(T, P1);
+  V u = x;
+  int nbad = 0;
+  for (int j = 0; j < 20; ++j)
+    for (int s = -1; s <= 1; s += 2) {
+      real X = 1 + s*.1, Y = (j + 0.5)/20;
+      if (chi(T)(X, Y) < 0.5 || abs(u(X, Y) - X) > 1e-12) nbad++;
+    }
+  test(nbad == 0);
+}
+// point outside whose nearest point is a vertex with many triangles (the apex of a fan)
+{
+  real th = pi/3;
+  border a(t=0, 1) { x = t*cos(th); y = -t*sin(th); }
+  border b(t=-th, th) { x = cos(t); y = sin(t); }
+  border c(t=1, 0) { x = t*cos(th); y = t*sin(th); }
+  mesh T = emptymesh(buildmesh(a(1) + b(50) + c(1)));
+  fespace V(T, P1);
+  V u = 1 + x + 2*y;
+  test(abs(u(-.5, 0.) - 1) < 1e-12 && abs(u(-1e-3, 1e-5) - 1) < 1e-12 && chi(T)(-.5, 0.) == 0 && chi(T)(.5, 0.) == 1);
+}
+// point outside near a face of a plate thinner than the rounding of the distances (far from the origin)
+{
+  mesh T = square(100, 1, [1e7 + x, 1e-7*y]);
+  fespace V(T, P1);
+  V u = x - 1e7;
+  test(abs(u(1e7 + .37, .001) - .37) < 1e-7 && chi(T)(1e7 + .37, .001) == 0);
+}
+// two meshes glued with sides which do not match, rotated, with sides much shorter than the distance of the point
+{
+  real c = cos(.7), s = sin(.7);
+  int N = 3000;
+  mesh A = square(2, N, [c*(x - 1) - s*(2*y - 1), s*(x - 1) + c*(2*y - 1)]);
+  mesh B = square(2, N + 1, [c*x - s*(2*y - 1), s*x + c*(2*y - 1)]);
+  mesh T = A + B;
+  fespace V(T, P1);
+  V u = c*x + s*y;    // the abscissa across the interface
+  int nbad = 0;
+  for (int i = 0; i < 200; ++i) {
+    real a = (i%2 ? 1 : -1)*(.35 + .1*i/200.), b = -.9 + 1.8*i/200.;    // across and along the interface
+    real px = c*a - s*b, py = s*a + c*b;
+    if (abs(u(px, py) - a) > 1e-10) nbad++;
+  }
+  test(nbad == 0);
+}
+// a point on an edge between two triangles at a vertex shared by two parts of the mesh (rotated: rounding)
+{
+  int nbad = 0;
+  for (int ia = 0; ia < 30; ++ia) {
+    real c = cos(.1*ia), s = sin(.1*ia);
+    mesh L = trunc(square(8, 8, [c*(2*x - 1) - s*(2*y - 1) + .1, s*(2*x - 1) + c*(2*y - 1) + .3]),
+                   c*(x - .1) + s*(y - .3) < -1e-9 || -s*(x - .1) + c*(y - .3) < -1e-9);
+    mesh W = square(1, 1, [.1 + c*(.3*x + .1*y) - s*(.1*x + .3*y), .3 + s*(.3*x + .1*y) + c*(.1*x + .3*y)]);
+    mesh T = L + W;
+    fespace V(T, P1);
+    V u = x + 2*y;
+    // the vertex of T at (.1, .3) and the edges of L from it
+    int iv = -1;
+    for (int i = 0; i < T.nv; ++i)
+      if (abs(T(i).x - .1) + abs(T(i).y - .3) < 1e-9) iv = i;
+    for (int k = 0; k < T.nt; ++k)
+      for (int j = 0; j < 3; ++j)
+        if (T[k][j] == iv)
+          for (int jj = 1; jj < 3; ++jj) {
+            int w = T[k][(j + jj)%3];
+            for (int i = 1; i < 20; ++i) {
+              real t = .9*i/200., X = T(iv).x + t*(T(w).x - T(iv).x), Y = T(iv).y + t*(T(w).y - T(iv).y);
+              if (abs(u(X, Y) - (X + 2*Y)) > 1e-10) nbad++;
+            }
+          }
+  }
+  test(nbad == 0);
+}
+// a mesh far from the origin: a point beyond a corner
+{
+  mesh T = square(4, 4, [1e10 + x, -1e10 + y]);
+  fespace V(T, P1);
+  V u = y + 1e10;
+  test(chi(T)(1e10 - .05, -1e10 - .05) == 0 && abs(u(1e10 - .05, -1e10 - .05)) < 1e-4);
+}
+// the end of a slit of zero width (two meshes glued along a line, the sides match on a part of it only), rotated
+{
+  int nbad = 0;
+  for (int k = 0; k < 20; ++k) {
+    real th = .05*k + .7, c = cos(th), s = sin(th), O = k%2 ? 1e8 : 0.;    // (and far from the origin)
+    mesh A = square(8, 8), B1 = square(4, 8, [.5*x, -y]), B2 = square(5, 8, [.5 + .5*x, -y]);
+    mesh T0 = A + B1 + B2;
+    mesh T = movemesh(T0, [O + c*x - s*y, s*x + c*y]);
+    fespace V(T, P1);
+    V u = -s*(x - O) + c*y;
+    for (int i = 0; i <= 10; ++i)
+      for (int j = -10; j <= 10; ++j) {
+        real a = .5 - .006*i, b = .006*j + .0005, X = O + c*a - s*b, Y = s*a + c*b;
+        if (chi(T)(X, Y) < .5 || abs(u(X, Y) - b) > 1e-6) nbad++;
+      }
+  }
+  test(nbad == 0);
+}
+// interpolation from a rotated mesh with a hole: vertices of the coarse mesh on lines of edges of the fine one
+{
+  int nbad = 0;
+  for (int k = 0; k < 40; ++k) {
+    real th = 5.909 + .157*k, c = cos(th), s = sin(th);
+    mesh T = trunc(square(24, 24, [c*x - s*y, s*x + c*y]), !(abs(c*x + s*y - .5) < .09 && abs(-s*x + c*y - .5) < .34));
+    mesh R = square(3, 3, [c*x - s*y, s*x + c*y]);
+    fespace V(T, P1);
+    fespace W(R, P1);
+    V u = 1;
+    matrix M = interpolate(W, V, inside = 1);
+    real[int] w = M*u[];
+    for (int i = 0; i < R.nv; ++i)
+      if (abs(w[i] - 1) > 1e-10) nbad++;
+  }
+  test(nbad == 0);
+}
+// two meshes at the same place along a line, sides which do not match: the segment from the foot on the side of the
+// lower mesh to the point passes exactly through a vertex of the upper one
+{
+  string vv = "18 22 12\n-1 -0.5 1\n1 -0.5 1\n0 0 1\n0.5 1 1\n8 5.3 1\n5.6 5 1\n9 6 1\n7 6 1\n-9 -0.5 1\n12 -0.5 1\n12 13 1\n-9 13 1\n-3 -0.5 1\n3 -0.5 1\n0 -4 1\n0.5 4 1\n-0.5 6.5 1\n0.2 6 1\n";
+  string tb = "13 15 14 0\n";
+  string ta = "2 3 1 0\n2 4 3 0\n2 5 4 0\n5 6 4 0\n6 5 7 0\n5 2 10 0\n11 12 17 0\n11 9 16 0\n7 5 10 0\n7 10 11 0\n8 7 11 0\n1 3 4 0\n6 8 11 0\n4 6 11 0\n1 4 11 0\n9 1 16 0\n1 11 16 0\n12 9 17 0\n9 11 18 0\n11 17 18 0\n17 9 18 0\n";
+  string ee = "15 14 1\n14 13 1\n13 15 1\n1 2 1\n7 6 1\n2 10 1\n11 12 1\n10 11 1\n8 7 1\n6 8 1\n9 1 1\n12 9 1\n";
+  { ofstream f("mesh2EdgeCases_r.msh"); f << "3 1 3\n0 5 1\n-1 -5.5 1\n1 -5.5 1\n1 2 3 0\n1 2 1\n2 3 1\n3 1 1\n"; }
+  mesh R("mesh2EdgeCases_r.msh");
+  fespace W(R, P1);
+  int nbad = 0;
+  for (int j = 0; j < 2; j++) {    // the lower triangle first, then last
+    { ofstream f("mesh2EdgeCases_seg.msh"); f << vv << (j ? ta + tb : tb + ta) << ee; }
+    mesh T("mesh2EdgeCases_seg.msh");
+    fespace V(T, P1);
+    V u = y, one = 1;
+    matrix M = interpolate(W, V), M1 = interpolate(W, V, inside = 1);
+    real[int] w = M*u[], w1 = M1*one[];
+    if (abs(w[0] - 5) > 1e-12 || abs(w1[0] - 1) > 1e-12) nbad++;
+  }
+  test(nbad == 0);
+}
+// a point very far from the mesh: the value at its projection on the nearest side, with the two search methods
+{
+  mesh T = square(64, 64);
+  fespace V(T, P1);
+  V u = y;
+  int nbad = 0;
+  for (int sm = 0; sm < 2; sm++) {
+    searchMethod = sm;
+    for (int i = 2; i <= 12; ++i)
+      if (abs(u(-10.^i, .7071) - .7071) > 1e-12) nbad++;
+  }
+  searchMethod = 0;
+  test(nbad == 0);
+}
+// a mesh far from the origin, a point in a hole: its projection is the nearest vertex, not a side farther away
+{
+  int nbad = 0;
+  for (int e = 9; e <= 12; ++e) {
+    real o = 10.^e;
+    mesh T = trunc(square(6, 6, [o + x, y]), !(x - o > .3 && x - o < .7 && y > .3 && y < .7));
+    fespace V(T, P1);
+    V u = x - o, v = y;
+    if (abs(u(o + .5, .45) - .5) > 1e-3 || abs(v(o + .5, .45) - 1./3.) > 1e-3) nbad++;
+  }
+  test(nbad == 0);
+}
+// the nearest point is a vertex, a side of another part is farther by 4e-8: the projection is the vertex, also with
+// an unrelated part of the mesh far from the origin
+{
+  { ofstream f("mesh2EdgeCases_v.msh"); f << "3 1 3\n2 0.6 1\n3 0.1 1\n3 1.1 1\n1 2 3 0\n1 2 1\n2 3 1\n3 1 1\n"; }
+  mesh A = square(4, 4), B("mesh2EdgeCases_v.msh");
+  int nbad = 0;
+  for (int far = 0; far < 2; ++far) {
+    mesh T = A + B;
+    if (far) { mesh F = square(1, 1, [1e8 + x, 1e8 + y]); T = T + F; }
+    fespace V(T, P1);
+    V u = x;
+    if (abs(u(1.5 + 2e-8, .6) - 2) > 1e-6) nbad++;
+  }
+  test(nbad == 0);
+}
+// a point much nearer to a vertex than the length of the sides, a side of another part farther by 1e-12 (relative):
+// the projection is the vertex
+{
+  { ofstream f("mesh2EdgeCases_w.msh");
+    f.precision(17);
+    real d = 1e-4, g = d + d*(1 + 1e-12);
+    f << "6 2 6\n0 0 1\n1 -0.5 1\n1 0.5 1\n" << -g << " 1.3 1\n" << -g << " -0.7 1\n-2 0 1\n"
+      << "1 2 3 0\n4 6 5 0\n1 2 1\n2 3 1\n3 1 1\n4 6 1\n6 5 1\n5 4 1\n"; }
+  mesh T("mesh2EdgeCases_w.msh");
+  fespace V(T, P1);
+  V u = x;
+  test(abs(u(-1e-4, 0.)) < 1e-12);
 }

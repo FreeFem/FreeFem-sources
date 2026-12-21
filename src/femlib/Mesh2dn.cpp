@@ -35,6 +35,7 @@
 #include <cfloat>
 #include <map>
 #include <vector>
+#include <utility>
 #include <algorithm>
 #include "ufunction.hpp"
 #include "error.hpp"
@@ -401,12 +402,13 @@ struct Mesh2::FindData {
   KN<double> delta;
   double halfmax;           // the largest distance from a point of a side to a point of the tree
   double boxsize;           // the size of the box of the tree
+  R2 boxmin, boxmax;        // the box of the points of the tree
   mutable KN<OVertex *> lp;
 
   FindData(const Mesh2 & TTh);
   ~FindData();
   void BuildBoundary();
-  int FindBoundary(R2 PP, R *l, int & outside) const;
+  int FindBoundary(R2 PP, R *l, int & outside, int *krestart = 0) const;
 private:
   FindData(const FindData &);
   void operator=(const FindData &);
@@ -595,16 +597,96 @@ void Mesh2::FindData::BuildBoundary()
     Px.y = Max(Px.y, Q.y);
   }
   boxsize = Norme_infty(Px - Pn);
+  boxmin = Pn;
+  boxmax = Px;
   tree = new FQuadTree(&P[0], Pn, Px, nv);
 }
 
-int Mesh2::FindData::FindBoundary(R2 PP, R *l, int & outside) const
+int Mesh2::FindData::FindBoundary(R2 PP, R *l, int & outside, int *krestart) const
 {
   // 2 * the signed area of the triangle k with its vertex e replaced by Q: > 0 if Q is on the inner side of the side e
   auto Lambda = [this](int k, int e, const R2 & Q) {
     const Triangle2 & K(Th[k]);
     return Area2(e == 0 ? Q : (const R2 &) K[0], e == 1 ? Q : (const R2 &) K[1], e == 2 ? Q : (const R2 &) K[2]);
   };   // outside : 0 inside, 1 out close, 2 out far, -1 restart towards the inside
+  auto InTriangle = [this, &PP](int t) {
+    const Triangle2 & K(Th[t]);
+    R a2 = Area2(K[0], K[1], K[2]), eps2 = -a2*1e-6;
+    return Area2(PP, K[1], K[2]) >= eps2 && Area2(K[0], PP, K[2]) >= eps2 && Area2(K[0], K[1], PP) >= eps2;
+  };
+  // The triangle with PP in its cone at its vertex iv, turning around iv from the triangle t0 in the two directions
+  // until the boundary (the part of the mesh around iv with t0); -1 if none
+  // (PP on the edge between two triangles can be, with the rounding, on the outer side of this edge in both: it is
+  // then taken on the inner side in the second one, "crossed")
+  auto TurnCone = [this, &PP, &Lambda](int t0, int iv) {
+    for (int dir = 0; dir < 2; ++dir) {
+      int t = t0, eprev = -1;
+      bool crossed = false;
+      for (int step = 0; step < Th.nt; ++step) {
+        int i = Th(t, 0) == iv ? 0 : (Th(t, 1) == iv ? 1 : 2);
+        int en = eprev < 0 ? (dir == 0 ? (i + 1)%3 : (i + 2)%3) : 3 - i - eprev;    // the next edge with iv
+        const bool inn = Lambda(t, en, PP) >= 0;
+        if (inn && (crossed || Lambda(t, 3 - i - en, PP) >= 0)) return t;
+        int tt = Th.ElementAdj(t, en);    // (en is now the edge in tt)
+        if (tt < 0 || tt == t || tt == t0) break;
+        t = tt;
+        eprev = en;
+        crossed = !inn;
+      }
+    }
+    return -1;
+  };
+  // A walk from the triangle t to PP along the segment from Q (a point of t) to PP: 1 if PP is reached (t is its
+  // triangle), 0 if the boundary is reached before PP, -1 if not decided (too many steps). As in the usual walk, a
+  // triangle is left by an edge with PP on its outer side; if there are two, by the one crossed by the segment (and
+  // by the other one if it is on the boundary): the answer 1 is always true, whatever the rounding
+  auto SegWalk = [this, &PP, &InTriangle, &Lambda, &TurnCone](int & t, const R2 & Q) {
+    for (int step = 0; step < Th.nt; ++step) {
+      if (InTriangle(t)) return 1;
+      const Triangle2 & K(Th[t]);
+      int en[2], nn = 0;
+      for (int i = 0; i < 3; ++i)
+        if (Lambda(t, i, PP) < 0 && nn < 2) en[nn++] = i;
+      if (nn == 2) {
+        const R sg[3] = {Area2(Q, PP, K[0]), Area2(Q, PP, K[1]), Area2(Q, PP, K[2])};
+        // the segment through a vertex of t (the furthest one on the line): it goes on in the triangle with PP in
+        // its cone at this vertex
+        int w = -1;
+        R dw = 0;
+        for (int i = 0; i < 3; ++i)
+          if (sg[i] == 0) {
+            const R di = (R2(Q, K[i]), R2(Q, PP));
+            if (w < 0 || di > dw) w = i, dw = di;
+          }
+        if (w >= 0) {
+          const int tc = TurnCone(t, Th(t, w));
+          if (tc >= 0 && tc != t) {
+            t = tc;
+            continue;
+          }
+        }
+        // the edge en[0] (vertices m and en[1], m the vertex of the two edges) is crossed if they are on the two
+        // sides of the line
+        const int m = 3 - en[0] - en[1];
+        const R sm = sg[m], s1 = sg[en[1]];
+        if (!((sm > 0 && s1 < 0) || (sm < 0 && s1 > 0))) std::swap(en[0], en[1]);
+      }
+      int tt = -1;
+      for (int j = 0; j < nn && tt < 0; ++j) {
+        int e = en[j];
+        int ta = Th.ElementAdj(t, e);
+        if (ta >= 0 && ta != t) tt = ta;
+      }
+      if (tt < 0) return 0;
+      t = tt;
+    }
+    return -1;
+  };
+  // The same from a vertex iv of the triangle t with PP in the cone of t at this vertex
+  auto SegWalkFromVertex = [this, &SegWalk](int & t, int iv) {
+    const R2 Q = Th(iv);
+    return SegWalk(t, Q);
+  };
   // The nearest side of the boundary to PP: a point of the tree on this side is at a distance <= dm + halfmax from PP
   // (dm the distance to any point of the tree: the distance to its side is >= that to the nearest side), so all the
   // sides with a point in this disk are candidates, and for each one the distance from PP to the side itself is
@@ -615,15 +697,41 @@ int Mesh2::FindData::FindBoundary(R2 PP, R *l, int & outside) const
   OVertex *p = tree->NearestVertex(PP);
   int i = p - (OVertex *) P;
   R dm = R2(PP, P[i]).norme(), rad = dm + halfmax;
-  // a box with the disk; for a point far away, the box of the whole tree (its centre is moved in the tree, and a
-  // larger box would overflow the integer coordinates)
-  // in the integer coordinates of the tree: rounded up, plus one cell (a truncation could exclude the next cell)
-  long hx = (long) ceil(tree->coef*min(rad*(1 + 1e-6), 2*boxsize)) + 1;
+  // a square box with the part of the disk in the box of the points of the tree: for a point far away it is the
+  // small part of the disk near the boundary, not the whole disk (the number of sides in the list)
+  const R r = rad*(1 + 1e-6);
+  const R dx = max(0., max(boxmin.x - PP.x, PP.x - boxmax.x)), dy = max(0., max(boxmin.y - PP.y, PP.y - boxmax.y));
+  const R wx = sqrt(max(0., r*r - dy*dy)), wy = sqrt(max(0., r*r - dx*dx));
+  R x0 = max(boxmin.x, PP.x - wx), x1 = min(boxmax.x, PP.x + wx);
+  R y0 = max(boxmin.y, PP.y - wy), y1 = min(boxmax.y, PP.y + wy);
+  if (x0 > x1 || y0 > y1) {    // (rounding) the box of the tree
+    x0 = boxmin.x; x1 = boxmax.x;
+    y0 = boxmin.y; y1 = boxmax.y;
+  }
+  const R half = max(x1 - x0, y1 - y0)/2;
+  const R cmax = max(max(fabs(boxmin.x), fabs(boxmax.x)), max(fabs(boxmin.y), fabs(boxmax.y)));
+  // in the integer coordinates of the tree: rounded up, plus cells (a truncation could exclude the next cell) and
+  // the rounding of the coordinates (a mesh far from the origin: many cells)
+  long hx = (long) ceil(tree->coef*(half*(1 + 1e-6) + 1e-14*cmax)) + 2;
   if (hx > MaxISize) hx = MaxISize;
-  FQuadTree::I2 IP = tree->R2ToI2(PP);
+  // the square is on the side of PP (a thin part of the disk along the boundary: not the inside of the mesh)
+  FQuadTree::I2 IP = tree->R2ToI2(R2(min(max(PP.x, x1 - half), x0 + half), min(max(PP.y, y1 - half), y0 + half)));
   long lvp = tree->ListNearestVertex(lp, lp.N(), hx, IP.x, IP.y);
   int nu = -1, ne = -1, labnu = -1;
-  R dnu = 1e200, lnu = 0, denu = 0;
+  R dnu = 1e200, denu = 0;
+  // the sides at the smallest distance, up to the rounding (two parts of the boundary at the same place, e.g. two
+  // meshes glued with sides which do not match, or the sides at a vertex): the point is inside if one of them says so
+  struct Near { int lab; R d, de, l; };
+  std::vector<Near> nears;
+  // (the rounding of a distance: that of the coordinates and of the distance, not more: seen from far away, many
+  // sides of a straight part of the boundary are at nearly the same distance)
+  const R tol = 1e-13*(dm + cmax);
+  for (int pass = 0; pass < 2 && nu < 0; ++pass) {
+  if (pass == 1) {    // (rounding: no side in the square) all the points of the tree
+    IP = tree->R2ToI2(R2((boxmin.x + boxmax.x)/2, (boxmin.y + boxmax.y)/2));
+    lvp = tree->ListNearestVertex(lp, lp.N(), MaxISize, IP.x, IP.y);
+    rad = 1e200;
+  }
   for (int j = 0; j < lvp; ++j) {
     if (R2(PP, *lp[j]).norme() > rad*(1 + 1e-6)) continue;
     int lab = lp[j]->lab, k = lab/3, e = lab%3;
@@ -644,46 +752,185 @@ int Mesh2::FindData::FindBoundary(R2 PP, R *l, int & outside) const
     int j0 = (e + 1)%3, j1 = (e + 2)%3;
     R2 AB(K[j0], K[j1]), AP(K[j0], PP), BP(K[j1], PP);
     R la = (AB, AP), lb = -(AB, BP), lab2 = AB.norme2();
+    // (the area of the side and PP from the vectors at the vertex of the side: its rounding is that of the distance,
+    // not that of the coordinates in the triangle, which grows with the distance over the length of the side)
+    // (only the distance: the side of PP is that of the coordinates in the triangle, as in the walk)
+    const R cr = AB.x*AP.y - AB.y*AP.x;
     R d, de;
     if (la <= 0) de = 0, d = AP.norme();
     else if (lb <= 0) de = 1, d = BP.norme();
-    else de = la/lab2, d = fabs(l[e])/sqrt(lab2);
-    if (d < dnu || (d == dnu && lab < labnu)) {
+    else de = la/lab2, d = fabs(cr)/sqrt(lab2);
+    if (d <= dnu + tol) {
+      Near nr = {lab, d, de, l[e]};
+      nears.push_back(nr);
+    }
+    if (nu < 0 || d < dnu || (d == dnu && lab < labnu)) {    // (nu < 0: also if d is not finite)
       nu = k;
       ne = e;
       labnu = lab;
       dnu = d;
       denu = de;
-      lnu = l[e];    // > 0: PP on the inner side of the side
     }
+  }
   }
   ffassert(nu >= 0);    // the side of the nearest middle is in the disk
-  bool inside = lnu > 0;    // PP on the inner side of its nearest side
-  if (denu == 0 || denu == 1) {
-    // the projection is a vertex V: the boundary sides at V are at the same distance, and PP is inside near V if it is
-    // on the inner side of the two sides at a convex vertex, of one of them at a reflex vertex
-    const int iv = Th(nu, (ne + (denu == 0 ? 1 : 2))%3);
-    int labs[8], ns = 0, nin = 0;
-    for (int j = 0; j < lvp && ns < 8; ++j) {
-      int lab = lp[j]->lab, k = lab/3, e = lab%3;
-      if (Th(k, (e + 1)%3) != iv && Th(k, (e + 2)%3) != iv) continue;
-      int ee = e, kk = Th.ElementAdj(k, ee);
-      if (kk >= 0 && kk != k) continue;    // an internal edge
-      bool seen = false;
-      for (int m = 0; m < ns; ++m) seen = seen || labs[m] == lab;
-      if (seen) continue;
-      labs[ns++] = lab;
-      if (Lambda(k, e, PP) > 0) nin++;
-    }
-    if (ns == 2) {    // convex at V: the other vertex of the second side on the inner side of the first one
-      int k2 = labs[1]/3, e2 = labs[1]%3;
-      int w = Th(k2, (e2 + 1)%3) == iv ? Th(k2, (e2 + 2)%3) : Th(k2, (e2 + 1)%3);
-      bool convex = Lambda(labs[0]/3, labs[0]%3, Th(w)) > 0;
-      inside = convex ? nin == 2 : nin >= 1;
+  bool inside = false;
+  int kin = nu;    // the triangle to walk again from
+  // the sides at the smallest distance: PP is inside if it is on the inner side of one whose nearest point is inside
+  // the side, or in the cone of a triangle at a vertex V which is the nearest point (the segment from V to PP cannot
+  // leave the mesh: it would cross the boundary nearer to PP than V)
+  // A side or a vertex which is not the nearest one is at the same distance only up to the rounding (e.g. the side of
+  // another mesh glued at the same place, but also the other face of a part thinner than the rounding): it is then
+  // checked along the segment from its nearest point to PP (SegWalk: 1 inside, 0 not by this one, -1 not decided:
+  // inside as for the nearest one, i.e. the walk again, and all the triangles if needed)
+  // atv: (vertex, side) when the nearest point of the side is this vertex; and (vertex, -1 - side) for the two
+  // vertices of the other sides, to count the sides at a vertex
+  // (nothing of this for a point out of the box of the vertices of the triangles: it is not in the mesh; seen from
+  // very far away, all the sides are at the same distance up to the rounding)
+  std::vector<std::pair<int, int> > atv;
+  std::vector<int> inner;    // the other sides
+  const bool outbox = dx > 0 || dy > 0;
+  for (size_t jn = 0; !outbox && jn < nears.size() && !inside; ++jn) {
+    const Near & nr = nears[jn];
+    if (nr.d > dnu + tol) continue;
+    int k = nr.lab/3, e = nr.lab%3;
+    if (nr.de > 0 && nr.de < 1) {
+      inner.push_back(nr.lab);
+      if (nr.l > 0) {
+        if (nr.lab == labnu) {    // the nearest side
+          inside = true;
+          kin = k;
+        }
+        else {
+          const Triangle2 & K0(Th[k]);
+          const R2 A0 = K0[(e + 1)%3], Q = A0 + R2(A0, K0[(e + 2)%3])*nr.de;
+          int t = k;
+          int found = SegWalk(t, Q);
+          if (found) {
+            inside = true;
+            kin = found == 1 ? t : k;
+          }
+        }
+      }
     }
     else
-      inside = nin >= 1;    // (a vertex with more boundary sides) the walk again from the triangle
+      atv.push_back(std::make_pair((int) Th(k, (e + (nr.de <= 0 ? 1 : 2))%3), nr.lab));
   }
+  if (!inside && !outbox && !atv.empty()) {
+    // by vertex (sorted: linear in the number of sides, also with many vertices at the same distance)
+    std::sort(atv.begin(), atv.end());
+    {
+      // (the other sides at these vertices only: nothing to sort at an exact tie between many sides, e.g. the centre
+      // of a round hole)
+      const size_t na = atv.size();
+      for (size_t j = 0; j < inner.size(); ++j)
+        for (int i = 1; i < 3; ++i) {
+          const int iv = Th(inner[j]/3, (inner[j]%3 + i)%3);
+          std::vector<std::pair<int, int> >::const_iterator it = std::lower_bound(atv.begin(), atv.begin() + na, std::make_pair(iv, 0));
+          if (it != atv.begin() + na && it->first == iv) atv.push_back(std::make_pair(iv, -1 - inner[j]));
+        }
+      if (atv.size() > na) std::sort(atv.begin(), atv.end());
+    }
+    atv.erase(std::unique(atv.begin(), atv.end()), atv.end());    // (several points of the tree on a side)
+    const int ivnu = (denu > 0 && denu < 1) ? -1 : (int) Th(nu, (ne + (denu <= 0 ? 1 : 2))%3);    // the nearest vertex
+    std::vector<char> done;
+    for (size_t j0 = 0, j1; j0 < atv.size() && !inside; j0 = j1) {
+      const int iv = atv[j0].first;
+      for (j1 = j0 + 1; j1 < atv.size() && atv[j1].first == iv; ++j1) {}
+      size_t jv = j0;    // the sides with the nearest point at V: [jv, j1) (the others are before)
+      while (jv < j1 && atv[jv].second < 0) ++jv;
+      if (jv == j1) continue;
+      int kc = -1;    // a triangle with PP in its cone at V
+      bool two = jv == j0 && j1 - j0 == 2;
+      R lw = 0;
+      if (two) {
+        // (not if the two sides are on the same line up to the rounding, e.g. the end of a slit of zero width:
+        // convex or reflex is not known, the triangles are turned around V as below)
+        int k = atv[j0].second/3, e = atv[j0].second%3, k2 = atv[j0 + 1].second/3, e2 = atv[j0 + 1].second%3;
+        int w = Th(k2, (e2 + 1)%3) == iv ? Th(k2, (e2 + 2)%3) : Th(k2, (e2 + 1)%3);    // the other vertex of the 2nd side
+        lw = Lambda(k, e, Th(w));
+        const R len1 = R2(Th[k][(e + 1)%3], Th[k][(e + 2)%3]).norme(), len2 = R2(Th(iv), Th(w)).norme();
+        // (with the rounding of the coordinates of a mesh far from the origin)
+        if (fabs(lw) <= 1e-8*len1*len2 + 1e-14*cmax*(len1 + len2)) two = false;
+      }
+      if (two) {
+        // two sides at V (one part of the mesh around V), the usual case: PP is in the cone if it is on the inner
+        // side of the two sides at a convex vertex, of one of them at a reflex vertex
+        int k = atv[j0].second/3, e = atv[j0].second%3, k2 = atv[j0 + 1].second/3, e2 = atv[j0 + 1].second%3;
+        bool convex = lw > 0;
+        bool in1 = Lambda(k, e, PP) >= 0, in2 = Lambda(k2, e2, PP) >= 0;
+        if (convex ? (in1 && in2) : (in1 || in2)) {
+          kc = in1 ? k : k2;
+          if (iv != ivnu) kc = TurnCone(kc, iv);    // (the triangle itself, for the segment)
+        }
+        if (kc >= 0) {
+          int t = kc, fnd = iv != ivnu ? SegWalkFromVertex(t, iv) : -1;
+          if (fnd) {
+            inside = true;
+            kin = fnd == 1 ? t : kc;
+          }
+        }
+        continue;
+      }
+      // any number of sides at V: the triangles are turned around V from each side, across the other edge with V,
+      // until the boundary, each part of the mesh around V once; the cost is the number of triangles around V.
+      // PP is inside by a part with PP in the cone of one of its triangles, but not if V is not the nearest point
+      // of the other side of this part with PP on its inner side (this side says it by itself, at its nearest point)
+      done.assign(j1 - jv, 0);
+      for (size_t j = jv; j < j1 && !inside; ++j) {
+        if (done[j - jv]) continue;
+        const int lab = atv[j].second;
+        int k = lab/3, e = lab%3, kcone = -1;
+        bool crossed = false;    // (PP on the outer side of the edge crossed, in the triangle before: see TurnCone)
+        for (int step = 0; step < Th.nt; ++step) {
+          int i = Th(k, 0) == iv ? 0 : (Th(k, 1) == iv ? 1 : 2);    // V in k
+          const bool inn = Lambda(k, 3 - i - e, PP) >= 0;    // on the inner side of the next edge with V
+          if (kcone < 0 && inn && (crossed || Lambda(k, e, PP) >= 0)) kcone = k;
+          int e2 = 3 - i - e;    // the edge with V which is not e
+          const int side2 = 3*k + e2;
+          int kk = Th.ElementAdj(k, e2);    // (e2 is now the edge in kk)
+          if (kk < 0 || kk == k) {    // the other side of the boundary of this part around V: not again from it
+            std::vector<std::pair<int, int> >::const_iterator it2 =
+              std::lower_bound(atv.begin() + jv, atv.begin() + j1, std::make_pair(iv, side2));
+            const bool both = it2 != atv.begin() + j1 && it2->second == side2;
+            if (both) done[it2 - (atv.begin() + jv)] = 1;
+            if (kcone >= 0 && (both || !inn)) {
+              int t = kcone, fnd = iv != ivnu ? SegWalkFromVertex(t, iv) : -1;
+              if (fnd) {    // (0: not inside by this part around V)
+                inside = true;
+                kin = fnd == 1 ? t : kcone;
+              }
+            }
+            break;
+          }
+          if (kk == lab/3) break;
+          k = kk;
+          e = e2;
+          crossed = !inn;
+        }
+      }
+    }
+  }
+  if (!(dnu < 1e150)) inside = false;    // (a point so far away that the areas overflow)
+  if (outbox && !(denu > 0 && denu < 1)) {
+    // a point out of the box of the mesh whose nearest point is a vertex: if the nearest point of another side at
+    // the same distance in floating point (the same number, no tolerance) is inside this side, it is the projection
+    // (a straight part of the boundary seen from far away: the distances to the sides next to the foot of the
+    // normal are equal)
+    int jb = -1;
+    for (size_t jn = 0; jn < nears.size(); ++jn) {
+      const Near & nr = nears[jn];
+      if (nr.d > dnu || !(nr.de > 0 && nr.de < 1)) continue;
+      if (jb < 0 || nr.d < nears[jb].d || (nr.d == nears[jb].d && nr.lab < nears[jb].lab)) jb = jn;
+    }
+    if (jb >= 0) {
+      nu = nears[jb].lab/3;
+      ne = nears[jb].lab%3;
+      denu = nears[jb].de;
+      if (!inside) kin = nu;
+    }
+  }
+  if (krestart) *krestart = kin;
   if (inside) outside = -1;    // restart towards the inside
   else outside = (dnu <= delta[i]) ? 1 : 2;
   l[ne] = 0;
@@ -886,12 +1133,14 @@ SECURESEARCH:
   if (securesearch == 1 && fd.lp.N() > 0) {    // no boundary edge in a triangle (all in no triangle): no boundary search
     R l[3];
     int loutside;
-    int itt = fd.FindBoundary(P, l, loutside);
+    int krestart = -1;
+    int itt = fd.FindBoundary(P, l, loutside, &krestart);
     outside = loutside;
-    if (loutside == -1) {    // the point is towards the inside: the walk again from there, the projection kept
-      itsave = itt;
-      Phatsave = R2(l[1], l[2]);
-      it = itt;
+    // the projection is kept: it is the result if the point is found in no triangle below
+    itsave = itt;
+    Phatsave = R2(l[1], l[2]);
+    if (loutside == -1) {    // the point is towards the inside: the walk again from there
+      it = krestart;
       goto RESTART;
     }
     if (searchMethod == 0 || !outside) {
@@ -901,7 +1150,7 @@ SECURESEARCH:
   }
 
   CasePichon++;
-  if (CasePichon == 1) {    // another starting triangle
+  if (CasePichon == 1 && rett) {    // another starting triangle
     R2 PF = (*rett)(Phat);
     R2 PP = P + (P - PF);
     const FindData::OVertex *v = fd.quadtree->NearestVertexWithNormal(PP);
@@ -925,9 +1174,9 @@ SECURESEARCH:
     l[0] = Area2(P, B, C);
     l[1] = Area2(A, P, C);
     l[2] = area2 - l[0] - l[1];
-    if (l[0] < eps) n++;
-    if (l[1] < eps) n++;
-    if (l[2] < eps) n++;
+    if (!(l[0] >= eps)) n++;    // (also if not a number: a point so far away that the areas overflow)
+    if (!(l[1] >= eps)) n++;
+    if (!(l[2] >= eps)) n++;
     if (n == 0) {    // interior => return
       outside = false;
       Phat = R2(l[1]/area2, l[2]/area2);
