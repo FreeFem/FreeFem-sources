@@ -13,6 +13,11 @@
 //       dBT = vPbBT(Vdh, Qdh), MatConvert + LU MUMPS                    : exact
 //   S5  S4 en fieldsplit, fields = ..., schur = masse en pression, GAMG : exact a la tolerance, < 80 iterations
 //   S6  3D [P2, P2, P2, P1] sur cube, Nest + dS^-1 * rhs, LU MUMPS     : exact
+//   S7  S4 en fieldsplit Schur full, schur_precondition user, schur = masse,
+//       bloc Schur en GMRES                                             : exact, <= 2 iterations
+//       (avant la correction de setCompositePC : la masse remplacait l'operateur
+//        du complement de Schur, 25 iterations ; faux avec tgv = 1e30)
+//   S8  S7 avec schur_precondition selfp : schur = ignore (avertissement)  : exact, <= 2 iterations
 //
 // LU : -pc_factor_mat_solver_type mumps est indispensable a np = 1 (la LU native de PETSc
 // echoue sur le bloc de pression nul). Les sparams sont ecrits ici et non passes en argument :
@@ -50,6 +55,11 @@ string massAL = "-pc_type fieldsplit -pc_fieldsplit_type multiplicative -ksp_typ
               + " -fieldsplit_0_pc_type gamg -fieldsplit_0_ksp_type gmres -fieldsplit_0_ksp_rtol 1e-2"
               + " -fieldsplit_1_pc_type jacobi -fieldsplit_1_ksp_type cg -fieldsplit_1_ksp_rtol 1e-5"
               + " -fieldsplit_1_ksp_max_it 5";
+string schurFull = "-ksp_type fgmres -ksp_rtol 1e-10 -ksp_max_it 200 -pc_type fieldsplit -pc_fieldsplit_type schur"
+                 + " -pc_fieldsplit_schur_fact_type full"
+                 + " -fieldsplit_0_ksp_type preonly -fieldsplit_0_pc_type lu -fieldsplit_0_pc_factor_mat_solver_type mumps"
+                 + " -fieldsplit_1_ksp_type gmres -fieldsplit_1_ksp_rtol 1e-12 -fieldsplit_1_pc_type jacobi"
+                 + " -fieldsplit_1_ksp_max_it 10000";
 real tolD = 1e-10;   // resolutions directes
 real tolI = 1e-6;    // resolutions iteratives
 
@@ -182,6 +192,26 @@ if (mpirank == 0) cout << "test_stokes_block : np = " << mpisize << endl;
         ERRS
         VERDICT("S5 fieldsplit + schur = masse (" + its + " it., u " + eu + ", p " + ep + ")",
                 eu < tolI && ep < tolI && its < 80)
+      }
+      /* S7, S8 : fieldsplit Schur, schur = masse en pression comme preconditionneur du complement */
+      for (int k = 7; k <= 8; ++k) {
+        varf vSAL(r, t) = int2d(Th)(r * t);
+        Mat dSAL = vSAL(Qdh, Qdh);
+        Mat[int] tab(1);
+        tab[0] = dSAL;
+        real[int] list(rhsPETSc.n);
+        list(0:rV.n - 1) = 1.0;
+        list(rV.n:list.n - 1) = 2.0;
+        string pre = (k == 7 ? "user" : "selfp");
+        Mat dS7 = [[dA, dB], [dBT, 0]];
+        set(dS7, sparams = schurFull + " -pc_fieldsplit_schur_precondition " + pre, fields = list, schur = tab);
+        real[int] sol;
+        KSPSolve(dS7, rhsPETSc, sol);
+        int its = KSPGetIterationNumber(dS7);
+        ChangeNumbering([dA, dC], [s1[], sp1[]], sol, inverse = true, exchange = true);
+        ERRS
+        VERDICT("S" + k + " fieldsplit Schur " + pre + " + schur = masse (" + its + " it., u " + eu + ", p " + ep + ")",
+                eu < tolI && ep < tolI && its <= 2)
       }
     }
   }

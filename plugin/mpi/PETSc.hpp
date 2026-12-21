@@ -296,7 +296,31 @@ void setCompositePC(PC pc, const std::vector<Mat>* S) {
         PetscInt nsplits;
         KSP* subksp;
         PCFieldSplitGetSubKSP(pc, &nsplits, &subksp);
-        KSPSetOperators(subksp[nsplits - 1], (*S)[0], (*S)[0]);
+        PCCompositeType ctype;
+        PCFieldSplitGetType(pc, &ctype);
+        if(ctype == PC_COMPOSITE_SCHUR) {
+            // Schur : S[0] ne sert qu'a construire le preconditionneur du complement de Schur,
+            // l'operateur (MatSchurComplement) est conserve.
+            PCFieldSplitSchurPreType ptype;
+            PCFieldSplitGetSchurPre(pc, &ptype, NULL);
+            if(ptype == PC_FIELDSPLIT_SCHUR_PRE_USER) {
+                PCFieldSplitSetSchurPre(pc, PC_FIELDSPLIT_SCHUR_PRE_USER, (*S)[0]);
+                Mat Sop;
+                KSPGetOperators(subksp[nsplits - 1], &Sop, NULL);
+                KSPSetOperators(subksp[nsplits - 1], Sop, (*S)[0]);
+            }
+            else {
+                PetscMPIInt rank;
+                MPI_Comm_rank(PetscObjectComm((PetscObject)pc), &rank);
+                if(rank == 0)
+                    std::cerr << "Warning: schur = ignored, -pc_fieldsplit_schur_precondition is "
+                              << PCFieldSplitSchurPreTypes[ptype] << " (use user)" << std::endl;
+                PetscFree(subksp);
+                return;
+            }
+        }
+        else
+            KSPSetOperators(subksp[nsplits - 1], (*S)[0], (*S)[0]);
         if(S->size() == 1) {
             IS is;
             PCFieldSplitGetISByIndex(pc, nsplits - 1, &is);
