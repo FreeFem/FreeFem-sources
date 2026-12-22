@@ -42,7 +42,6 @@ namespace Fem2D {
 //   P1bdcnc : the same + the cubic bubble, 4th dof = value at the barycenter, all the dof on the triangle
 //   P1bnc   : P1 nonconforming (1 dof per edge, value at the middle) + the cubic bubble (1 dof in the triangle)
 // basis functions: 1 - 2 lambda_i (- lb / 3 with the bubble), lb = 27 lambda_0 lambda_1 lambda_2
-// The second derivatives are computed (zero for P1dcnc, the ones of the bubble for the 2 others).
   class TypeOfFE_P1ncdc_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
     typedef Mesh2 Mesh;
@@ -162,42 +161,11 @@ namespace Fem2D {
     }
   }
 }
-      if (bubble && (whatd & Fop_D2)) {
-        // second derivatives of the bubble
-        R l[3] = {1. - PHat.x - PHat.y, PHat.x, PHat.y};
-        const R clb = 1. / 3.;
-        R2 Dl[3];
-        K.Gradlambda(Dl);
-
-          // second derivatives of the bubble (the P1 part has none)
-          R lbxx = 0., lbxy = 0., lbyy = 0.;
-          for (int i = 0; i < 3; ++i) {
-            int j = (i + 1) % 3, k = (i + 2) % 3;
-            lbxx += 27. * l[i] * 2. * Dl[j].x * Dl[k].x;
-            lbyy += 27. * l[i] * 2. * Dl[j].y * Dl[k].y;
-            lbxy += 27. * l[i] * (Dl[j].x * Dl[k].y + Dl[j].y * Dl[k].x);
-          }
-          if (whatd & Fop_dxx) {
-            RN_ fxx(val('.', 0, op_dxx));
-            fxx[0] = fxx[1] = fxx[2] = -clb * lbxx;
-            fxx[3] = lbxx;
-          }
-          if (whatd & Fop_dyy) {
-            RN_ fyy(val('.', 0, op_dyy));
-            fyy[0] = fyy[1] = fyy[2] = -clb * lbyy;
-            fyy[3] = lbyy;
-          }
-          if (whatd & Fop_dxy) {
-            RN_ fxy(val('.', 0, op_dxy));
-            fxy[0] = fxy[1] = fxy[2] = -clb * lbxy;
-            fxy[3] = lbxy;
-          }
-        }
     }
 
     // point evaluation with their own formulas, not the generic sum over the basis functions (reproducible results)
     R operator( )(const FElement &K, const RdHat &PHat, const KN_< R > &u, int componante, int op) const {
-      if (op > 2) return GTypeOfFE< Mesh2 >::operator( )(K, PHat, u, componante, op);
+      if (op > 2 && bubble) ffassert(0);    // to do ..
       if (!bubble) {
     R u0(u(K(0))), u1(u(K(1))), u2(u(K(2)));
     R r = 0;
@@ -211,7 +179,7 @@ namespace Fem2D {
       R2 D0 = T.H(0), D1 = T.H(1), D2 = T.H(2);
       if (op == 1) {
         r = -(D0.x * u0 + D1.x * u1 + D2.x * u2) * 2;
-      } else if (op == 2) {
+      } else {
         r = -(D0.y * u0 + D1.y * u1 + D2.y * u2) * 2;
       }
     }

@@ -397,8 +397,11 @@ class E_P_Stack_lenEdge : public E_F0mps {
     throwassert(*((long *)s));
     MeshPoint *mp = MeshPointStack(s);
     double l = 1e100;
-    if (mp->d == 2 && mp->T2)    // 2D mesh; no current edge (e = -1, e.g. in int2d): the edge 2, as develop gave
-      l = mp->T2->lenEdge(mp->e >= 0 ? mp->e : 2);
+    if (mp->d == 2 && mp->T2) {    // 2D mesh; without current edge (e = -1) the edge v0 v1, as the old 2D kernel
+      int e = mp->e;
+      R2 E = (R2)(*mp->T2)[(e + 2) % 3] - (R2)(*mp->T2)[(e + 1) % 3];
+      l = E.norme( );
+    }
     else if (mp->d == 3 && mp->dHat == 3){
       assert(mp->T3);
       l = mp->T3->lenEdge(mp->e);}
@@ -463,8 +466,13 @@ class E_P_Stack_uniqueBE : public E_F0mps {
     throwassert(*((long *)s));
     MeshPoint *mp = MeshPointStack(s);
     double l = 0;
-    if (mp->d == 2 && mp->T2 && (mp->e > -1))    // 2D mesh
-      l = mp->Th2->uniqueBE(mp->t, mp->e);
+    if (mp->d == 2 && mp->T2 && (mp->e > -1))    // 2D mesh, as the old 2D kernel (a boundary edge is its own neighbour)
+    {
+        int it = mp->t, ie = mp->e;
+        int iee = ie, itt = mp->Th2->ElementAdj(it, iee);
+        if (itt < 0) itt = it, iee = ie;
+        l = it*3+ie <= itt*3+iee;
+    }
     else if (mp->d == 3 && mp->dHat == 3 && mp->T3 && (mp->f >= 0))
       l = mp->Th3->uniqueBE(mp->t, mp->f);
     else if (mp->d == 3 && mp->dHat == 2 && mp->TS && (mp->e >= 0))
@@ -2642,7 +2650,6 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
       for (int e = 0; e < Th.nbe; e++) {
         if (all || setoflab.find(Th.be(e).lab) != setoflab.end( )) {
           int ie, i = Th.BoundaryElement(e, ie);
-          if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
           const Triangle2 &K(Th[i]);
           R2 E = K.Edge(ie);
           double le = sqrt((E, E));
@@ -2784,7 +2791,6 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
           int lab = Th.be(e).lab;
           if (all || setoflab.find(lab) != setoflab.end( )) {
             int ie, i = Th.BoundaryElement(e, ie);
-            if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
             const Mesh3::Element &K(Th[i]);
             R3 NN = K.N(ie);
             double mes = sqrt((NN, NN));
@@ -2972,7 +2978,6 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
         for (int e = 0; e < Th.nbe; e++) {
           if (all || setoflab.find(Th.be(e).lab) != setoflab.end( )) {
             int ie, i = Th.BoundaryElement(e, ie);
-            if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
             const TriangleS &K(Th[i]);
             R3 E = K.Edge(ie);
             double le = sqrt((E, E));
@@ -4082,54 +4087,24 @@ AnyType Plot::operator( )(Stack s) const {
   if (nargs[5]) value = GetAny< bool >((*nargs[5])(s));
   if (nargs[6]) clean = GetAny< bool >((*nargs[6])(s));
   if (nargs[7]) uaspectratio = true, uaspectratio = GetAny< bool >((*nargs[7])(s));
-  // Corrections of this drawing (files ps=, pdf=, svg=) for the items on a 2D mesh only (a plot without any
-  // item on a 2D mesh gives the same file as before):
-  //  - aspectratio= : the line above stores the value given by the user in uaspectratio instead of aspectratio
-  //    (aspectratio=1 gave a non orthonormal frame, aspectratio=0 an orthonormal one); aspectratio2 is the value
-  //    asked for (orthonormal by default), used by the 2D mesh items below;
-  //  - mesh2plot (a plot with items on a 2D mesh): varrow= does not change the
-  //    number of iso values, at least 2 iso values and 2 arrow values (Viso[0], Viso[N-1] are written without
-  //    test, division by N-1), an empty viso= or varrow= array is ignored.
-  const bool aspectratio2 = nargs[7] ? uaspectratio : true;
-  bool mesh2plot = false;
-  for (size_t ii = 0; ii < ll.size( ); ii++)
-    if (ll[ii].what == 0 || ll[ii].what == 1 || ll[ii].what == 2) mesh2plot = true;
   if (nargs[8])
     for (int i = 0; i < 4; i++) boundingbox[i] = GetAny< double >((*bb[i])(s));
   if (nargs[9]) Niso = GetAny< long >((*nargs[9])(s));
   if (nargs[10]) Narrow = GetAny< long >((*nargs[10])(s));
-  if (mesh2plot) {
-    if (Niso < 2) Niso = 2;
-    if (Narrow < 2) Narrow = 2;
-  }
-  const int Niso0 = Niso;    // the number of iso values without viso= and varrow=
   if (nargs[11]) {
     KN_< double > v = GetAny< KN_< double > >((*nargs[11])(s));
     Niso = v.N( );
-    if (mesh2plot && Niso == 0)
-      Niso = Niso0;    // empty viso= : ignored
-    else {
-      Viso.init(Niso);
-      Viso = v;
-      pViso = true;
-    }
+    Viso.init(Niso);
+    Viso = v;
+    pViso = true;
   }
 
   if (nargs[12]) {
     KN_< double > v = GetAny< KN_< double > >((*nargs[12])(s));
-    if (mesh2plot) {    // the number of arrow values (not of iso values); empty varrow= : ignored
-      if (v.N( ) > 0) {
-        Narrow = v.N( );
-        Varrow.init(Narrow);
-        Varrow = v;
-        pVarrow = true;
-      }
-    } else {
-      Niso = v.N( );
-      Varrow.init(Niso);
-      Varrow = v;
-      pVarrow = true;
-    }
+    Niso = v.N( );
+    Varrow.init(Niso);
+    Varrow = v;
+    pVarrow = true;
   }
 
   if (nargs[13]) bw = GetAny< bool >((*nargs[13])(s));
@@ -4198,7 +4173,7 @@ AnyType Plot::operator( )(Stack s) const {
   //    R3 P11(1e100,1e100,1e100), P22(-1e100,-1e100,-1e100);
       if (what == 1 || what == 2) {
         // FE functions on a 2D mesh
-        aspectratio = aspectratio2;    // the value asked for by the user (see above)
+        if (!uaspectratio) aspectratio = true;
         FEbase< R, v_fes2d > *fe2[3] = {0, 0, 0};
         int cmp2[3] = {-1, -1, -1};
         ll[ii].eval(fe2, cmp2);
@@ -4212,7 +4187,7 @@ AnyType Plot::operator( )(Stack s) const {
         } else
           cerr << " On ne sait tracer que de vecteur sur un meme type element finite. " << endl;
       } else if (what == 0 && ll[ii].th2d( )) {    // a 2D mesh
-        aspectratio = aspectratio2;    // the value asked for by the user (see above)
+        if (!uaspectratio) aspectratio = true;
         BoundingBoxMesh2(*ll[ii].th2d( ), P1, P2);
       } else if (l[i].what == 4) {
         if (!uaspectratio) aspectratio = true;

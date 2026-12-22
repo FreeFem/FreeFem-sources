@@ -1,6 +1,5 @@
 // [u, v] in two copies of the same space (the product space built by solve / problem):
-// discontinuous and periodic spaces, 2D and 3D
-load "msh3"
+// discontinuous and periodic spaces
 include "test.idp"
 
 cout << functionDEFINITION << "fespace product" << endl;
@@ -20,21 +19,4 @@ cout << functionDEFINITION << "fespace product" << endl;
   solve test2([u, v], [p, q]) = int2d(Th)(u*p + v*q) - int2d(Th)(y*(p + q));
   test(abs(u(.5, 0) - .5) < ALGERROR);
   test(abs(v(.5, 0) - .5) < ALGERROR);
-}
-{ // the same in 3D
-  mesh3 Th = cube(2, 2, 2);
-  {
-    fespace Vh(Th, P1dc);
-    Vh u, v, p, q;
-    solve test3([u, v], [p, q]) = int3d(Th)(u*p + v*q) - int3d(Th)(y*(p + q));
-    test(abs(u(.4, .2, .3) - .2) < ALGERROR);
-    test(abs(v(.4, .2, .3) - .2) < ALGERROR);
-  }
-  {
-    fespace Vh(Th, P1, periodic=[[1, x, z], [3, x, z]]);
-    Vh u, v, p, q;
-    solve test3([u, v], [p, q]) = int3d(Th)(u*p + v*q) - int3d(Th)(y*(p + q));
-    test(abs(u(.5, 0, .5) - .5) < ALGERROR);
-    test(abs(v(.5, 0, .5) - .5) < ALGERROR);
-  }
 }

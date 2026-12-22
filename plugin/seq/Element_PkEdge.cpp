@@ -137,10 +137,10 @@ namespace Fem2D {
       double s = 1. - L[ee];
       assert(s);
       R xe = L[Element::nvedge[ee][0]] / s;    // 1 at the first vertex of the edge, 0 at the second one
-      R dxe = -1.;                             // derivative of xe along E = (first vertex -> second vertex)
+      R dxe = -1.;
       if (K.EdgeOrientation(ee) < 0) {
         xe = 1. - xe;
-        dxe = 1.;    // (not -1: it would give the wrong sign of dx, dy on these edges)
+        dxe = -1.;
       }
 
       val = 0;
@@ -161,6 +161,11 @@ namespace Fem2D {
       }
 
       if (whatd & (Fop_D1 | Fop_D2)) {
+        if (dc) {
+          cerr << " TO DO ???  FH " << endl;
+          ffassert(0);
+        }
+
         R2 E = K.Edge(ee);
         R lE2 = (E, E);
         dxe /= lE2;    // d xe / d(curvilinear abscissa) / |E|, to multiply by E

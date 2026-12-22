@@ -27,7 +27,6 @@
 
 #include "ff++.hpp"
 #include "AddNewFE.h"
-#include "Mesh2_jet.hpp"    // Jet2: second derivatives
 
 // Attention probleme de numerotation des inconnues
 // -------------------------------------------------
@@ -43,7 +42,6 @@ namespace Fem2D {
   //     where lambda^e_0, lambda^e_1 are the barycentric coordinates on the oriented edge,
   //   1 dof on the triangle: int_K v (reference area 1).
   // Polynomial space: P2 + span( (l0-l1)(l1-l2)(l2-l0) ).
-  // The second derivatives are implemented.
   class TypeOfFE_P2pnc_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
     typedef Mesh2 Mesh;
@@ -54,8 +52,6 @@ namespace Fem2D {
     static const GQuadratureFormular< R2 > &QFK;
 
     TypeOfFE_P2pnc_Mesh2( );
-    void FBjet(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
-               RNMK_ &val) const;    // the jets: only for the second derivatives
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
             RNMK_ &val) const;
     void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
@@ -111,33 +107,6 @@ namespace Fem2D {
     }
     for (int p = 0; p < QFK.n; ++p) M.coef[k++] = QFK[p].a;
     ffassert(k == ocoef + this->NbcoefforInterpolation);
-  }
-
-  void TypeOfFE_P2pnc_Mesh2::FBjet(const What_d whatd, const Mesh &, const Element &K,
-                                const RdHat &PHat, RNMK_ &val) const {
-    static const double C1[7][7] = {{1, 1, -1, 3, 3, -1, -2},        {3, -1, 1, 1, -1, 3, -2},
-                                    {-1, 3, 3, -1, 1, 1, -2},        {0, 0, -12, 0, 0, -12, 12},
-                                    {0, -12, 0, -0, -12, 0, 12},     {-12, 0, -0, -12, -0, 0, 12},
-                                    {-10, 10, -10, 10, -10, 10, 0}};
-    assert(val.N( ) >= 7);
-    assert(val.M( ) == 1);
-    // (val is set by FB)
-
-    Jet2 l[3];
-    BaryJets(K, PHat, l);
-    const Jet2 &l0 = l[0], &l1 = l[1], &l2 = l[2];
-    Jet2 l7[] = {l0, l1, l2, l1 * l2, l0 * l2, l0 * l1, (l0 - l1) * (l1 - l2) * (l2 - l0)};    // 7 monomials
-
-    int p[] = {0, 1, 2, 3, 4, 5, 6};
-    if (K.EdgeOrientation(0) < 0) swap(p[0], p[1]);
-    if (K.EdgeOrientation(1) < 0) swap(p[2], p[3]);
-    if (K.EdgeOrientation(2) < 0) swap(p[4], p[5]);
-
-    for (int i = 0; i < 7; ++i) {
-      Jet2 f;
-      for (int j = 0; j < 7; ++j) f += C1[j][i] * l7[j];
-      PutJet(whatd, val, p[i], 0, f);
-    }
   }
 
   void TypeOfFE_P2pnc_Mesh2::FB(const What_d whatd, const Mesh &Th, const Element &K,
@@ -214,7 +183,6 @@ namespace Fem2D {
         }
       }
     }
-      if (whatd & Fop_D2) FBjet(whatd & Fop_D2, Th, K, PHat, val);    // second derivatives
   }
 
 }    // namespace Fem2D

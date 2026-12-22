@@ -33,6 +33,7 @@
 
 
 #include <map>
+#include <type_traits>
 
 #include "ufunction.hpp"
 
@@ -779,8 +780,7 @@ DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int andfon[4],int nbeq
                 if(kt) pp[p[i++]+1]=ndfnode[2];
             }
             pp[0]=0;
-            for(int j=0;j<=nn;++j)
-              if(pp[j]==-1) pp[j]=0;    // a node of no element (e.g. a vertex in no triangle): no dof
+            for(int j=0;j<=nn;++j) ffassert(pp[j]!=-1);
             for(int j=0;j<nn;++j)
                 pp[j+1] += pp[j];
         }
@@ -824,12 +824,14 @@ template<class MMesh>
      GFESpace<MMesh>::GFESpace(const GFESpace & Vh,int kk,int nbequibe,int *equibe)
      :
      GFESpacePtrTFE<MMesh>(new GTypeOfFESum<MMesh>(Vh,kk)),
-     DataFENodeDF(ProductDFNumbering(Vh,kk)),
+     // 2D: the numbering of Vh, as the old 2D kernel (its periodic classes, the dof of P1dc); the other meshes as before
+     DataFENodeDF(std::is_same<MMesh,Mesh2>::value ? ProductDFNumbering(Vh,kk)
+                  : BuildDFNumberingFE(Vh.Th,*this->ptrTFE,nbequibe,equibe,true)),
      Th(Vh.Th),
      TFE(1,0,this->ptrTFE), 
      cmesh(Th),
      N(TFE[0]->N),
-     Nproduit(FirstDfOfNodeData ? 1 : MaxNbDFPerNode),
+     Nproduit(!std::is_same<MMesh,Mesh2>::value ? kk : (FirstDfOfNodeData ? 1 : MaxNbDFPerNode)),
      nb_sub_fem(TFE[0]->nb_sub_fem),
      dim_which_sub_fem(TFE[0]->dim_which_sub_fem),
      maxNbPtforInterpolation(TFE[0]->NbPtforInterpolation),
@@ -837,6 +839,7 @@ template<class MMesh>
      
      {
          // the periodic classes are those of Vh (nbequibe, equibe are not used)
+         if(std::is_same<MMesh,Mesh2>::value)
          ffassert(this->ptrTFE->ndfonVertex==ndfon[0] && this->ptrTFE->ndfonEdge==ndfon[1]
                   && this->ptrTFE->ndfonFace==ndfon[2] && this->ptrTFE->ndfonVolume==ndfon[3]);
      }

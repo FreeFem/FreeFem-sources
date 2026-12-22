@@ -35,18 +35,14 @@ struct RawMesh2 {
 
 static Mesh2 *BuildMesh2(const RawMesh2 &M) {
   int nv = M.v.size( ), nt = M.t.size( ), nbe = M.b.size( );
-  for (int k = 0; k < nt; ++k) {    // a script error (not an abort) for a triangle with a negative area
-    for (int j = 0; j < 3; ++j)
-      if (M.t[k].v[j] < 0 || M.t[k].v[j] >= nv) ExecError("mesh: a vertex number of a triangle is out of range");
+  for (int k = 0; k < nt; ++k) {    // a triangle with a negative or zero area stops, as the old 2D kernel (Triangle::set)
     const RawVertex2 &A = M.v[M.t[k].v[0]], &B = M.v[M.t[k].v[1]], &C = M.v[M.t[k].v[2]];
-    if ((B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x) <= 0) {
-      cerr << " triangle " << k << ": " << M.t[k].v[0] << " " << M.t[k].v[1] << " " << M.t[k].v[2] << endl;
-      ExecError("mesh: a triangle has a negative or zero area (clockwise vertices)");
-    }
+    double area = ((B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x)) * 0.5;
+    ffassert(area > 0);
   }
   Vertex2 *v = new Vertex2[nv];
-  Triangle2 *t = nt ? new Triangle2[nt] : nullptr;    // freed by the mesh if the size is positive
-  BoundaryEdge2 *b = nbe ? new BoundaryEdge2[nbe] : nullptr;
+  Triangle2 *t = new Triangle2[nt];
+  BoundaryEdge2 *b = new BoundaryEdge2[nbe];
   for (int i = 0; i < nv; ++i) {
     v[i].x = M.v[i].x;
     v[i].y = M.v[i].y;
@@ -70,28 +66,19 @@ static int ChangeLab2(const map< int, int > &m, int lab) {
 }
 
 // the values of the two expressions U, V at the vertices of the mesh (as in MoveMesh / CheckMoveMesh of the 2D mesh:
-// each vertex is seen from the first triangle which contains it; a vertex in no triangle, e.g. of buildmeshborder, is
-// seen as a point with its label, without triangle)
+// each vertex is seen from the first triangle which contains it)
 static void EvalAtVertices(Stack stack, const Mesh2 &Th, Expression U, Expression V, KN< double > &u, KN< double > &v) {
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  KN< bool > done(Th.nv);
-  done = false;
+  const double infini = DBL_MAX;
+  u = infini;
   for (int it = 0; it < Th.nt; it++)
     for (int iv = 0; iv < 3; iv++) {
       int i = Th(it, iv);
-      if (!done[i]) {
+      if (u[i] == infini) {
         mp->setP(&Th, it, iv);
         u[i] = GetAny< double >((*U)(stack));
         v[i] = GetAny< double >((*V)(stack));
-        done[i] = true;
       }
-    }
-  for (int i = 0; i < Th.nv; i++)
-    if (!done[i]) {
-      mp->set(Th(i).x, Th(i).y);
-      mp->label = Th(i).lab;
-      u[i] = GetAny< double >((*U)(stack));
-      v[i] = GetAny< double >((*V)(stack));
     }
   *mp = mps;
 }
@@ -251,7 +238,7 @@ static void SplitMesh2(const Mesh2 &Th, const int *split, int label, RawMesh2 &M
   int nbsdd = 0;
   int splitmin = 100, splitmax = 0;
   for (int i = 0; i < Th.nt; i++) {
-    if (split[i] < 0 || split[i] > 64) ExecError("trunc / splitmesh: the split of a triangle must be in [0,64]");
+    if (split[i] < 0) ExecError("trunc / splitmesh: the split of a triangle must be >= 0");
     if (split[i]) {
       splitmin = Min(splitmin, split[i]);
       splitmax = Max(splitmax, split[i]);
@@ -261,7 +248,7 @@ static void SplitMesh2(const Mesh2 &Th, const int *split, int label, RawMesh2 &M
   M.v.clear( );
   M.t.clear( );
   M.b.clear( );
-  if (nt == 0) return;    // no triangle: empty mesh
+  ffassert(nt != 0);    // no triangle: an error, as the old 2D kernel (Mesh(Th, split, ...))
   bool constsplit = splitmin == splitmax;
   bool noregenereration = constsplit;
   if (verbosity > 2)
@@ -379,10 +366,7 @@ static void SplitMesh2(const Mesh2 &Th, const int *split, int label, RawMesh2 &M
           if (!n) continue;
           if (pbe >= 0) {
             re = Th.be(pbe).lab;
-            // The old tool changes the sens here when the boundary edge is not oriented like the triangle (border
-            // of a hole given clockwise): wrong, as the new edges below go from ie0 to ie1, so the triangle it is
-            // always on their left.  With the change of sens (and n == 1) the subdomain of the triangle was put on
-            // the side of the hole and the triangle was lost.  Not reproduced on a 2D mesh.
+            if (Th(Th.be(pbe)[0]) == ie1) sens = -sens;    // the boundary edge is not split
           }
           int pva = o2nv[ie0], pvb = o2nv[ie1];
           int pv0 = pva;
@@ -630,12 +614,10 @@ basicAC_F0::name_and_type Op_trunc_mesh2d::Op::name_param[Op_trunc_mesh2d::Op::n
 
 // the labels of the boundary edges (flab) and the regions (freg) of the mesh M (= BuildMesh2(R)) are computed as the
 // trunc of the 2D mesh does (the expressions are evaluated at the middle of the edge / at the barycentre, on the
-// new mesh) and stored in R and in the mesh; mape / mapt are the changes of labels / regions: flab sees the label
-// changed by mape (the region is the old one), freg sees the old region (as change() of develop); without expression
-// the new labels / regions are those of mape / mapt
+// new mesh) and stored in R and in the mesh; mape / mapt are the changes of labels / regions seen by the expressions
 static bool SetLabelsByExpr(Stack stack, RawMesh2 &R, Mesh2 &Th, const map< int, int > &mape, const map< int, int > &mapt,
                             Expression flab, Expression freg) {
-  if (!flab && !freg && mape.empty( ) && mapt.empty( )) return false;
+  if (!flab && !freg) return false;
   MeshPoint *mp = MeshPointStack(stack), mps = *mp;
   R2 PtHat(1. / 3, 1. / 3.);
   for (int i = 0; i < Th.nt; i++) {
@@ -643,8 +625,7 @@ static bool SetLabelsByExpr(Stack stack, RawMesh2 &R, Mesh2 &Th, const map< int,
     if (freg) {
       mp->set(Th, Th[i](PtHat), PtHat, Th[i], lab);
       R.t[i].lab = Th.t(i).lab = GetAny< long >((*freg)(stack));
-    } else
-      R.t[i].lab = Th.t(i).lab = lab;
+    }
   }
   for (int i = 0; i < Th.nbe; i++) {
     int ke, k = Th.BoundaryElement(i, ke);
@@ -658,8 +639,7 @@ static bool SetLabelsByExpr(Stack stack, RawMesh2 &R, Mesh2 &Th, const map< int,
       R2 Pt(PA * sa + PB * sb);
       mp->set(Th, K(Pt), Pt, K, l1, R2(E.y, -E.x) / le, ke);
       R.b[i].lab = Th.borderelements[i].lab = GetAny< long >((*flab)(stack));
-    } else
-      R.b[i].lab = Th.borderelements[i].lab = l1;
+    }
   }
   *mp = mps;
   return true;
@@ -680,7 +660,6 @@ AnyType Op_trunc_mesh2d::Op::operator( )(Stack stack) const {
   KN< long > nrt(nargs[6] ? GetAny< KN_< long > >((*nargs[6])(stack)) : (KN_< long >)kempty);
   Expression flab = nargs[7];
   Expression freg = nargs[8];
-  if (nre.N( ) % 2 || nrt.N( ) % 2) ExecError("trunc: labels= and region= must have an even size (pairs old, new)");
   split = kkksplit;
   long ks = kkksplit * kkksplit;
   MeshPoint *mp = MeshPointStack(stack), mps = *mp;
@@ -720,7 +699,8 @@ AnyType Op_trunc_mesh2d::Op::operator( )(Stack stack) const {
   bool renumbered = renum && R.v.size( ) && RenumMesh2(R);
   Mesh2 *pmsh = BuildMesh2(R);
   if (!renumbered) SetFindBoxOfSplit(*pmsh, Th);    // after a renumbering the quadtree is on the new mesh
-  if ((flab || freg || nre.N( ) || nrt.N( )) && pmsh->nt) {
+  if ((flab || freg) && pmsh->nt) {
+    ffassert(nre.N( ) % 2 == 0 && nrt.N( ) % 2 == 0);
     map< int, int > mape, mapt;
     for (int i = 0; i < nre.N( ); i += 2) mape[nre[i]] = nre[i + 1];
     for (int i = 0; i < nrt.N( ); i += 2) mapt[nrt[i]] = nrt[i + 1];
@@ -741,7 +721,7 @@ class SetMesh2d_Op : public E_F0mps {
   Expression nargs[n_name_param];
   KN_< long > arg(int i, Stack stack, KN_< long > a) const { return nargs[i] ? GetAny< KN_< long > >((*nargs[i])(stack)) : a; }
   long arg(int i, Stack stack, long a) const { return nargs[i] ? GetAny< long >((*nargs[i])(stack)) : a; }
-  bool arg(int i, Stack stack, bool a) const { return nargs[i] ? GetAny< bool >((*nargs[i])(stack)) : a; }
+  bool arg(int i, Stack stack, bool a) const { return nargs[i] ? GetAny< long >((*nargs[i])(stack)) : a; }
 
   SetMesh2d_Op(const basicAC_F0 &args, Expression aa) : a(aa) {
     args.SetNameParam(n_name_param, name_param, nargs);
@@ -823,25 +803,17 @@ AnyType SetMesh2d_Op::operator( )(Stack stack) const {
   int nrmedge = 0;
   M.b.reserve(neb);
   for (int i = 0; i < neb; i++) {
-    int ke = -1, k = -1, intern = 0;    // an edge in no triangle (e.g. buildmeshborder): no triangle, not internal
-    if (Th.nt) {
-      k = Th.BoundaryElement(i, ke);
-      if (ke < 0) k = -1;    // a link -1 is decoded as triangle 0 and edge -1
-    }
-    if (k >= 0) {
-      int kke = ke, kk = Th.ElementAdj(k, kke);
-      intern = !((kk == k) || (kk < 0));
-    }
+    int ke, k = Th.BoundaryElement(i, ke);
+    int kke = ke, kk = Th.ElementAdj(k, kke);
+    int intern = !((kk == k) || (kk < 0));
+    const Triangle2 &K(Th[k]);
     int i1 = Th(Th.be(i)[0]), i2 = Th(Th.be(i)[1]);
     if (rV) {
       i1 = rv(i1);
       i2 = rv(i2);
     }
     int l1 = ChangeLab2(mape, Th.be(i).lab);
-    if (flab && k < 0)    // flabel is evaluated on the triangle of the edge (lenEdge, hTriangle, FE functions ...)
-      ExecError("change: flabel= needs the triangle of each boundary edge: a boundary edge is in no triangle (e.g. buildmeshborder, or an edge not glued to the triangles)");
     if (flab) {
-      const Triangle2 &K(Th[k]);
       R2 E = K.Edge(ke);
       double le = sqrt((E, E));
       double sa = 0.5, sb = 1 - sa;
@@ -888,7 +860,6 @@ static void BuildEmptyTriangles(RawMesh2 &M, bool removeoutside) {
   long *c = new long[2 * nbsmax];
   long *tri = new long[(4 * nbsmax + 2 * nbsd)];
   long *reft = new long[nbtmax];
-  for (long i = 0; i < nbtmax; ++i) reft[i] = 0;    // the region of the triangles when no subdomain is given (triangulate)
   double *cr = new double[(2 * nbsmax + 2)];
   double *h = new double[nbsmax];
   for (int i = 0, k = 0; i < nv; i++) {
@@ -904,11 +875,6 @@ static void BuildEmptyTriangles(RawMesh2 &M, bool removeoutside) {
   mshptg8_(cr, h, c, nu, &nbs, nbs, tri, arete, nba, (long *)sd, nbsd, reft, &nbt, .25, .75, &err);
   if (!err) {
     if (verbosity > 1) cout << " Nb Triangles = " << nbt << endl;
-    // the vertex numbers (from 1) returned by mshptg8_ are checked (collinear points can give a vertex 0)
-    for (int k = 0; k < 3 * nbt && !err; k++)
-      if (nu[k] < 1 || nu[k] > nv) err = -2;
-  }
-  if (!err) {
     M.t.resize(nbt);
     for (int i = 0, k = 0; i < nbt; i++, k += 3) {
       M.t[i].v[0] = nu[k] - 1;
@@ -1031,10 +997,6 @@ static Mesh2 *GluMesh2(list< Mesh2 const * > const &lth, long labtodel = -1, dou
     nebx += Th.nbe;
     for (int k = 0; k < Th.nt; k++)
       for (int e = 0; e < 3; e++) hmin = min(hmin, Th[k].lenEdge(e));
-    for (int e = 0; e < Th.nbe; e++) {    // also the boundary edges in no triangle (e.g. buildmeshborder)
-      double le = Th.be(e).mesure( );
-      if (le > 0) hmin = min(hmin, le);
-    }
     for (int i = 0; i < Th.nv; i++) {
       R2 P(Th(i));
       Pn = Minc(P, Pn);
@@ -1048,9 +1010,9 @@ static Mesh2 *GluMesh2(list< Mesh2 const * > const &lth, long labtodel = -1, dou
   if (eps >= 0.) hseuil = eps;
 
   Vertex2 *v = new Vertex2[nbvx];
-  Triangle2 *t = nbt ? new Triangle2[nbt] : nullptr;    // freed by the mesh if the size is positive
+  Triangle2 *t = new Triangle2[nbt];
   Triangle2 *tt = t;
-  BoundaryEdge2 *b = nebx ? new BoundaryEdge2[nebx] : nullptr;
+  BoundaryEdge2 *b = new BoundaryEdge2[nebx];
   BoundaryEdge2 *bb = b;
   GTree2 *quadtree = hseuil ? new GTree2(v, Pn, Px, 0) : 0;
   {
@@ -1096,7 +1058,6 @@ static Mesh2 *GluMesh2(list< Mesh2 const * > const &lth, long labtodel = -1, dou
           iv[0] = offset + Th(be[0]);
           iv[1] = offset + Th(be[1]);
           (*bb++).set(v, iv, be.lab);
-          neb++;
         }
       }
       ffassert(quadtree || (offset + Th.nv == nbv));
@@ -1109,9 +1070,11 @@ static Mesh2 *GluMesh2(list< Mesh2 const * > const &lth, long labtodel = -1, dou
     cout << "     Nb of glue point         " << nbvx - nbv;
     cout << "     Nb of glue Boundary edge " << nebx - neb;    // no end of line
   }
-  if (neb == 0) {    // all the edges removed (labtodel): the mesh frees only arrays of positive size
-    delete [] b;
-    b = nullptr;
+  if (nbt == 0) {    // no triangle: triangulated, as the old 2D kernel (Mesh(nv, 0, nbe, ...))
+    std::unique_ptr< Vertex2[] > pv(v);    // freed on every path (the triangulation can fail)
+    std::unique_ptr< Triangle2[] > pt(t);
+    std::unique_ptr< BoundaryEdge2[] > pb(b);
+    return BuildMesh2OfBoundary(nbv, neb, v, b);
   }
   return new Mesh2(nbv, nbt, neb, v, t, b);
 }
@@ -1159,7 +1122,7 @@ struct Op_GluMesh2dtab : public OneOperator {
     }
     AnyType operator( )(Stack stack) const {
       long labtodel = nargs[0] ? GetAny< long >((*nargs[0])(stack)) : LONG_MIN;
-      double eps = nargs[1] ? GetAny< double >((*nargs[1])(stack)) : -1.;
+      double eps = nargs[1] ? GetAny< long >((*nargs[1])(stack)) : -1.;    // read as a long, as develop
       list< Mesh2 const * > l;
       if (kind == 0) {
         KN< pmesh2 > *tab = GetAny< KN< pmesh2 > * >((*getmeshtab)(stack));
@@ -1247,7 +1210,7 @@ static Mesh2 *ReadMsh2(const string &filename) {
   if (verbosity) cout << "  -- Mesh::read On file \"" << filename << "\"" << endl;
   int nv, nt, neb;
   f >> nv >> nt >> neb;
-  if (!(f.good( ) && nt > 0 && nv > 0 && neb >= 0)) ExecError("mesh: the file is not a .msh mesh file (nv nt nbe ...)");
+  ffassert(f.good( ) && nt && nv);    // as the old 2D kernel
   RawMesh2 M;
   M.v.resize(nv);
   M.t.resize(nt);
@@ -1293,13 +1256,7 @@ pmesh2 *initMesh2d(pmesh2 *const &p, string *const &s) {
 // (bamg builds the boundary edges again from the triangles).
 pmesh2 ReadMesh2(string *const &s) {
   ::bamg::Triangles *bTh = new ::bamg::Triangles(s->c_str( ));
-  const Mesh2 *m = nullptr;
-  try {
-    m = bamg2mesh2(bTh, false);    // no renumbering
-  } catch (...) {    // e.g. a vertex in no triangle
-    delete bTh;
-    throw;
-  }
+  const Mesh2 *m = bamg2mesh2(bTh, false);    // no renumbering
   delete bTh;
   return m;
 }
@@ -1420,7 +1377,6 @@ double Chi2d(Stack stack, pmesh2 const &pTh) {
   bool outside;
   MeshPoint &mp = *MeshPointStack(stack);
   if (mp.d == 2 && mp.T2 && pTh == mp.Th2 && mp.meshuid == pTh->uid) return 1.;
-  if (pTh->nt == 0) return 0.;    // no triangle: no point in the mesh
   const Triangle2 *K = pTh->Find(mp.P.p2( ), PHat, outside);
   if (!outside)
     mp.set(*pTh, mp.P.p2( ), PHat, *K, K->lab);
@@ -1484,18 +1440,12 @@ class Projection2d_Op : public OneOperator {
   Projection2d_Op( ) : OneOperator(atype< R3 >( ), atype< pmesh2 >( )) {}
 };
 
-// SameMesh(Tha, Thb): for 2 different meshes of the same sizes,
-// the vertices and the triangles are compared
+// SameMesh(Tha, Thb): 2 different meshes of the same sizes are not compared (to do)
 bool SameMesh2d(pmesh2 const &pTh1, pmesh2 const &pTh2) {
   if (!pTh1 || !pTh2) return 0;
   if (pTh1 == pTh2) return 1;
   if (pTh1->nv != pTh2->nv || pTh1->nt != pTh2->nt) return 0;
-  const Mesh2 &Th1 = *pTh1, &Th2 = *pTh2;
-  for (int i = 0; i < Th1.nv; ++i)
-    if (Th1(i).x != Th2(i).x || Th1(i).y != Th2(i).y) return 0;
-  for (int k = 0; k < Th1.nt; ++k)
-    for (int j = 0; j < 3; ++j)
-      if (Th1(k, j) != Th2(k, j)) return 0;
+  ffassert(0);    // to do
   return 1;
 }
 
@@ -1626,7 +1576,6 @@ static inline void SetProducerTriangle(Triangle2 &K, Vertex2 *v, int i0, int i1,
 // square(nx, ny, [fx, fy], flags=, label=, region=, removeduplicate=)
 Mesh2 *Carre_(int nx, int ny, Expression fx, Expression fy, Stack stack, int flags, KN_< long > lab, long reg, bool rmdup) {
   if (verbosity > 99) cout << " region = " << reg << " labels " << lab << endl;
-  if (nx <= 0 || ny <= 0) ExecError("square(nx, ny): nx and ny must be positive");    // (develop: an error or a crash)
   const int unionjack = 1;
   int nx1 = nx + 1, ny1 = ny + 1;
   int nbv = (nx1) * (ny1);
@@ -1639,8 +1588,8 @@ Mesh2 *Carre_(int nx, int ny, Expression fx, Expression fy, Stack stack, int fla
   if (lab.N( ) >= 4) l4 = lab[3];
 
   Vertex2 *v = new Vertex2[nbv];
-  Triangle2 *t = nbt ? new Triangle2[nbt] : nullptr;    // freed by the mesh if the size is positive
-  BoundaryEdge2 *b = neb ? new BoundaryEdge2[neb] : nullptr;
+  Triangle2 *t = new Triangle2[nbt];
+  BoundaryEdge2 *b = new BoundaryEdge2[neb];
   Vertex2 *vv = v;
   for (int j = 0; j < ny1; j++)
     for (int i = 0; i < nx1; i++) {
@@ -1902,8 +1851,8 @@ const Mesh2 *BuildMeshArray2(long nv, long nt, long nbe, const KNM_< double > &x
   ffassert(nut.N( ) >= nt && nut.M( ) >= 4);
   ffassert(nube.N( ) >= nbe && nube.M( ) >= 3);
   Vertex2 *v = new Vertex2[nv];
-  Triangle2 *t = nt ? new Triangle2[nt] : nullptr;    // freed by the mesh if the size is positive
-  BoundaryEdge2 *b = nbe ? new BoundaryEdge2[nbe] : nullptr;
+  Triangle2 *t = new Triangle2[nt];
+  BoundaryEdge2 *b = new BoundaryEdge2[nbe];
   for (int i = 0; i < nv; ++i) {
     v[i].x = xyl(i, 0);
     v[i].y = xyl(i, 1);
@@ -1926,9 +1875,9 @@ const Mesh2 *BuildMeshArray2(long nv, long nt, long nbe, const KNM_< double > &x
   return pth;
 }
 
-// The mesh of buildmeshborder: the vertices and the edges of the geometry (one boundary edge by edge of the
-// geometry, from its first to its second vertex), without triangle (no triangulation: a straight line or an open
-// border is a valid result)
+// The mesh of buildmeshborder: the vertices of the
+// geometry and one boundary edge by edge of the geometry (given by twice its first vertex),
+// and the triangles made by the constructor of a mesh without triangle
 const Mesh2 *bamg2mesh2(const bamg::Geometry &Gh) {
   int nv = Gh.nbv;
   int neb = Gh.nbe;
@@ -1943,10 +1892,12 @@ const Mesh2 *bamg2mesh2(const bamg::Geometry &Gh) {
   }
   for (int ie = 0; ie < neb; ie++) {
     const bamg::GeometricalEdge &e = Gh(ie);
-    M.b[ie].v[0] = Gh.Number(e[0]);
-    M.b[ie].v[1] = Gh.Number(e[1]);
+    int i0 = Gh.Number(e[0]), i1 = Gh.Number(e[0]);
+    M.b[ie].v[0] = i0;
+    M.b[ie].v[1] = i1;
     M.b[ie].lab = e.ref;
   }
+  BuildEmptyTriangles(M, true);
   return BuildMesh2(M);
 }
 

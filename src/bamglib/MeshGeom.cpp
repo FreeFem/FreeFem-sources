@@ -61,10 +61,8 @@ namespace bamg {
     // generation of the integer coor
     // generation of the adjacence of the triangles
     if (cutoffradian >= 0) Gh.MaximalAngleOfCorner = cutoffradian;
-    // the edges: the sides of the triangles and the given edges (which can be the side of no triangle)
-    const Int4 nbedgesmax = nbt * 3 + nbe;
-    SetOfEdges4 *edge4 = new SetOfEdges4(nbedgesmax, nbv);
-    Int4 *st = new Int4[nbedgesmax];
+    SetOfEdges4 *edge4 = new SetOfEdges4(nbt * 3, nbv);
+    Int4 *st = new Int4[nbt * 3];
     Int4 i, k;
     int j;
     if (Gh.name) delete Gh.name;
@@ -75,14 +73,10 @@ namespace bamg {
       strcat(Gh.name, name);
     else
       strcat(Gh.name, " a mesh with no name");
-    for (i = 0; i < nbedgesmax; i++) st[i] = -1;
+    for (i = 0; i < nbt * 3; i++) st[i] = -1;
     Int4 kk = 0;
 
     Int4 nbeold = nbe;
-    // the number of each given edge after the construction of the edges below (-1: removed, a given edge in no
-    // triangle), for the periodic equivalences equiedges, given with the numbers of the given edges
-    Int4 *newofold = new Int4[nbeold];
-    for (i = 0; i < nbeold; i++) newofold[i] = i;
 
     int *orientedgeold = new int[nbe];    // save orientation ... Dec 2018 FH.
     for (i = 0; i < nbe; i++) {
@@ -129,14 +123,6 @@ namespace bamg {
     Int4 nbedges = edge4->nb( );    // the total number of edges
     delete edge4;
     edge4 = nullptr;
-    {    // the given edges which are the edge of no triangle are not kept: say it (they were dropped silently)
-      Int4 nalone = 0;
-      for (i = 0; i < nbeold; i++)
-        if (st[i] == -1) nalone++;
-      if (nalone && verbosity > 0)
-        cout << "  Warning: " << nalone << " given boundary edge(s) in no triangle, removed (e.g. readmesh of a .msh file)"
-             << endl;
-    }
 
     if (verbosity > 5) {
       if (name) cout << "    On Mesh " << name << endl;
@@ -210,13 +196,12 @@ namespace bamg {
           add = k++;
         }
 
-        if (i < nbeold) newofold[i] = add;
         if (add >= 0 && add < nbe) {
         
           edges[add].v[0] = &triangles[it][VerticesOfTriangularEdge[j][0]];
           edges[add].v[1] = &triangles[it][VerticesOfTriangularEdge[j][1]];
           edges[add].on = nullptr;
-          if (i < nbeold)    // in file edge (i, not add: add is shifted when a given edge in no triangle is removed)
+          if (add < nbeold)    // in file edge // Modif FH 06122055
           {
 //  Error in periodic adapt 2d !!!! FH, je ne comprend pas 10/10/24 !!!!!!!
            //   if(orientedgeold[add]<0) std::swap(edges[add].v[0],edges[add].v[1]);// add modif F.H. 30 sep. 24 !!!!!
@@ -396,32 +381,7 @@ namespace bamg {
 
     Real8 hmin = HUGE_VAL;
     int kreq = 0, kkreq = 0;
-    Int4 *oldofnew = new Int4[nbe];    // the given edge of each edge (-1: none)
-    for (i = 0; i < nbe; i++) oldofnew[i] = -1;
-    for (i = 0; i < nbeold; i++)
-      if (newofold[i] >= 0 && newofold[i] < nbe) oldofnew[newofold[i]] = i;
-    // the periodic link of each given edge with the numbers of now: equiedges gives the first given edge of its class,
-    // which can be removed; the first edge of the class still there then takes its place
-    Int4 *equilink = nullptr;    // 2 * (edge of now) + sens, -1: none
-    if (equiedges) {
-      equilink = new Int4[nbeold];
-      Int4 *rep = new Int4[nbeold];    // the edge in place of a removed first edge of a class (-1: not yet)
-      for (i = 0; i < nbeold; i++) rep[i] = equilink[i] = -1;
-      for (i = 0; i < nbeold; i++) {
-        if (equiedges[i] < 0 || newofold[i] < 0 || newofold[i] >= nbe) continue;
-        Int4 c = equiedges[i] / 2, sens = equiedges[i] % 2;
-        if (c < 0 || c >= nbeold || c == i) continue;
-        if (newofold[c] >= 0 && newofold[c] < nbe)
-          equilink[i] = 2 * newofold[c] + sens;
-        else if (rep[c] < 0)
-          rep[c] = i;    // the first of its class now
-        else
-          equilink[i] = 2 * newofold[rep[c]] + (sens + equiedges[rep[c]] % 2) % 2;
-      }
-      delete[] rep;
-    }
     for (i = 0; i < nbe; i++) {
-      const Int4 io = oldofnew[i];
       Int4 i0 = Number(edges[i][0]);
       Int4 i1 = Number(edges[i][1]);
       Int4 j0 = colorV[i0];
@@ -435,10 +395,10 @@ namespace bamg {
       bool requis = edges[i].on;
       if (requis) kreq++;
       edges[i].on = Gh.edges + i;
-      if (equilink && io >= 0 && io < nbeold && equilink[io] >= 0) {    // io: the given edge of the edge i
-        int j = equilink[io] / 2;
-        int sens = equilink[io] % 2;
-        if (i != j) {
+      if (equiedges && i < nbeold) {
+        int j = equiedges[i] / 2;
+        int sens = equiedges[i] % 2;
+        if (i != j && equiedges[i] >= 0) {
           if (verbosity > 9)
             cout << " Edges Equi " << i << " <=> " << j << " sens = " << sens << endl;
           if (sens == 0)
@@ -472,9 +432,6 @@ namespace bamg {
 
       assert(k == i);
     }
-    delete[] oldofnew;
-    delete[] newofold;
-    delete[] equilink;
     if (verbosity > 6) {
       int nbr = 0;
       for (i = 0; i < Gh.nbv; i++)

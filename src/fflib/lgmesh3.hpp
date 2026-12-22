@@ -184,7 +184,6 @@ class GlgBoundaryElement { public:
     long nuBoundaryElement() const {Check() ;int ee;  (*pTh).BoundaryElement((*pTh)(k),ee);return ee;}
     Rd NBoundaryElement() const {Check() ;int ee;
         int kk=(*pTh).BoundaryElement((*pTh)(k),ee);
-        if (ee < 0) ExecError("N of a boundary element: it is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
         return (*pTh)[kk].n(ee);}
 
 };

@@ -203,11 +203,4 @@ void InitMeshPoint(void * p)
     mps->unset();
 }
 
-// copy of the current point of the stack into buf (SizeOfSavedMeshPoint bytes) and back: try saves it, and restores it
-// when it catches an error (an error thrown in the middle of an integral or an assembly leaves the point of the last
-// quadrature point or boundary element)
-static_assert(sizeof(EF23::MeshPoint) <= SizeOfSavedMeshPoint, "SizeOfSavedMeshPoint too small");
-void SaveMeshPoint(void *buf, const void *p) { new (buf) EF23::MeshPoint(*static_cast<const EF23::MeshPoint *>(p)); }
-void RestoreMeshPoint(void *p, const void *buf) { *static_cast<EF23::MeshPoint *>(p) = *static_cast<const EF23::MeshPoint *>(buf); }
-
 string *def_solver=0,*def_solver_sym=0, *def_solver_sym_dp=0;

@@ -310,44 +310,9 @@ namespace Fem2D {
         }
       }
 
-      // second derivatives: lambda and phi are affine
-      if (whatd & Fop_dxx) {
-        for (int df = 0; df < 8; ++df) {
-          R2 fd(0., 0.);
-
-          for (int k = 0; k < 3; ++k) {
-            fd += cI[df][k] * (2 * DL[lI[df][k]].x) * Dphix;
-          }
-
-          val(df, 0, op_dxx) = fd.x;
-          val(df, 1, op_dxx) = fd.y;
-        }
-      }
-
-      if (whatd & Fop_dyy) {
-        for (int df = 0; df < 8; ++df) {
-          R2 fd(0., 0.);
-
-          for (int k = 0; k < 3; ++k) {
-            fd += cI[df][k] * (2 * DL[lI[df][k]].y) * Dphiy;
-          }
-
-          val(df, 0, op_dyy) = fd.x;
-          val(df, 1, op_dyy) = fd.y;
-        }
-      }
-
-      if (whatd & Fop_dxy) {
-        for (int df = 0; df < 8; ++df) {
-          R2 fd(0., 0.);
-
-          for (int k = 0; k < 3; ++k) {
-            fd += cI[df][k] * (DL[lI[df][k]].x * Dphiy + DL[lI[df][k]].y * Dphix);
-          }
-
-          val(df, 0, op_dxy) = fd.x;
-          val(df, 1, op_dxy) = fd.y;
-        }
+      if (whatd & Fop_D2) {
+        cout << " to do FH RT1 dxx, dyy dxy " << endl;
+        ffassert(0);
       }
     }
   }
@@ -358,7 +323,6 @@ namespace Fem2D {
   static AddNewFE Reg_RT1Ortho("RT1Ortho", &RT1Ortho_Mesh2);    // the name RT1Ortho and its 2D element
 
   // RT2 and RT2Ortho on a 2D mesh (triangles)
-  // The second derivatives are computed.
   // quadrature formulas, built before the GTypeOfFE base class
   struct InitRT2Mesh2 {
     const QuadratureFormular1d QFE;            // on an edge: 3 Gauss points
@@ -486,142 +450,10 @@ namespace Fem2D {
       ffassert(k == ocoef + this->NbcoefforInterpolation);
     }
 
-    void FBjet(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
-               RNMK_ &val) const;    // the jets, for the other derivatives
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const;
   };
 
   int TypeOfFE_RT2_Mesh2::dfon[] = {0, 3, 6, 0};    // dof per vertex, edge, triangle, -
-
-  void TypeOfFE_RT2_Mesh2::FBjet(const What_d whatd, const Mesh &, const Element &K, const RdHat &Phat,
-                              RNMK_ &val) const {
-    R2 X = K(Phat);
-    R2 Q[] = {R2(K[0]), R2(K[1]), R2(K[2])};
-    R l0 = 1 - Phat.x - Phat.y, l1 = Phat.x, l2 = Phat.y;
-    R L[3] = {l0, l1, l2};
-    R eo[] = {(R)K.EdgeOrientation(0), (R)K.EdgeOrientation(1), (R)K.EdgeOrientation(2)};
-
-    assert(val.N( ) >= 15);
-    assert(val.M( ) == 2);
-
-    // (val is set by FB)
-    int p[15] = {0, 1, 2, 5, 4, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14};    // permutation for the orientation
-    static const double cf[][6] = {{0, -5.5, 0, -2.5, -0.5, -1.5} /* 0 */,
-                                   {-1.25, -1.25, 0.25, -1, 0.25, -1} /* 1 */,
-                                   {-5.5, 0, -0.5, -1.5, 0, -2.5} /* 2 */,
-                                   {0, -2.5, 0, -5.5, -1.5, -0.5} /* 3 */,
-                                   {0.25, -1, -1.25, -1.25, -1, 0.25} /* 4 */,
-                                   {-0.5, -1.5, -5.5, 0, -2.5, 0} /* 5 */,
-                                   {-2.5, 0, -1.5, -0.5, 0, -5.5} /* 6 */,
-                                   {-1, 0.25, -1, 0.25, -1.25, -1.25} /* 7 */,
-                                   {-1.5, -0.5, -2.5, 0, -5.5, 0} /* 8 */,
-                                   {30, 90, -30, 180, 30, 60} /* 9 */,
-                                   {90, 30, 30, 60, -30, 180} /* 10 */,
-                                   {30, -180, -30, -90, -60, -30} /* 11 */,
-                                   {60, -120, 60, -60, 120, -60} /* 12 */,
-                                   {-120, 60, 120, -60, 60, -60} /* 13 */,
-                                   {-180, 30, -60, -30, -30, -90} /* 14 */};
-    static const int Bii[][3] = {{0, 0, 0} /* 0 */,  {0, 1, 1} /* 1 */,  {0, 2, 2} /* 2 */,  {0, 1, 2} /* 3 */,
-                                 {0, 2, 0} /* 4 */,  {0, 0, 1} /* 5 */,  {1, 0, 0} /* 6 */,  {1, 1, 1} /* 7 */,
-                                 {1, 2, 2} /* 8 */,  {1, 1, 2} /* 9 */,  {1, 2, 0} /* 10 */, {1, 0, 1} /* 11 */,
-                                 {2, 0, 0} /* 12 */, {2, 1, 1} /* 13 */, {2, 2, 2} /* 14 */, {2, 1, 2} /* 15 */,
-                                 {2, 2, 0} /* 16 */, {2, 0, 1} /* 17 */};
-    static const int fe[] = {1, 3, 2, 6, 10, 8, 12, 17, 13};
-    static const int k6[] = {4, 5, 9, 11, 15, 16};
-    R CKK = K.mesure( ) * 2;
-    R2 phi[3] = {X - Q[0], X - Q[1], X - Q[2]};    // phi * area *2
-    if (Ortho) {
-      phi[0] = phi[0].perp( );
-      phi[1] = phi[1].perp( );
-      phi[2] = phi[2].perp( );
-    }
-
-    if (eo[0] < 0) {
-      swap(p[0], p[2]);
-    }
-
-    if (eo[1] < 0) {
-      swap(p[3], p[5]);
-    }
-
-    if (eo[2] < 0) {
-      swap(p[6], p[8]);
-    }
-
-    double sg[15] = {eo[0], eo[0], eo[0], eo[1], eo[1], eo[1], eo[2], eo[2], eo[2], 1., 1., 1., 1., 1., 1.};
-
-    // the monomial functions Pm_l = phi_i lambda_j lambda_k / (2|K|), or one of their derivatives
-    static const int nop = 6;
-    static const int ops[nop] = {op_id, op_dx, op_dy, op_dxx, op_dxy, op_dyy};
-    static const What_d fops[nop] = {Fop_id, Fop_dx, Fop_dy, Fop_dxx, Fop_dxy, Fop_dyy};
-    R2 DL[3] = {K.H(0), K.H(1), K.H(2)};
-    R2 Dphi1(1, 0);    // gradient of phi.x
-    R2 Dphi2(0, 1);    // gradient of phi.y
-    if (Ortho) {       // x,y -> (-y,x)
-      Dphi1 = R2(0, -1);
-      Dphi2 = R2(1, 0);
-    }
-
-    for (int io = 0; io < nop; ++io) {
-      if (!(whatd & fops[io])) continue;
-      R2 Pm[18];
-
-      for (int l = 0; l < 18; ++l) {
-        int i = Bii[l][0];
-        int j = Bii[l][1];
-        int k = Bii[l][2];
-        R Ljk = L[j] * L[k];
-        R2 DLjk = L[j] * DL[k] + DL[j] * L[k];    // gradient of lambda_j lambda_k
-        R f1, f2;                                  // the 2 components
-        switch (io) {
-          case 0:
-            f1 = phi[i].x * Ljk;
-            f2 = phi[i].y * Ljk;
-            break;
-          case 1:
-            f1 = Dphi1.x * Ljk + phi[i].x * DLjk.x;
-            f2 = Dphi2.x * Ljk + phi[i].y * DLjk.x;
-            break;
-          case 2:
-            f1 = Dphi1.y * Ljk + phi[i].x * DLjk.y;
-            f2 = Dphi2.y * Ljk + phi[i].y * DLjk.y;
-            break;
-          case 3: {
-            R dd = 2 * DL[j].x * DL[k].x;
-            f1 = 2 * Dphi1.x * DLjk.x + phi[i].x * dd;
-            f2 = 2 * Dphi2.x * DLjk.x + phi[i].y * dd;
-          } break;
-          case 4: {
-            R dd = DL[j].x * DL[k].y + DL[j].y * DL[k].x;
-            f1 = Dphi1.x * DLjk.y + Dphi1.y * DLjk.x + phi[i].x * dd;
-            f2 = Dphi2.x * DLjk.y + Dphi2.y * DLjk.x + phi[i].y * dd;
-          } break;
-          default: {
-            R dd = 2 * DL[j].y * DL[k].y;
-            f1 = 2 * Dphi1.y * DLjk.y + phi[i].x * dd;
-            f2 = 2 * Dphi2.y * DLjk.y + phi[i].y * dd;
-          } break;
-        }
-        Pm[l] = R2(f1, f2) / CKK;
-      }
-
-      for (int pdf = 0; pdf < 15; ++pdf) {
-        int df = p[pdf];
-        R2 fd(0., 0.);
-        if (df < 9) {
-          fd = Pm[fe[df]];    // edge function ..
-        }
-
-        for (int k = 0; k < 6; ++k) {
-          fd += cf[df][k] * Pm[k6[k]];
-        }
-
-        fd *= sg[df];
-        val(pdf, 0, ops[io]) = fd.x;
-        val(pdf, 1, ops[io]) = fd.y;
-      }
-    }
-  }
 
   void TypeOfFE_RT2_Mesh2::FB(const What_d whatdn, const Mesh &Th, const Element &K, const RdHat &Phat,
                               RNMK_ &val) const {
@@ -775,7 +607,8 @@ namespace Fem2D {
       }
 
       if (whatd[op_dxx] || whatd[op_dyy] || whatd[op_dxy]) {
-        FBjet(whatdn & Fop_D2, Th, K, Phat, val);    // second derivatives
+        cout << " to do FH RT2 dxx, dyy dxy " << endl;
+        ffassert(0);
       }
     }
     }
@@ -925,7 +758,6 @@ namespace Fem2D {
   static AddNewFE Reg_BDM1Ortho("BDM1Ortho", &BDM1Ortho_Mesh2);    // the name BDM1Ortho and its 2D element
 
   // BDM2 and BDM2Ortho on a 2D mesh (triangles)
-  // The second derivatives are computed.
   class TypeOfFE_BDM2_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
     typedef Mesh2 Mesh;
@@ -1025,111 +857,10 @@ namespace Fem2D {
       ffassert(k == ocoef + this->NbcoefforInterpolation);
     }
 
-    void FBjet(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
-               RNMK_ &val) const;    // the jets, for the other derivatives
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat, RNMK_ &val) const;
   };
 
   int TypeOfFE_BDM2_Mesh2::dfon[] = {0, 3, 3, 0};    // dof per vertex, edge, triangle, -
-
-  void TypeOfFE_BDM2_Mesh2::FBjet(const What_d whatd, const Mesh &, const Element &K, const RdHat &PHat,
-                               RNMK_ &val) const {
-    R2 Q[] = {R2(K[0]), R2(K[1]), R2(K[2])};
-    R det = K.mesure( ) * 2;
-
-    R2 AB(Q[0], Q[1]), AC(Q[0], Q[2]), Piola[2] = {R2(AB.x, AC.x) / det, R2(AB.y, AC.y) / det};
-    R l0 = 1 - PHat.x - PHat.y, l1 = PHat.x, l2 = PHat.y;
-    R2 Dl[3] = {K.H(0), K.H(1), K.H(2)};
-    // the 6 scalar functions: lambda_0, lambda_1, lambda_2, lambda_1 lambda_2, lambda_2 lambda_0, lambda_0 lambda_1
-    static const int qa[3] = {1, 2, 0}, qb[3] = {2, 0, 1};
-    R l[3] = {l0, l1, l2};
-
-    static const double C1[12][12] = {{0, 0, 9, 0, 0, 3, -18, -12, 0, 0, -18, 0},
-                                      {0, 0, -30, 0, 0, -30, 90, 90, 0, 30, 30, 0},
-                                      {0, 0, 3, 0, 0, 9, -12, -18, 0, -18, 0, 0},
-
-                                      {9, 0, 0, 0, 3, -3, 0, 0, -30, 12, -18, 0},
-                                      {-30, 0, 0, 0, -30, 30, 30, -30, 180, -90, 30, 0},
-                                      {3, 0, 0, 0, 9, -9, -18, 18, -30, 18, 0, 0},
-
-                                      {0, -9, 3, -3, 0, 0, 0, 0, 0, 18, -12, 30},
-                                      {0, 30, -30, 30, 0, 0, 30, -30, 0, -30, 90, -180},
-                                      {0, -3, 9, -9, 0, 0, -18, 18, 0, 0, -18, 30},
-
-                                      {0, 0, 0, 0, 0, 0, -36, 36, 0, -12, 12, 0},
-                                      {0, 0, 0, 0, 0, 0, -12, 12, 0, -36, 12, 0},
-                                      {0, 0, 0, 0, 0, 0, -12, 12, 0, -12, 36, 0}};
-
-    assert(val.N( ) >= 12);
-    assert(val.M( ) == 2);
-
-    // (val is set by FB)
-    int p[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
-    // sign of the dof (the edge 1 of the reference triangle has the orientation -1)
-    double oe[4] = {(R)K.EdgeOrientation(0), -(R)K.EdgeOrientation(1), (R)K.EdgeOrientation(2), 1.};
-    if (oe[0] < 0) swap(p[0], p[2]);
-    if (oe[1] < 0) swap(p[3], p[5]);
-    if (oe[2] < 0) swap(p[6], p[8]);
-
-    static const int nop = 6;
-    static const int ops[nop] = {op_id, op_dx, op_dy, op_dxx, op_dxy, op_dyy};
-    static const What_d fops[nop] = {Fop_id, Fop_dx, Fop_dy, Fop_dxx, Fop_dxy, Fop_dyy};
-
-    for (int io = 0; io < nop; ++io) {
-      if (!(whatd & fops[io])) continue;
-      R W[6];    // the 6 scalar functions, or one of their derivatives
-
-      for (int i = 0; i < 3; ++i) {
-        int a = qa[i], b = qb[i];
-        switch (io) {
-          case 0:
-            W[i] = l[i];
-            W[3 + i] = l[a] * l[b];
-            break;
-          case 1:
-            W[i] = Dl[i].x;
-            W[3 + i] = Dl[a].x * l[b] + l[a] * Dl[b].x;
-            break;
-          case 2:
-            W[i] = Dl[i].y;
-            W[3 + i] = Dl[a].y * l[b] + l[a] * Dl[b].y;
-            break;
-          case 3:
-            W[i] = 0;
-            W[3 + i] = 2 * Dl[a].x * Dl[b].x;
-            break;
-          case 4:
-            W[i] = 0;
-            W[3 + i] = Dl[a].x * Dl[b].y + Dl[a].y * Dl[b].x;
-            break;
-          default:
-            W[i] = 0;
-            W[3 + i] = 2 * Dl[a].y * Dl[b].y;
-            break;
-        }
-      }
-
-      R2 fb[12];
-
-      for (int df = 0; df < 12; ++df) {
-        R2 f;
-
-        for (int i = 0; i < 6; ++i) {
-          R2 fC(C1[df][2 * i], C1[df][2 * i + 1]);
-          f += W[i] * fC;
-        }
-
-        f *= oe[df / 3];                              // sign of the dof
-        fb[df] = R2((Piola[0], f), (Piola[1], f));    // Piola transform
-        if (Ortho) fb[df] = fb[df].perp( );
-      }
-
-      for (int df = 0; df < 12; ++df) {
-        val(df, 0, ops[io]) = fb[p[df]].x;
-        val(df, 1, ops[io]) = fb[p[df]].y;
-      }
-    }
-  }
 
   void TypeOfFE_BDM2_Mesh2::FB(const What_d whatdn, const Mesh &Th, const Element &K, const RdHat &PHat,
                                RNMK_ &val) const {
@@ -1243,7 +974,7 @@ namespace Fem2D {
     }
     if ( whatd[op_dxx] || whatd[op_dyy] || whatd[op_dxy]) {
           R2 fbxx[12],fbyy[12],fbxy[12];// Dx, Dy of f
-          { FBjet(whatdn & Fop_D2, Th, K, PHat, val); return; }    // second derivatives
+          ffassert(0); // To Do
           if (whatd[op_dyy]) {
               for( int df =0; df <12; ++df)
               {

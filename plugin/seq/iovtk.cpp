@@ -1775,10 +1775,8 @@ Mesh2 *VTK_Load(const string &filename, bool bigEndian, KN<KN<double> >* pfields
               err++;
               break;
             }
-            // bug B38 (the bytes of the NEXT value were swapped: wrong values and a write after the end of the
-            // array): the value just read is swapped
             if (!bigEndian)
-              FreeFEM::SwapBytes((char *)(pv - 1), sizeof(double), 1);
+              FreeFEM::SwapBytes((char *)pv, sizeof(double), 1);
           }
         }
         else {

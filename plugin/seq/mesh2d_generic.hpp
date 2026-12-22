@@ -54,7 +54,7 @@ struct Mesh2dTools {
   // no triangle: the Delaunay triangulation of the vertices inside the boundary, or of their convex hull without
   // boundary edge (as buildmesh(nv, 0, nbe, ...))
   static Fem2D::Mesh2 *build(int nv, int nt, int nbe, V *v, T *t, B *b) {
-    if (nt == 0 && nv >= 3) {
+    if (nt == 0) {    // as the old 2D kernel (Mesh(nv, 0, nbe, ...) triangulates)
       // the arrays are freed on every path (the triangulation can fail with a script error)
       std::unique_ptr< V[] > pv(v);
       std::unique_ptr< T[] > pt(t);

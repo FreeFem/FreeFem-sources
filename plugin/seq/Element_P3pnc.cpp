@@ -38,7 +38,6 @@
  */
 #include "ff++.hpp"
 #include "AddNewFE.h"
-#include "Mesh2_jet.hpp"    // Jet2: second derivatives
 
 // Attention probleme de numerotation des inconnues
 // -------------------------------------------------
@@ -55,7 +54,6 @@ namespace Fem2D {
   //     where lambda^e_0, lambda^e_1 are the barycentric coordinates on the oriented edge,
   //   3 dof on the triangle: int_K lambda_0 v , int_K lambda_1 v , int_K lambda_2 v   (reference area 1).
   // Polynomial space: P3 + span( bk lambda_0 , bk lambda_1 ),  bk = (l0-l1)(l1-l2)(l2-l0).
-  // The second derivatives are implemented.
   class TypeOfFE_P3pnc_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
     typedef Mesh2 Mesh;
@@ -66,8 +64,6 @@ namespace Fem2D {
     static const GQuadratureFormular< R2 > &QFK;
 
     TypeOfFE_P3pnc_Mesh2( );
-    void FBjet(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
-               RNMK_ &val) const;    // the jets: only for the second derivatives
     void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
             RNMK_ &val) const;
     void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
@@ -135,44 +131,6 @@ namespace Fem2D {
       M.coef[k++] = b2 * w;
     }
     ffassert(k == ocoef + this->NbcoefforInterpolation);
-  }
-
-  void TypeOfFE_P3pnc_Mesh2::FBjet(const What_d whatd, const Mesh &, const Element &K,
-                                const RdHat &PHat, RNMK_ &val) const {
-    static const double C1[12][12] = {
-      {-1.2, -1.2, 1.2, 1.2, 6., -15.6, 6., 1.2, -15.6, -9.6, 4.8, 4.8},
-      {6., 1.2, -15.6, -1.2, -1.2, 1.2, 1.2, 6., -15.6, 4.8, -9.6, 4.8},
-      {1.2, 6., -15.6, 6., 1.2, -15.6, -1.2, -1.2, 1.2, 4.8, 4.8, -9.6},
-      {-8.4, -73.2, 298.8, 73.2, 10.8, -306., -46.8, 20.4, 97.2, 189.6, -192., 2.4},
-      {10.8, 75.6, -205.2, -63.6, -46.8, 349.2, 10.8, -10.8, -54., 21.6, 86.4, -108.},
-      {10.8, 73.2, -306., -73.2, -8.4, 298.8, 20.4, -46.8, 97.2, -192., 189.6, 2.4},
-      {-46.8, -63.6, 349.2, 75.6, 10.8, -205.2, -10.8, 10.8, -54., 86.4, 21.6, -108.},
-      {-10.8, -73.2, 198., 37.2, 20.4, -154.8, -8.4, 10.8, 46.8, -24., -81.6, 105.6},
-      {20.4, 37.2, -154.8, -73.2, -10.8, 198., 10.8, -8.4, 46.8, -81.6, -24., 105.6},
-      {12., 12., -180., 12., 12., -180., 12., 12., -180., 60., 60., 60.},
-      {0., -84., 252., 84., 84., -504., -84., 0., 252., 84., -168., 84.},
-      {-84., -84., 504., 84., 0., -252., -0., 84., -252., 168., -84., -84.}};
-    assert(val.N( ) >= 12);
-    assert(val.M( ) == 1);
-    // (val is set by FB)
-
-    Jet2 l[3];
-    BaryJets(K, PHat, l);
-    const Jet2 &l0 = l[0], &l1 = l[1], &l2 = l[2];
-    Jet2 bk = (l0 - l1) * (l1 - l2) * (l2 - l0);
-    Jet2 mo[] = {l0 * l0 * l0, l1 * l1 * l1, l2 * l2 * l2, l0 * l0 * l1, l0 * l0 * l2, l1 * l1 * l0,
-                 l1 * l1 * l2, l2 * l2 * l0, l2 * l2 * l1, l0 * l1 * l2, bk * l0,      bk * l1};    // 12 monomials
-
-    int p[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};    // dof 2, 5, 8 do not depend on the edge orientation
-    if (K.EdgeOrientation(0) < 0) swap(p[0], p[1]);
-    if (K.EdgeOrientation(1) < 0) swap(p[3], p[4]);
-    if (K.EdgeOrientation(2) < 0) swap(p[6], p[7]);
-
-    for (int i = 0; i < 12; ++i) {
-      Jet2 f;
-      for (int j = 0; j < 12; ++j) f += C1[j][i] * mo[j];
-      PutJet(whatd, val, p[i], 0, f);
-    }
   }
 
   void TypeOfFE_P3pnc_Mesh2::FB(const What_d whatd, const Mesh &Th, const Element &K,
@@ -311,7 +269,6 @@ namespace Fem2D {
         }
       }
     }
-      if (whatd & Fop_D2) FBjet(whatd & Fop_D2, Th, K, PHat, val);    // second derivatives
   }
 
 }    // namespace Fem2D

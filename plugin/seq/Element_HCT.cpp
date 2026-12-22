@@ -77,7 +77,6 @@ namespace Fem2D {
   // It is declared with 3 components (u, u_x, u_y) so that the interpolation can use the
   // gradient:  Vh [u, ux, uy] = [f, dx f, dy f];  the components 1 and 2 of the basis functions are the
   // derivatives of the component 0.
-  // The second derivatives of the components 1 and 2 (third derivatives of u) are computed.
   class TypeOfFE_HCT_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
     typedef Mesh2 Mesh;
@@ -132,33 +131,6 @@ namespace Fem2D {
       N *= K.EdgeOrientation(i) / N.norme( );
       M.coef[k++] = N.x;
       M.coef[k++] = N.y;
-    }
-  }
-
-  // second derivatives of the components 1 and 2 of HCT (d/dx and d/dy of the component 0): the third derivatives
-  // xxx, xxy, xyy, yyy of the function, constant on the sub-triangle, from the ones of the 10 monomials of
-  // degree 3 in (l_i0, l_i1, l_i2) of gradients G0, G1, G2; AA: the matrix of FB. A function of its own: FB is
-  // called for each evaluation of a basis function, mostly without second derivatives.
-  static void HCT_D2comp12(const What_d whatd, const double AA[12][10], const R2 &G0, const R2 &G1, const R2 &G2,
-                           RNMK_ &val) {
-    static const int mono[10][3] = {{0, 0, 0}, {1, 1, 1}, {2, 2, 2}, {0, 0, 2}, {0, 0, 1},
-                                    {1, 1, 0}, {1, 1, 2}, {2, 2, 1}, {2, 2, 0}, {0, 1, 2}};
-    const R2 G[3] = {G0, G1, G2};
-    double l3[10][4];
-    for (int j = 0; j < 10; ++j) {
-      const R2 &a = G[mono[j][0]], &b = G[mono[j][1]], &c = G[mono[j][2]];
-      l3[j][0] = 6. * a.x * b.x * c.x;
-      l3[j][1] = 2. * (a.x * b.x * c.y + a.x * b.y * c.x + a.y * b.x * c.x);
-      l3[j][2] = 2. * (a.x * b.y * c.y + a.y * b.x * c.y + a.y * b.y * c.x);
-      l3[j][3] = 6. * a.y * b.y * c.y;
-    }
-    for (int i = 0; i < 12; ++i) {
-      double f3[4] = {0., 0., 0., 0.};
-      for (int j = 0; j < 10; ++j)
-        for (int m = 0; m < 4; ++m) f3[m] += AA[i][j] * l3[j][m];
-      if (whatd & Fop_dxx) { val(i, 1, op_dxx) = f3[0]; val(i, 2, op_dxx) = f3[1]; }
-      if (whatd & Fop_dxy) { val(i, 1, op_dxy) = f3[1]; val(i, 2, op_dxy) = f3[2]; }
-      if (whatd & Fop_dyy) { val(i, 1, op_dyy) = f3[2]; val(i, 2, op_dyy) = f3[3]; }
     }
   }
 
@@ -275,9 +247,6 @@ namespace Fem2D {
       }
     }
 
-    // second derivatives of the components 1 and 2 (the ones of the component 0 are written below)
-    if (whatdn & Fop_D2) HCT_D2comp12(whatdn, AA, Dl[i0], Dl[i1], Dl[i2], val);
-
     if (whatd[op_id] || whatd[op_dx] || whatd[op_dy]) {
 
       double ll[10] = LL10(P3);
@@ -353,9 +322,21 @@ namespace Fem2D {
       }
     }
 
-    // (the second derivatives of the components 1 and 2 are written above, after AA)
+    if (Nop > op_dxx) {
+      val('.', 1, op_dxx) = NAN;
+      val('.', 2, op_dxx) = NAN;
     }
 
+    if (Nop > op_dyy) {
+      val('.', 1, op_dyy) = NAN;
+      val('.', 2, op_dyy) = NAN;
+    }
+
+    if (Nop > op_dxy) {
+      val('.', 1, op_dxy) = NAN;
+      val('.', 2, op_dxy) = NAN;
+    }
+  }
 
   // a static variable to add the finite element to freefem++
   static TypeOfFE_HCT_Mesh2 HCT_Mesh2;

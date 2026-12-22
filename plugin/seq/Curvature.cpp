@@ -182,15 +182,10 @@ KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &
     const Mesh2::BorderElement &e = Th.be(ee);
     if (mlab.find(e.lab) != mlab.end( )) {
       int ie, i = Th.BoundaryElement(ee, ie);
-      // the edge oriented by its triangle, or by itself if it is in no triangle (ie < 0, e.g. buildmeshborder)
-      int iv[] = {Th(e[0]), Th(e[1])};
-      if (ie >= 0) {
-        const Mesh2::Element &K(Th[i]);
-        iv[0] = Th(K[VerticesOfTriangularEdge[ie][0]]);
-        iv[1] = Th(K[VerticesOfTriangularEdge[ie][1]]);
-      }
-      R2 E(Th(iv[0]), Th(iv[1]));
+      const Mesh2::Element &K(Th[i]);
+      R2 E = K.Edge(ie);
       double lE = E.norme( );
+      int iv[] = {Th(K[VerticesOfTriangularEdge[ie][0]]), Th(K[VerticesOfTriangularEdge[ie][1]])};
 
       for (int j = 0; j < 2; ++j) {
         int k = iv[j];
@@ -208,6 +203,8 @@ KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &
       }
     }
   }
+
+  double epsTh = sqrt(Th.mes / Th.nt) * 1e-6;    // bofbof
 
   for (int i = 0; i < Th.nv; ++i) {
     if (cn[i] == 3) {
@@ -229,21 +226,14 @@ KN< double > *courbure(Stack stack, Mesh2 const *const &pTh, KN< long > *const &
       } else {
         c[i] /= (le[i] / 2.);
       }
-    } else if ((cn[i] > 0) && axi && (abs(Th(i).x) < le[i] * 1e-6)) {
-      // on the axis: the tolerance from the selected edges at the vertex (not from the whole mesh, which can have parts
-      // not selected)
+    } else if ((cn[i] > 0) && (abs(Th(i).x) < epsTh && axi)) {
       double ci = c[i];
       if (cn[i] == 2) {
         ci = pi + ci;
       }
-      if (ci > pi) {    // in ]-pi, pi], as at the other vertices (atan2 jumps by 2 pi at the angle pi)
-        ci -= twopi;
-      } else if (ci <= -pi) {
-        ci += twopi;
-      }
 
       ci *= 2;
-      double rm = le[i] * sqrt(max(0., 1 - nr[i] * nr[i])) / 2;    // nr can exceed 1 when the selected edges at the vertex are not oriented as one curve
+      double rm = le[i] * sqrt(1 - nr[i] * nr[i]) / 2;
       if (verbosity > 999) {
         cout << Th(i).y << " R1 " << ci / le[i] << " ci " << ci << " le " << le[i] << " cn "
              << cn[i] << " " << c[i] << " " << nr[i] << " " << asin(nr[i]) << endl;
@@ -360,13 +350,9 @@ double ExtractBorder(Stack stack, Mesh2 const *const &pTh, KN_< long > const &la
     const Mesh2::BorderElement &e = Th.be(ee);
     if (mlab.find(e.lab) != mlab.end( )) {
       int ie, i = Th.BoundaryElement(ee, ie);
-      // the edge oriented by its triangle, or by itself if it is in no triangle (ie < 0, e.g. buildmeshborder)
-      int iv[] = {Th(e[0]), Th(e[1])};
-      if (ie >= 0) {
-        const Mesh2::Element &K(Th[i]);
-        iv[0] = Th(K[VerticesOfTriangularEdge[ie][0]]);
-        iv[1] = Th(K[VerticesOfTriangularEdge[ie][1]]);
-      }
+      const Mesh2::Element &K(Th[i]);
+      R2 E = K.Edge(ie);
+      int iv[] = {Th(K[VerticesOfTriangularEdge[ie][0]]), Th(K[VerticesOfTriangularEdge[ie][1]])};
       nx[iv[0]] = nel;
       mark[iv[1]] = nel;
       nee[nel++] = iv[1];

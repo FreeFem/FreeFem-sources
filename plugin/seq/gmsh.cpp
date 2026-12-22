@@ -138,13 +138,6 @@ Fem2D::Mesh2 *GMSH_Load(const string &filename) {
         if (sscanf(str, "%lf %d %d", &version, &format, &size) != 3) {
           exit(1);
         }
-        // bug B54 (FreeFEM ended without any message on a file in format MSH 4): an error which can be caught
-        if (version >= 3.) {
-          cerr << "gmshload: MSH file format " << version
-               << " is not supported, save the mesh in format 2.2 (gmsh -format msh22)" << endl;
-          fclose(fp);
-          ExecError("gmshload: unsupported MSH file format (only 1.0 and 2.x)");
-        }
 
         if (verbosity > 1) {
           cout << "Mesh Format is " << format << endl;

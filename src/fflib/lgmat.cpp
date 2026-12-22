@@ -933,13 +933,6 @@ MatriceMorse<R> * funcBuildInterpolationMatrixT2(const FESpaceT & Uh,const FESpa
         for (int i=0;i<nbp;i++) {
             R3 P1(TU(ipmat.P[i]));
             R2 P12(P1.p2());
-            if(is_same< Mesh2, Fem2D::Mesh2 >::value) {
-                // 2D mesh, curve / surface not in the plane z=0:
-                // always a valid element (ts=0 gives a wild index in ThV[itV[p]] below), the point is just outside
-                ts=ThV.Find(P12,PV[i],outside,ts0);
-                if(abs(P1.z)>epsP) outside=true;
-            }
-            else
             if(abs(P1.z)>epsP) {outside=true;ts=0;}
             else ts=ThV.Find(P12,PV[i],outside,ts0);
           if( ts0 ==0 && !outside) ts0=ts;

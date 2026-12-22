@@ -320,9 +320,6 @@ AnyType TTry(Stack s ,Expression ins,Expression ccatch,Expression fin,Expression
   assert(notused == 0);
   AnyType a;
     if(verbosity> 2) cerr << "Try " << endl;
-    alignas(16) char mpsave[SizeOfSavedMeshPoint];    // the current point, restored if an error is caught
-    void *pmp = static_cast<void **>(s)[MeshPointStackOffset];
-    SaveMeshPoint(mpsave, pmp);
      try  {a=(*ins)(s);}
      catch ( E_exception & e) {
          if(verbosity> 2) cerr << "Try:: catch ( E_exception )" << endl;
@@ -330,8 +327,6 @@ AnyType TTry(Stack s ,Expression ins,Expression ccatch,Expression fin,Expression
        }
      catch(...) {
         if(verbosity> 2) cerr << "Try:: catch (...) exception " << endl;
-        static_cast<void **>(s)[MeshPointStackOffset] = pmp;    // the point of the stack itself (e.g. convect points it to a local)
-        RestoreMeshPoint(pmp, mpsave);
         a=(*ccatch)(s);
      }
    if(fin)  a=(*fin)(s);

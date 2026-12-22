@@ -704,7 +704,7 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
     PC(TriangleHat[OppositeVertex[ie]]);
     R2 PP_A(TriangleHat[VerticesOfTriangularEdge[iie][1]]),
     PP_B(TriangleHat[VerticesOfTriangularEdge[iie][0]]),
-    PP_C(TriangleHat[OppositeVertex[iie]]);    // iie: the opposite vertex in the adjacent triangle (not ie)
+    PP_C(TriangleHat[OppositeVertex[ie]]);
     R2 Normal(E.perp()/-le);
     
     for (npi=0;npi<FIb.n;npi++) // loop on the integration point
@@ -1190,7 +1190,6 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
                 if (all || setoflab.find(Th.be(e).lab) != setoflab.end())
                 {
                     int ie,i =Th.BoundaryElement(e,ie);
-                    if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                     A += mate(i,ie,Th.be(e).lab,stack);
                     if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
 
@@ -1521,7 +1520,6 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
                 if (all || setoflab.find(Th.be(e).lab) != setoflab.end())
                 {
                     int ie,i =Th.BoundaryElement(e,ie);
-                    if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                     A += mate(i,ie,Th.be(e).lab,stack);
                     if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
 
@@ -1839,7 +1837,6 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
                 if (all || setoflab.find(Th.be(e).lab) != setoflab.end())
                 {
                     int ie,i =Th.BoundaryElement(e,ie);
-                    if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                     A += mate(i,ie,Th.be(e).lab,stack);
                     if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
 
@@ -2083,7 +2080,6 @@ void  Element_OpVF(MatriceElementairePleine<R,FESpace2> & mat,
             for( int e=bei0;e<bei1;e++) {
                 if (all || setoflab.find(Th.be(e).lab) != setoflab.end()) {
                     int ie,i =Th.BoundaryElement(e,ie);
-                    if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                     A += mate(i,ie,Th.be(e).lab,stack);
                     if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
                 }
@@ -3975,7 +3971,6 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
                 if (all || setoflab.find(Th.be(e).lab) != setoflab.end())
                 {
                     int ie,i =Th.BoundaryElement(e,ie);
-                    if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                     AddMatElem(A,Th,*b->b,sym,i,ie,Th.be(e).lab,Uh,Vh,FIV,FIT,p,stack,intmortar);
                     if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
                 }
@@ -4257,7 +4252,6 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
                     if (all || setoflab.find(Th.be(e).lab) != setoflab.end())
                     {
                         int ie,i =Th.BoundaryElement(e,ie);
-                        if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                         //if( withmap)
                         //    AddMatElem(mapu,mapt,A,Th,*b->b,sym,i,ie,Th.be(e).lab,Uh,Vh,FIT,FIE,p,stack,intmortar);
                         //else
@@ -4557,7 +4551,6 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
                     if (all || setoflab.find(Th.be(e).lab) != setoflab.end())
                     {
                         int ie,i =Th.BoundaryElement(e,ie);
-                        if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                         if( withmap)
                             AddMatElem(mapu,mapt,A,Th,*b->b,sym,i,ie,Th.be(e).lab,Uh,Vh,FIT,FIE,p,stack,intmortar);
                         else
@@ -5187,7 +5180,6 @@ void  AddMatElem(MatriceMap<R> & A,const MeshL & Th,const BilinearOperator & Op,
              if (all || setoflab.find(Th.be(e).lab) != setoflab.end())
              {
                  int ie,i =Th.BoundaryElement(e,ie);
-                 if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                  //if( withmap)
                  //    AddMatElem(mapu,mapt,A,Th,*b->b,sym,i,ie,Th.be(e).lab,Uh,Vh,FIT,FIE,p,stack,intmortar);
                  //else
@@ -5486,7 +5478,6 @@ pmeshS  pThdi = GetAny<pmeshS>((*b->di->Th)(stack));
              if (all || setoflab.find(Th.be(e).lab) != setoflab.end())
              {
                  int ie,i =Th.BoundaryElement(e,ie);
-                 if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                  //if( withmap)
                  //    AddMatElem(mapu,mapt,A,Th,*b->b,sym,i,ie,Th.be(e).lab,Uh,Vh,FIT,FIE,p,stack,intmortar);
                  //else
@@ -8784,7 +8775,7 @@ template<class R>
         // warning the to edge are in opposite sens
         R2 PP_A(TriangleHat[VerticesOfTriangularEdge[iie][1]]),
         PP_B(TriangleHat[VerticesOfTriangularEdge[iie][0]]),
-        PP_C(TriangleHat[OppositeVertex[iie]]);    // iie: the opposite vertex in the adjacent triangle (not ie)
+        PP_C(TriangleHat[OppositeVertex[ie]]);
         R2 Normal(E.perp()/-le);
         double cmean = onborder ? 1. : 0.5;
         for (npi=0;npi<FI.n;npi++) // loop on the integration point
@@ -9560,7 +9551,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
             lll[r]++;
             if (on.find(r) != on.end() )
             {
-                if (ie < 0) ExecError("on: a boundary element of this label is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                 const FElement K(Uh[it]);
                 ipmat.set(K);
 
@@ -9722,7 +9712,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
             lll[r]++;
             if (on.find(r) != on.end() )
             {
-                if (ie < 0) ExecError("on: a boundary element of this label is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                 const FElement K(Uh[it]);
                 ipmat.set(K);
 
@@ -9890,7 +9879,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
             lll[r]++;
             if (on.find(r) != on.end() )
             {
-                if (ie < 0) ExecError("on: a boundary element of this label is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                 const FElement K(Uh[it]);
                 ipmat.set(K);
 
@@ -10046,7 +10034,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
             int r =Th.be(ib).lab;
             lll[r]++;
             if (on.find(r) != on.end() ) {
-                if (ie < 0) ExecError("on: a boundary element of this label is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                 const FElement K(Uh[it]);
                 ipmat.set(K);
                  ktbc++;
@@ -10384,7 +10371,6 @@ bool AssembleVarForm(Stack stack,const MMesh & Th,const FESpace1 & Uh,const FESp
                 if (all || setoflab.find(ThI.be(e).lab) != setoflab.end())
                 {
                     int ie,i =ThI.BoundaryElement(e,ie);
-                    if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                     if ( sameMesh)
                     Element_rhs<R>(Vh[i],ie,Th.be(e).lab,*l->l,buf,stack,*B,FIT,false,useopt);
                     else if(!mapt)
@@ -10698,7 +10684,6 @@ void AssembleLinearForm(Stack stack,const MeshS & Th,const FESpaceS & Vh,KN_<R> 
                     if (all || setoflab.find(ThI.be(e).lab) != setoflab.end())
                     {
                         int ie,i =ThI.BoundaryElement(e,ie);
-                        if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                         if ( sameMesh )
                         Element_rhs<R>(Vh[i],ie,Th.be(e).lab,*l->l,buf,stack,*B,FIE,false,useopt);
                         else if(!mapt)
@@ -11002,7 +10987,6 @@ void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> 
                     if (all || setoflab.find(ThI.be(e).lab) != setoflab.end())
                     {
                         int ie,i =ThI.BoundaryElement(e,ie);
-                        if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                         if ( sameMesh )
                         Element_rhs<R>(Vh[i],ie,Th.be(e).lab,*l->l,buf,stack,*B,FIE,false,useopt);
                         else if(!mapt)
@@ -11042,12 +11026,7 @@ void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> 
             {
                 for (int ie=0;ie<3;ie++)
                 if ( sameMesh)
-                {   // the label given to the expression:
-                    // the label of the boundary edge or notalabel, as in the VF branch, the matrices and the integrals
-                    int ib = ThI.BoundaryEdgeOfElement(i,ie);
-                    int lab = ib>=0 ? ThI.be(ib).lab :  notalabel;
-                    Element_rhs<R>(Vh[i],ie,lab,*l->l,buf,stack,*B,FIE,true,useopt);
-                }
+                Element_rhs<R>(Vh[i],ie,Th[i].lab,*l->l,buf,stack,*B,FIE,true,useopt);
                 else
                 InternalError("To Do") ;
                 if(sptrclean) sptrclean=sptr->clean();
@@ -11298,7 +11277,6 @@ void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> 
                 if (all || setoflab.find(ThI.be(e).lab) != setoflab.end())
                 {
                     int ie,i =ThI.BoundaryElement(e,ie);
-                    if (ie < 0) ExecError("integral on the boundary: a boundary element is in no element of the mesh (e.g. buildmeshborder, or an edge not glued to the triangles)");
                     if ( sameMesh )
                       Element_rhs<R>(Vh[i],ie,Th.be(e).lab,*l->l,buf,stack,*B,FIT,false,useopt);
                     else if(!mapt)

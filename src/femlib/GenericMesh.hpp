@@ -623,19 +623,16 @@ public:
         return n;
     }
     double uniqueBE(int k,int j) const // add to have  unique BE
-    { // 1 on a boundary item, and on the shared items for one of the elements only (the smallest k*nea+j);
-      // non-manifold item: a face / edge of more than 2 elements (link -2, see BuildAdj) is 1 for each of its elements;
-      // a vertex of more than 2 segments of a curve stays in one cycle (1 for one segment)
-      int kk0=nea*k+j,kk= TheAdjacencesLink[kk0],kkm=kk0;
+    { int kk0=nea*k+j,kk= TheAdjacencesLink[kk0],kkm=kk0;
           int n =1;
           // add case of no manifold Juin 2021 FH..  value >2
           while ( kk!=kk0 && kk >=0)
-          {   kkm = min(kk,kkm);
-              kk = TheAdjacencesLink[kk];
+          {   kk = TheAdjacencesLink[kk];
+              kkm = min(kk,kkm);
               n++;
               ffassert(n<1000); // remove loop !!!!
           }
-          return kk0==kkm;
+          return kk0==kk;
       }
 
   int ElementAdj(int k,int &j) const  {
@@ -786,8 +783,6 @@ public:
     delete [] ElementConteningVertex;
     delete [] TheAdjacencesLink;
     delete [] BoundaryElementHeadLink;
-    // only for positive sizes: some constructors leave the pointer of an empty array unset (the producers of the
-    // generic kernel give a null pointer for an empty array, see BuildMesh2)
     if(nt>0) delete [] elements;
     if(nbe>0) delete [] borderelements;
     delete [] vertices;
@@ -1299,7 +1294,6 @@ void GenericMesh<T,B,V>::SameVertex(const double precis_mesh, V *vertice, T *ele
 
     double hmin = 1e10;
     Rd bmin, bmax;
-    if (nv == 0) { new_nv = 0; return; }    // no vertex
     if (verbosity > 2) {cout << " BuilBound " << endl;}
     //Mesh::Vertex ?
     bmin.x = vertice[0].x;
@@ -1355,7 +1349,6 @@ void GenericMesh<T,B,V>::SameVertex(const double precis_mesh, V *vertice, T *ele
         }
 
     
-        if (nt == 0) hmin = longmini_box;    // no element, no edge: the size of the box (was 1e10: all vertices merged)
         if (verbosity > 5) {
             cout << "    longmini_box" << longmini_box << endl;
             cout << "    hmin =" << hmin << endl;
@@ -1366,7 +1359,7 @@ void GenericMesh<T,B,V>::SameVertex(const double precis_mesh, V *vertice, T *ele
             cout << "    Norme2(bmin-bmax)=" << Norme2(bmin - bmax) << endl;
     
         // assertion pour la taille de l octree
-        assert(nt == 0 || hmin > Norme2(bmin - bmax) / 1e9);
+        assert(hmin > Norme2(bmin - bmax) / 1e9);
     
     
         double hseuil = hmin / 1000.;
