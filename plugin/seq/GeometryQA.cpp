@@ -31,6 +31,7 @@
 using namespace std;
 
 #include "ff++.hpp"
+#include "mesh2d_generic.hpp"    // Mesh2dTools: construction of a 2D mesh
 using namespace Fem2D;
 
 // #include <boost/operators.hpp>
@@ -731,12 +732,12 @@ namespace mir {
          << " triangles after refinement of the boundary." << endl;
   }
 
-  Fem2D::Mesh *Triangulation::export_to_Mesh( ) const {
-    typedef Fem2D::Triangle FFT;
-    typedef Fem2D::Vertex FFV;
+  Fem2D::Mesh2 *Triangulation::export_to_Mesh2( ) const {
+    typedef Mesh2dTools Tools;
+    typedef Tools::T FFT;
+    typedef Tools::V FFV;
     using Fem2D::R2;
-    typedef Fem2D::BoundaryEdge FFBE;
-    using Fem2D::Mesh;
+    typedef Tools::B FFBE;
     using namespace Fem2D;
     // using  Fem2D::R;
 
@@ -782,7 +783,7 @@ namespace mir {
         int i0 = vertices.index(triangle[0]);
         int i1 = vertices.index(triangle[1]);
         int i2 = vertices.index(triangle[2]);
-        (*tt++).set(v, i0, i1, i2, 0);
+        Tools::setT(*tt++, v, i0, i1, i2, 0);
       }
     }
 
@@ -800,10 +801,10 @@ namespace mir {
       int i1 = vertices.index(e.getu( ));
       int i2 = vertices.index(e.getv( ));
       int lab = e.onBoundary( );
-      (*bb++).set(v, i1, i2, lab);
+      Tools::setB(*bb++, v, i1, i2, lab);
     }
 
-    Mesh *m = new Mesh(nbv, nbt, neb, v, t, b);
+    Fem2D::Mesh2 *m = new Fem2D::Mesh2(nbv, nbt, neb, v, t, b);
 
     return m;
   }
@@ -887,7 +888,7 @@ namespace mir {
   }
 
 #ifdef FF___HPP_
-  Triangulation::Triangulation(const Fem2D::Mesh &Th, const Metric2 &Metric) : metric(Metric) {
+  Triangulation::Triangulation(const Fem2D::Mesh2 &Th, const Metric2 &Metric) : metric(Metric) {
     for (int i = 0; i < Th.nv; ++i) {
       const Fem2D::R2 Point = Th(i);
       vertices[i] = Vertex(R2(Point.x, Point.y), 0, metric);
@@ -899,7 +900,7 @@ namespace mir {
     // works.
     std::map< pair< int, int >, int > BorderElementLabels;
 
-    for (int i = 0; i < Th.nbBrdElmts( ); ++i) {
+    for (int i = 0; i < Th.nbe; ++i) {
       const int ui = Th(Th.be(i)[0]), vi = Th(Th.be(i)[1]);
       const int label = Th.be(i).lab;
       BorderElementLabels[pair< int, int >(ui, vi)] = label;
@@ -910,7 +911,7 @@ namespace mir {
       for (int j = 0; j < 3; ++j) {
         int ip;
         int jp = j;
-        ip = Th.ElementAdj(i, jp);
+        ip = Mesh2dTools::adj(Th, i, jp);    // i itself on the boundary
 #ifdef _FLAGGED_BOUNDARY_
         Edge *const sister = (i == ip) ? NULL : &edges[3 * ip + jp];
         const int ui = Th(i, (j + 1) % 3), vi = Th(i, (j + 2) % 3);

@@ -754,36 +754,6 @@ int Ni_func_mesh(const int choix, const double x, const double y) {
   }
 }
 
-void discretisation_max_mesh(const int choix, const Mesh &Th2, int &Nmax) {
-  int Ni;
-
-  Nmax = 0;
-
-  /*for(int ii=0; ii < A2D.NbSommet2D;ii++){
-   * Ni   = Ni_func( choix, A2D.CoorSommet2D[ii][0], A2D.CoorSommet2D[ii][1]);
-   *    Nmax = max(Ni,Nmax);
-   * }
-   * Nmax=4;*/
-  for (int ii = 0; ii < Th2.nv; ii++) {
-    const Mesh::Vertex &P = Th2.vertices[ii];
-    Ni = Ni_func_mesh(choix, P.x, P.y);
-    Nmax = max(Ni, Nmax);
-  }
-}
-
-void tab_zmin_zmax_Ni_mesh(const int choix, const Mesh &Th2, int &Nmax, double *tab_zmin,
-                           double *tab_zmax, int *tab_Ni) {
-  Nmax = 0;
-
-  for (int ii = 0; ii < Th2.nv; ii++) {
-    const Mesh::Vertex &P = Th2.vertices[ii];
-    tab_Ni[ii] = Ni_func_mesh(choix, P.x, P.y);
-    tab_zmin[ii] = zmin_func_mesh(choix, P.x, P.y);
-    tab_zmax[ii] = zmax_func_mesh(choix, P.x, P.y);
-    Nmax = max(tab_Ni[ii], Nmax);
-  }
-}
-
 /* Fonction permettant de transformer maillage 2D en maillage 3D*/
 
 void Tet_mesh3_mes_neg(Mesh3 &Th3) {
@@ -811,13 +781,15 @@ void Tet_mesh3_mes_neg(Mesh3 &Th3) {
 // Rajout pour s'assurer un unique label pour les vertices
 //= ======================================================================//
 
-void build_layer_map_tetrahedra(const Mesh &Th2, map< int, int > &maptet) {
+// The functions of buildlayers on the 2D mesh (Mesh2)
+inline int NbBE2d(const Mesh2 &Th) { return Th.nbe; }     // number of boundary edges
+void build_layer_map_tetrahedra(const Mesh2 &Th2, map< int, int > &maptet) {
   int numero_label = 0;
 
   // cout << "in: buil_layer_map_tetrahedra" << endl;
   for (int ii = 0; ii < Th2.nt; ii++) {
     // cout << "ii= " << ii  << "Th2.nt=" << Th2.nt <<endl;
-    const Mesh::Triangle &K(Th2.t(ii));
+    const Mesh2::Element &K(Th2[ii]);
     map< int, int >::const_iterator imap = maptet.find(K.lab);
     // cout << "K.lab= " << K.lab << endl;
     if (imap == maptet.end( )) {
@@ -829,13 +801,13 @@ void build_layer_map_tetrahedra(const Mesh &Th2, map< int, int > &maptet) {
   // cout << "number of tetraedra label=" << numero_label << endl;
 }
 
-void build_layer_map_triangle(const Mesh &Th2, map< int, int > &maptrimil,
+void build_layer_map_triangle(const Mesh2 &Th2, map< int, int > &maptrimil,
                               map< int, int > &maptrizmax, map< int, int > &maptrizmin) {
   int numero_label = 0;
 
   // cout << "in: buil_layer_map_triangle" << endl;
   for (int ii = 0; ii < Th2.nt; ii++) {
-    const Mesh::Triangle &K(Th2.t(ii));
+    const Mesh2::Element &K(Th2[ii]);
     map< int, int >::const_iterator imap = maptrizmax.find(K.lab);
 
     if (imap == maptrizmax.end( )) {
@@ -845,7 +817,7 @@ void build_layer_map_triangle(const Mesh &Th2, map< int, int > &maptrimil,
   }
 
   for (int ii = 0; ii < Th2.nt; ii++) {
-    const Mesh::Triangle &K(Th2.t(ii));
+    const Mesh2::Element &K(Th2[ii]);
     map< int, int >::const_iterator imap = maptrizmin.find(K.lab);
 
     if (imap == maptrizmin.end( )) {
@@ -854,8 +826,8 @@ void build_layer_map_triangle(const Mesh &Th2, map< int, int > &maptrimil,
     }
   }
 
-  for (int ii = 0; ii < Th2.neb; ii++) {
-    const Mesh::BorderElement &K(Th2.be(ii));
+  for (int ii = 0; ii < NbBE2d(Th2); ii++) {
+    const Mesh2::BorderElement &K(Th2.be(ii));
     map< int, int >::const_iterator imap = maptrimil.find(K.lab);
 
     if (imap == maptrimil.end( )) {
@@ -865,12 +837,12 @@ void build_layer_map_triangle(const Mesh &Th2, map< int, int > &maptrimil,
   }
 }
 
-void build_layer_map_edge(const Mesh &Th2, map< int, int > &mapemil, map< int, int > &mapezmax,
+void build_layer_map_edge(const Mesh2 &Th2, map< int, int > &mapemil, map< int, int > &mapezmax,
                           map< int, int > &mapezmin) {
   int numero_label = 0;
 
-  for (int ii = 0; ii < Th2.neb; ii++) {
-    const Mesh::BorderElement &K(Th2.be(ii));
+  for (int ii = 0; ii < NbBE2d(Th2); ii++) {
+    const Mesh2::BorderElement &K(Th2.be(ii));
     map< int, int >::const_iterator imap1 = mapezmax.find(K.lab);
     map< int, int >::const_iterator imap2 = mapemil.find(K.lab);
     map< int, int >::const_iterator imap3 = mapezmin.find(K.lab);
@@ -892,7 +864,7 @@ void build_layer_map_edge(const Mesh &Th2, map< int, int > &mapemil, map< int, i
   }
 }
 
-Mesh3 *build_layer(const Mesh &Th2, const int Nmax, const int *tab_Ni, const double *tab_zmin,
+Mesh3 *build_layer(const Mesh2 &Th2, const int Nmax, const int *tab_Ni, const double *tab_zmin,
                    const double *tab_zmax, const map< int, int > &maptet,
                    const map< int, int > &maptrimil, const map< int, int > &maptrizmax,
                    const map< int, int > &maptrizmin, const map< int, int > &mapemil,
@@ -934,7 +906,7 @@ Mesh3 *build_layer(const Mesh &Th2, const int Nmax, const int *tab_Ni, const dou
 }
 
 void NbSom3D_NbElem3D_NbBord2D_mesh_product_mesh_tab(const int Nmax, const int *tab_Ni,
-                                                     const Mesh &Th2, int &MajSom, int &MajElem,
+                                                     const Mesh2 &Th2, int &MajSom, int &MajElem,
                                                      int &MajBord2D) {
   int i;
 
@@ -948,7 +920,7 @@ void NbSom3D_NbElem3D_NbBord2D_mesh_product_mesh_tab(const int Nmax, const int *
   MajElem = 0;
 
   for (int ii = 0; ii < Th2.nt; ii++) {
-    const Mesh::Triangle &K(Th2.t(ii));
+    const Mesh2::Element &K(Th2[ii]);
 
     for (int jj = 0; jj < 3; jj++) {
       // i  = A2D.ElemPoint2D[ii][jj];
@@ -960,8 +932,8 @@ void NbSom3D_NbElem3D_NbBord2D_mesh_product_mesh_tab(const int Nmax, const int *
   // determination of NbBord2D
   MajBord2D = 2 * Th2.nt;
 
-  for (int ii = 0; ii < Th2.neb; ii++) {
-    const Mesh::BorderElement &K(Th2.be(ii));
+  for (int ii = 0; ii < NbBE2d(Th2); ii++) {
+    const Mesh2::BorderElement &K(Th2.be(ii));
 
     for (int jj = 0; jj < 2; jj++) {
       // i  = A2D.ElemBord1D[ii][jj];
@@ -977,11 +949,11 @@ void NbSom3D_NbElem3D_NbBord2D_mesh_product_mesh_tab(const int Nmax, const int *
 
 void Som3D_mesh_product_Version_Sommet_mesh_tab(
   const int Nmax, const int *tab_Ni, const double *tab_zmin, const double *tab_zmax,
-  const Mesh &Th2, const map< int, int > &maptet, const map< int, int > &maptrimil,
+  const Mesh2 &Th2, const map< int, int > &maptet, const map< int, int > &maptrimil,
   const map< int, int > &maptrizmax, const map< int, int > &maptrizmin,
   const map< int, int > &mapemil, const map< int, int > &mapezmax, const map< int, int > &mapezmin,
   Mesh3 &Th3) {
-  // intent(in)  Nmax,Mesh &A2D
+  // intent(in)  Nmax,Mesh2 &A2D
   // intent(out) Mesh3 &A3D
 
   double val_zmin, val_zmax, val_dz;
@@ -1013,7 +985,7 @@ void Som3D_mesh_product_Version_Sommet_mesh_tab(
   NumSommet = 0;
 
   for (int ii = 0; ii < Th2.nv; ii++) {
-    const Mesh::Vertex &P = Th2.vertices[ii];
+    const Mesh2::Vertex &P = Th2.vertices[ii];
 
     val_zmin = tab_zmin[ii];
     val_zmax = tab_zmax[ii];
@@ -1058,8 +1030,8 @@ void Som3D_mesh_product_Version_Sommet_mesh_tab(
   /*********************************/
   /*
    * cout << " new label for edges of cubes  " << endl;
-   * for(int ii=0; ii < Th2.neb; ii++){
-   *    const Mesh::BorderElement & K(Th2.be(ii));
+   * for(int ii=0; ii < NbBE2d(Th2); ii++){
+   *    const Mesh2::BorderElement & K(Th2.be(ii));
    *    int ib[2];
    *    ib[0] = Th2.operator()(K[0]);
    * ib[1] = Th2.operator()(K[1]);
@@ -1109,7 +1081,7 @@ void Som3D_mesh_product_Version_Sommet_mesh_tab(
 
   for (int ii = 0; ii < Th2.nt; ii++) {
     int ijj[3];
-    const Mesh::Element &K(Th2.t(ii));
+    const Mesh2::Element &K(Th2[ii]);
     int lab;
     map< int, int >::const_iterator imap = maptrizmax.find(K.lab);
     assert(imap != maptrizmax.end( ));
@@ -1129,7 +1101,7 @@ void Som3D_mesh_product_Version_Sommet_mesh_tab(
 
   for (int ii = 0; ii < Th2.nt; ii++) {
     int ijj[3];    // bjj[3];
-    const Mesh::Element &K(Th2.t(ii));
+    const Mesh2::Element &K(Th2[ii]);
     int lab;
     map< int, int >::const_iterator imap = maptrizmin.find(K.lab);
     assert(imap != maptrizmin.end( ));
@@ -1148,9 +1120,9 @@ void Som3D_mesh_product_Version_Sommet_mesh_tab(
 
   // cout << "bord sur le cote" << endl;
 
-  for (int ii = 0; ii < Th2.neb; ii++) {    // Th2.neb ??
+  for (int ii = 0; ii < NbBE2d(Th2); ii++) {    // NbBE2d(Th2) ??
     int ijj[3];
-    const Mesh::BorderElement &K(Th2.be(ii));
+    const Mesh2::BorderElement &K(Th2.be(ii));
     int lab;
 
     map< int, int >::const_iterator imap = maptrimil.find(K.lab);
@@ -1161,7 +1133,7 @@ void Som3D_mesh_product_Version_Sommet_mesh_tab(
     int ffbid = Th2.BoundaryElement(ii, edgebid);    // ii : number of edge => sortie :: ffbid =
                                                      // numero triangles, edgebid = numero edges
     int j0bid, j1bid;
-    Th2.VerticesNumberOfEdge(Th2.t(ffbid), edgebid, j0bid, j1bid);
+    j0bid = Th2(ffbid, (edgebid + 1) % 3), j1bid = Th2(ffbid, (edgebid + 2) % 3);    // the vertices of the edge, in the sense of the triangle
 
     // bool ffsens = Th2.SensOfEdge( Th2.t(ffbid), edgebid ); // sens du parcours de la edge
     // correcte ou non
@@ -1363,7 +1335,7 @@ void Som3D_mesh_product_Version_Sommet_mesh_tab(
      *  == voir hecht routine
      *
      */
-    const Mesh::Element &K(Th2.t(ii));
+    const Mesh2::Element &K(Th2[ii]);
     int somv[4];
     int K_jj[3];
     int lab;
@@ -3143,11 +3115,11 @@ void SamePointElement(const double &precis_mesh, const double *tab_XX, const dou
   }
 }
 
-void Transfo_Mesh2_map_face(const Mesh &Th2, map< int, int > &maptri) {
+void Transfo_Mesh2_map_face(const Mesh2 &Th2, map< int, int > &maptri) {
   int numero_label = 0;
 
   for (int ii = 0; ii < Th2.nt; ii++) {
-    const Mesh::Triangle &K(Th2.t(ii));
+    const Mesh2::Element &K(Th2[ii]);
     map< int, int >::const_iterator imap = maptri.find(K.lab);
 
     if (imap == maptri.end( )) {
@@ -3157,7 +3129,7 @@ void Transfo_Mesh2_map_face(const Mesh &Th2, map< int, int > &maptri) {
   }
 }
 
-MeshS *MoveMesh2_func(const double &precis_mesh, const Mesh &Th2, const double *tab_XX,
+MeshS *MoveMesh2_func(const double &precis_mesh, const Mesh2 &Th2, const double *tab_XX,
                       const double *tab_YY, const double *tab_ZZ, int &border_only,
                       int &recollement_border, int &point_confondus_ok) {
 
@@ -3172,12 +3144,12 @@ MeshS *MoveMesh2_func(const double &precis_mesh, const Mesh &Th2, const double *
   ind_nv_t = new int[Th2.nv];
   ind_nt_t = new int[Th2.nt];
   label_nt_t = new int[Th2.nt];
-  ind_nbe_t = new int[Th2.neb];
-  label_nbe_t = new int[Th2.neb];
+  ind_nbe_t = new int[NbBE2d(Th2)];
+  label_nbe_t = new int[NbBE2d(Th2)];
 
   if (verbosity > 5) {
     cout << "before movemesh::Vertex  triangle2  border " << Th2.nv << " " << Th2.nt << " "
-         << Th2.neb << endl;
+         << NbBE2d(Th2) << endl;
   }
   for (int ii = 0; ii < Th2.nv; ii++) Numero_Som[ii] = ii;
 
@@ -3201,7 +3173,7 @@ MeshS *MoveMesh2_func(const double &precis_mesh, const Mesh &Th2, const double *
   for (int nnv = 0; nnv < nv_t; nnv++) {
     int ii = ind_nv_t[nnv];
     assert(Numero_Som[ii] == nnv);
-    const Mesh::Vertex &K = Th2.vertices[ii];
+    const Mesh2::Vertex &K = Th2.vertices[ii];
     vS[nnv].x = tab_XX[ii];
     vS[nnv].y = tab_YY[ii];
     vS[nnv].z = tab_ZZ[ii];
@@ -3213,7 +3185,7 @@ MeshS *MoveMesh2_func(const double &precis_mesh, const Mesh &Th2, const double *
     int iv[2];
     int ii = ind_nbe_t[be];
     // creation of elements
-    const Mesh::BorderElement &K(Th2.be(ii));
+    const Mesh2::BorderElement &K(Th2.be(ii));
     iv[0] = Numero_Som[Th2.operator( )(K[0])];
     iv[1] = Numero_Som[Th2.operator( )(K[1])];
     (bb++)->set(vS, iv, K.lab);
@@ -3224,7 +3196,7 @@ MeshS *MoveMesh2_func(const double &precis_mesh, const Mesh &Th2, const double *
     int iv[3];
     int ii = ind_nt_t[it];
     // creation of elements
-    const Mesh::Triangle &K(Th2.t(ii));
+    const Mesh2::Element &K(Th2[ii]);
     iv[0] = Numero_Som[Th2.operator( )(K[0])];
     iv[1] = Numero_Som[Th2.operator( )(K[1])];
     iv[2] = Numero_Som[Th2.operator( )(K[2])];
@@ -3244,7 +3216,7 @@ MeshS *MoveMesh2_func(const double &precis_mesh, const Mesh &Th2, const double *
 }
 
 void SamePointElement_Mesh2(const double &precis_mesh, const double *tab_XX, const double *tab_YY,
-                            const double *tab_ZZ, const Mesh &Th2, int &recollement_border,
+                            const double *tab_ZZ, const Mesh2 &Th2, int &recollement_border,
                             int &point_confondus_ok, int *Numero_Som, int *ind_nv_t, int *ind_nt_t,
                             int *ind_nbe_t, int *label_nt_t, int *label_nbe_t, int &nv_t, int &nt_t,
                             int &nbe_t) {
@@ -3284,7 +3256,7 @@ void SamePointElement_Mesh2(const double &precis_mesh, const double *tab_XX, con
   int i_elem = 0;
 
   for (int ii = 0; ii < Th2.nt; ii++) {
-    const Mesh::Triangle &K(Th2.t(ii));
+    const Mesh2::Element &K(Th2[ii]);
     int iv[3];
     Elem_ok = 1;
     for (int jj = 0; jj < 3; jj++) iv[jj] = Numero_Som[Th2.operator( )(K[jj])];
@@ -3309,7 +3281,7 @@ void SamePointElement_Mesh2(const double &precis_mesh, const double *tab_XX, con
 
     for (int i_elem = 0; i_elem < nt_t; i_elem++) {
       int &ii = ind_nt_t[i_elem];
-      const Mesh::Triangle &K(Th2.t(ii));
+      const Mesh2::Element &K(Th2[ii]);
       int iv[3];
 
       for (int jj = 0; jj < 3; jj++) iv[jj] = Th2.operator( )(K[jj]);
@@ -3346,9 +3318,9 @@ void SamePointElement_Mesh2(const double &precis_mesh, const double *tab_XX, con
 
   // determination de nbe_t
   int i_border = 0;
-  for (int ii = 0; ii < Th2.neb; ii++) {
+  for (int ii = 0; ii < NbBE2d(Th2); ii++) {
     Border_ok = 1;
-    const Mesh::BorderElement &K(Th2.be(ii));
+    const Mesh2::BorderElement &K(Th2.be(ii));
     int iv[2];
 
     for (int jj = 0; jj < 2; jj++) iv[jj] = Numero_Som[Th2.operator( )(K[jj])];
@@ -3379,7 +3351,7 @@ void SamePointElement_Mesh2(const double &precis_mesh, const double *tab_XX, con
 
     for (int i_border = 0; i_border < nbe_t; i_border++) {
       int &ii = ind_nbe_t[i_border];
-      const Mesh::BorderElement &K(
+      const Mesh2::BorderElement &K(
         Th2.be(ii));    // const Triangle2 & K(Th2.elements[ii]);  // avant Mesh2
       int iv[2];
 
@@ -3423,7 +3395,7 @@ void SamePointElement_Mesh2(const double &precis_mesh, const double *tab_XX, con
 //= =====================
 // version Mesh2
 void BuildBoundMinDist_th2(const double &precis_mesh, const double *tab_XX, const double *tab_YY,
-                           const double *tab_ZZ, const Mesh &Th2, R3 &bmin, R3 &bmax,
+                           const double *tab_ZZ, const Mesh2 &Th2, R3 &bmin, R3 &bmax,
                            double &hmin) {
   // determination de la boite englobante
   // R3 bmin,bmax;
@@ -3468,7 +3440,7 @@ void BuildBoundMinDist_th2(const double &precis_mesh, const double *tab_XX, cons
   hmin = 1e10;
 
   for (int ii = 0; ii < Th2.nt; ii++) {
-    const Mesh::Triangle &K(Th2.t(ii));    // const Triangle2 & K(Th2.elements[ii]);
+    const Mesh2::Element &K(Th2[ii]);    // const Triangle2 & K(Th2.elements[ii]);
     double longedge;
     int iv[3];
 
@@ -3511,7 +3483,7 @@ void BuildBoundMinDist_th2(const double &precis_mesh, const double *tab_XX, cons
   /*  // ?????????
    * hmin = 1e10;
    * for( int ii=0; ii< Th2.nt; ii++){
-   *  const Mesh :: Triangle & K(Th2.t(ii)); // const Triangle2 & K(Th2.elements[ii]);
+   *  const Mesh2::Element & K(Th2[ii]); // const Triangle2 & K(Th2.elements[ii]);
    *  double longedge;
    *  int iv[3];
    *  for(int jj=0; jj<3; jj++){
@@ -4270,7 +4242,7 @@ basicAC_F0::name_and_type BuildLayeMesh_Op::name_param[] = {
 
 class BuildLayerMesh : public OneOperator {
  public:
-  BuildLayerMesh( ) : OneOperator(atype< pmesh3 >( ), atype< pmesh >( ), atype< long >( )) {}
+  BuildLayerMesh( ) : OneOperator(atype< pmesh3 >( ), atype< const Mesh2 * >( ), atype< long >( )) {}
 
   E_F0 *code(const basicAC_F0 &args) const {
     if (verbosity > 1) {
@@ -4352,8 +4324,9 @@ class cubeMesh : public OneOperator {
   }
 };
 
-extern Mesh *Carre_(int nx, int ny, Expression fx, Expression fy, Stack stack, int flags,
-                    KN_< long > lab, long reg,bool rmdup=false);
+// the internal square of cube and square3 (src/fflib/lgmesh2tools.cpp, declared in lgmesh.hpp)
+extern Mesh2 *Carre_(int nx, int ny, Expression fx, Expression fy, Stack stack, int flags,
+                      KN_< long > lab, long reg, bool rmdup);
 
 AnyType cubeMesh_Op::operator( )(Stack stack) const {
   int n1 = (int)GetAny< long >((*nx)(stack));
@@ -4369,14 +4342,14 @@ AnyType cubeMesh_Op::operator( )(Stack stack) const {
   KN< long > l3 = arg(1, stack, l3_);
   ffassert(l3.N( ) == 6);
   long region = arg(0, stack, 0L);
-  Mesh *pTh = Carre_(n1, n2, 0, 0, stack, flags, label2,
-                     0L);    // WARNING no clean of teh stack in this case (durdur)
+  Mesh2 *pTh = Carre_(n1, n2, 0, 0, stack, flags, label2,
+                       0L, false);    // WARNING no clean of teh stack in this case (durdur)
   double cpu1 = ((double) clock())/CLOCKS_PER_SEC;
   ffassert(pTh && nlayer > 0);
-  Mesh &Th = *pTh;
+  Mesh2 &Th = *pTh;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
-  int neb = Th.neb;    // nombre d'aretes fontiere
+  int neb = Th.nbe;    // nombre d'aretes fontiere
   if (verbosity > 2) {
     cout << "  -- cubeMesh_Op input: nv" << nbv << "  nt: " << nbt << " nbe " << neb << endl;
   }
@@ -4465,7 +4438,7 @@ AnyType cubeMesh_Op::operator( )(Stack stack) const {
 
   // triangle
   for (int it = 0; it < nbt; ++it) {
-    const Mesh::Element &K(Th.t(it));
+    const Mesh2::Element &K(Th.t(it));
     int i0 = Th.operator( )(K[0]);
     int i1 = Th.operator( )(K[1]);
     int i2 = Th.operator( )(K[2]);
@@ -4542,15 +4515,14 @@ AnyType cubeMesh_Op::operator( )(Stack stack) const {
 
 AnyType BuildLayeMesh_Op::operator( )(Stack stack) const {
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  Mesh *pTh = GetAny< Mesh * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
   int nlayer = (int)GetAny< long >((*enmax)(stack));
 
   ffassert(pTh && nlayer > 0);
-  Mesh &Th = *pTh;
-  Mesh *m = pTh;       // question a quoi sert *m ??
+  const Mesh2 &Th = *pTh;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
-  int neb = Th.neb;    // nombre d'aretes fontiere
+  int neb = NbBE2d(Th);    // nombre d'aretes fontiere
   if (verbosity > 2) {
     cout << "  -- BuildLayeMesh_Op input: nv" << nbv << "  nt: " << nbt << " nbe " << neb << endl;
   }
@@ -4664,7 +4636,7 @@ AnyType BuildLayeMesh_Op::operator( )(Stack stack) const {
 
   // triangle
   for (int it = 0; it < nbt; ++it) {
-    const Mesh::Element &K(Th.t(it));
+    const Mesh2::Element &K(Th[it]);
     int i0 = Th.operator( )(K[0]);
     int i1 = Th.operator( )(K[1]);
     int i2 = Th.operator( )(K[2]);
@@ -6513,11 +6485,7 @@ Mesh3 *truncmesh(const Mesh3 &Th, const long &kksplit, int *split, bool kk, cons
 void Renumb(Fem2D::Mesh3 *&pTh) {
   assert(pTh);
   const Mesh3 &Th(*pTh);    // le maillage d'origne a decoupe
-  using Fem2D::BoundaryEdge;
-  using Fem2D::Mesh;
   using Fem2D::R2;
-  using Fem2D::Triangle;
-  using Fem2D::Vertex;
   int nbv = Th.nv;
   int nbt = Th.nt;
   int *xadg = new int[nbv + 1];
@@ -7028,9 +6996,9 @@ class ExtractMeshLfromMesh : public OneOperator {
 public:
 	int cas;
 		
-	ExtractMeshLfromMesh( ) : OneOperator(atype< pmeshL >( ), atype< pmesh >( )) , cas(0) {}
+	ExtractMeshLfromMesh( ) : OneOperator(atype< pmeshL >( ), atype< const Mesh2 * >( )) , cas(0) {}
 		
-	ExtractMeshLfromMesh(int) : OneOperator(atype< pmeshL >( ), atype< pmesh >( ) , atype< E_Array >( )), cas(1) {}
+	ExtractMeshLfromMesh(int) : OneOperator(atype< pmeshL >( ), atype< const Mesh2 * >( ) , atype< E_Array >( )), cas(1) {}
 
 	E_F0 *code(const basicAC_F0 &args) const {
 		if (cas == 0) {
@@ -7051,21 +7019,21 @@ public:
     
 AnyType ExtractMeshLfromMesh_Op::operator( )(Stack stack) const {
 	MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-	Mesh *pTh = GetAny< Mesh * >((*eTh)(stack));
-	Mesh &Th = *pTh;
+	const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
+	const Mesh2 &Th = *pTh;
 	MeshPoint *mpp(MeshPointStack(stack));
 	ffassert(pTh);
 
-	typedef typename Mesh::Element T;
-	typedef typename Mesh::BorderElement B;
-	typedef typename Mesh::Vertex V;
+	typedef Mesh2::Element T;
+	typedef Mesh2::BorderElement B;
+	typedef Mesh2::Vertex V;
 
 	typedef typename MeshL::Element TL;
 	typedef typename MeshL::BorderElement BL;
 	typedef typename MeshL::Vertex VL;
 
 	int nbv = Th.nv;    // nombre de sommet
-	int nbe = Th.neb;
+	int nbe = NbBE2d(Th);
 
 	KN< long > zzempty(0);
 	KN< long > labelface(arg(1, 2, stack, zzempty));
@@ -7092,10 +7060,10 @@ AnyType ExtractMeshLfromMesh_Op::operator( )(Stack stack) const {
 		
 
 	KN< int > takevertex(Th.nv, -1);
-	KN< int > takebe(Th.neb, -1);
+	KN< int > takebe(NbBE2d(Th), -1);
 
 	int nbeLab = 0, nvL=0;
-	for (int ibe = 0; ibe < Th.neb; ++ibe) {
+	for (int ibe = 0; ibe < NbBE2d(Th); ++ibe) {
       const B &K(Th.be(ibe));
       if(labelface.N()) {
         map<int,int>::iterator mi =slf.find(K.lab) ;
@@ -7141,13 +7109,13 @@ AnyType ExtractMeshLfromMesh_Op::operator( )(Stack stack) const {
 		v[iv].lab = Th.vertices[ii].lab;
 	}
 
-	for (int ibe = 0; ibe < Th.neb; ibe++) {
+	for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
 		if (takebe[ibe] != 1) continue;
 		const B &K(Th.be(ibe));
 		int ivv[2];
 		for (int jj = 0; jj < 2; jj++) ivv[jj] = takevertex[Th.operator( )(K[jj])];
 		int ie, i = Th.BoundaryElement(ibe, ie);
-		if (&(Th[i].Edge(0,ie)) != &(K[0]))
+		if (&Th[i][(ie + 1) % 3] != &K[0])
 		  swap(ivv[0],ivv[1]);
 		(bb++)->set(v, ivv, K.lab);
 	}
@@ -8251,20 +8219,20 @@ AnyType Square_Op::operator( )(Stack stack) const {
   bool rebuildboundary=false;//(arg(7, stack, false));
   double precis_mesh(arg(6, stack, 1e-7));
       
-  Mesh *pTh = Carre_(nx, ny, 0, 0, stack, region, label, 0L);
-  Mesh &Th = *pTh;
+  Mesh2 *pTh = Carre_(nx, ny, 0, 0, stack, region, label, 0L, false);
+  Mesh2 &Th = *pTh;
 
   KN< int > takemesh(Th.nv);
   takemesh = 0;
   if (verbosity > 2)
-    cout << "  -- SquareMesh_Op input: nv" << Th.nv << "  nt: " << Th.nt << " nbe " << Th.neb
+    cout << "  -- SquareMesh_Op input: nv" << Th.nv << "  nt: " << Th.nt << " nbe " << Th.nbe
          << endl;
   typedef typename MeshS::Element T;
   typedef typename MeshS::BorderElement B;
   typedef typename MeshS::Vertex V;
   V *v = new V[Th.nv];
   T *t = new T[Th.nt];
-  B *b = new B[Th.neb];
+  B *b = new B[Th.nbe];
   // loop over 2d elements
   for (int it = 0; it < Th.nt; ++it)
     for (int iv = 0; iv < 3; ++iv) {
@@ -8289,19 +8257,19 @@ AnyType Square_Op::operator( )(Stack stack) const {
     }
 
   for (int it = 0; it < Th.nt; ++it) {
-    const Mesh::Element &K = (Th[it]);
+    const Mesh2::Element &K = (Th[it]);
     int iv[3];
     for (int i = 0; i < 3; i++) iv[i] = Th.operator( )(K[i]);
     t[it].set(v, iv, K.lab);
   }
-  for (int ibe = 0; ibe < Th.neb; ++ibe) {
-    const Mesh::BorderElement &K(Th.be(ibe));
+  for (int ibe = 0; ibe < Th.nbe; ++ibe) {
+    const Mesh2::BorderElement &K(Th.be(ibe));
     int iv[2];
     for (int i = 0; i < 2; i++) iv[i] = Th.operator( )(K[i]);
     b[ibe].set(v, iv, K.lab);
   }
   // build the moved mesh and apply option
-  MeshS *T_Th = new MeshS(Th.nv, Th.nt, Th.neb, v, t, b, cleanmesh, removeduplicate,
+  MeshS *T_Th = new MeshS(Th.nv, Th.nt, Th.nbe, v, t, b, cleanmesh, removeduplicate,
                           rebuildboundary, orientation, precis_mesh);
   T_Th->BuildGTree( );
 
@@ -8579,7 +8547,7 @@ class Movemesh_Op : public E_F0mps {
     : eTh(tth), xx(xxx), yy(yyy), zz(zzz) {
 	
 		int size;
-	if(is_same< MMesh, Mesh >::value) size=3;
+	if(is_same< MMesh, Mesh2 >::value) size=3;
 	else if(is_same< MMesh, Mesh3 >::value) size=3;	
     else if(is_same< MMesh, MeshS >::value) size=2;
 	else if(is_same< MMesh, MeshL >::value) size=1;
@@ -8829,8 +8797,7 @@ class Movemesh : public OneOperator {
   E_F0 *code(const basicAC_F0 &args) const {
 	  
 	int size;
-	if(is_same< MMesh, Mesh >::value) size=3;
-	else if(is_same< MMesh, Mesh3 >::value) size=3;	
+	if(is_same< MMesh, Mesh3 >::value) size=3;	
 	else if(is_same< MMesh, MeshS >::value) size=2;
 	else if(is_same< MMesh, MeshL >::value) size=1;
 	
@@ -8856,7 +8823,7 @@ class Movemesh : public OneOperator {
 
 // special instance movemesh from 2D to 3D surface
 template<>
-basicAC_F0::name_and_type Movemesh_Op< Mesh >::name_param[] = {
+basicAC_F0::name_and_type Movemesh_Op< Mesh2 >::name_param[] = {
   {"transfo", &typeid(E_Array)},       // 0
   {"reftri", &typeid(KN_< long >)},    // 1
   {"refedge", &typeid(KN_< long >)},
@@ -8869,33 +8836,33 @@ basicAC_F0::name_and_type Movemesh_Op< Mesh >::name_param[] = {
   //{"rebuildboundary", &typeid(bool)}     // 9
 };
 
-template<>
-AnyType Movemesh_Op< Mesh >::operator( )(Stack stack) const {
+// movemesh23: the code for the 2D mesh (Mesh2)
+AnyType Movemesh23_code(const Movemesh_Op< Mesh2 > &op, Stack stack) {
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  Mesh *pTh = GetAny< Mesh * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*op.eTh)(stack));
   ffassert(pTh);
   MeshPoint *mpp(MeshPointStack(stack));
 
-  typedef typename Mesh::Element T;
-  typedef typename Mesh::BorderElement B;
-  typedef typename Mesh::Vertex V;
-  Mesh &Th = *pTh;    // tthe 2D mesh
+  typedef Mesh2::Element T;
+  typedef Mesh2::BorderElement B;
+  typedef Mesh2::Vertex V;
+  const Mesh2 &Th = *pTh;    // tthe 2D mesh
 
   typedef typename MeshS::Element TS;
   typedef typename MeshS::BorderElement BS;
   typedef typename MeshS::Vertex VS;
   // arguments
   KN< long > zzempty;
-  KN< long > nrT(arg(1, 5, stack, zzempty));
-  KN< long > nrB(arg(2, 6, stack, zzempty));
-  double precis_mesh(arg(3, stack, 1e-7));
-  long orientation(arg(4, stack, 1L));
-  bool cleanmesh(arg(7, stack, true));
-  bool removeduplicate(arg(8, stack, false));
-  bool rebuildboundary=false;//(arg(9, stack, false));
+  KN< long > nrT(op.arg(1, 5, stack, zzempty));
+  KN< long > nrB(op.arg(2, 6, stack, zzempty));
+  double precis_mesh(op.arg(3, stack, 1e-7));
+  long orientation(op.arg(4, stack, 1L));
+  bool cleanmesh(op.arg(7, stack, true));
+  bool removeduplicate(op.arg(8, stack, false));
+  bool rebuildboundary=false;//(op.arg(9, stack, false));
 
   if (verbosity > 5)
-    cout << "before movemesh: Vertex " << Th.nv << " Triangles " << Th.nt << " Edges " << Th.neb
+    cout << "before movemesh: Vertex " << Th.nv << " Triangles " << Th.nt << " Edges " << NbBE2d(Th)
          << endl;
 
   // map to change lab
@@ -8913,11 +8880,12 @@ AnyType Movemesh_Op< Mesh >::operator( )(Stack stack) const {
   // copy to clean proprely the stack
   VS *vS = new VS[Th.nv];
   TS *tS = new TS[Th.nt];
-  BS *bS = new BS[Th.neb];
+  BS *bS = new BS[NbBE2d(Th)];
   KN< int > takemesh(Th.nv);
   takemesh = 0;
 
   // apply the geometric transfo and copy vertices
+  Expression xx = op.xx, yy = op.yy, zz = op.zz;
   assert((xx) && (yy) && (zz));
 
   for (int it = 0; it < Th.nt; it++)
@@ -8942,7 +8910,7 @@ AnyType Movemesh_Op< Mesh >::operator( )(Stack stack) const {
   }
 
   // copy border elements
-  for (int ibe = 0; ibe < Th.neb; ibe++) {
+  for (int ibe = 0; ibe < NbBE2d(Th); ibe++) {
     const B &K(Th.be(ibe));
     int iv[2];
     for (int i = 0; i < 2; i++) iv[i] = Th.operator( )(K[i]);
@@ -8950,7 +8918,7 @@ AnyType Movemesh_Op< Mesh >::operator( )(Stack stack) const {
   }
 
   // build the moved mesh and apply option
-  MeshS *T_Th = new MeshS(Th.nv, Th.nt, Th.neb, vS, tS, bS, cleanmesh, removeduplicate,
+  MeshS *T_Th = new MeshS(Th.nv, Th.nt, NbBE2d(Th), vS, tS, bS, cleanmesh, removeduplicate,
                           rebuildboundary, orientation, precis_mesh);
 
   // apply the change of elements and borderelements references
@@ -8974,35 +8942,31 @@ AnyType Movemesh_Op< Mesh >::operator( )(Stack stack) const {
   return T_Th;
 }
 
-const Mesh * MoveTheMesh(const MeshS &Th,const KN_<double> & U,const KN_<double> &V,bool orientation)
+template<>
+AnyType Movemesh_Op< Mesh2 >::operator( )(Stack stack) const { return Movemesh23_code(*this, stack); }
+
+// movemesh(ThS,transfo=[X,Y]): the 2D mesh of a surface mesh moved in the plane
+const Mesh2 * MoveTheMesh2(const MeshS &Th,const KN_<double> & U,const KN_<double> &V,bool orientation)
 {
-  using  Fem2D::Triangle;
-  using  Fem2D::Vertex;
+  typedef Mesh2::Vertex Vertex2;
   using  Fem2D::R2;
-  using  Fem2D::BoundaryEdge;
-  using  Fem2D::Mesh;
- // using  Fem2D::R;
-  using  Fem2D::MeshPointStack;
   int nbv=Th.nv;
   int nbt=Th.nt;
   int neb=Th.nbe;
-  Vertex * v= new Vertex[nbv];
-  Triangle *t= new Triangle[nbt];
-  BoundaryEdge *b= new BoundaryEdge[neb];
-  Vertex *vv=v;
+  Vertex2 * v= new Vertex2[nbv];
+  Triangle2 *t= new Triangle2[nbt];
+  BoundaryEdge2 *b= new BoundaryEdge2[neb];
   for (int i=0;i<nbv;i++)
    {
      R2 P(U[i],V[i]);
-     vv->x=P.x;
-     vv->y=P.y;
-     vv->lab = Th(i).lab;
-     vv++;
+     v[i].x=P.x;
+     v[i].y=P.y;
+     v[i].lab = Th(i).lab;
     }
-  Triangle *tt= t;
+  Triangle2 *tt= t;
   int nberr=0;
   double atotal=0,atotal0=0;
-  double amax=-1e100,amin=1e100;
-    int ineg=0, ipos =0;
+  int ineg=0, ipos =0;
   for (int i=0;i<nbt;i++)
     {
        atotal0 += Th[i].mesure();
@@ -9011,8 +8975,6 @@ const Mesh * MoveTheMesh(const MeshS &Th,const KN_<double> & U,const KN_<double>
         if( a<0 ) ineg++;
         else if (a>0) ipos++;
       atotal +=  a;
-      amax=max(a,amax);
-      amin=min(a,amin);
     }
   double  eps = 1e-6 * max(abs(atotal),1e-100)/atotal0;
   bool rev=(atotal<0);
@@ -9041,7 +9003,10 @@ const Mesh * MoveTheMesh(const MeshS &Th,const KN_<double> & U,const KN_<double>
             if ( nberr % 5 )  cerr << "\n\t";}
          }
        else
-        (*tt++).set(v,i0,i1,i2,Th[i].lab,a);
+        {
+          int iv[3]={i0,i1,i2};
+          (*tt++).set(v,iv,Th[i].lab);
+        }
 
    }
     if (nberr)
@@ -9057,26 +9022,20 @@ const Mesh * MoveTheMesh(const MeshS &Th,const KN_<double> & U,const KN_<double>
       return 0;
       }
 
-    BoundaryEdge * bb=b;
   for (int i=0;i<neb;i++)
     {
      int i1=Th(Th.be(i)[0]);
      int i2=Th(Th.be(i)[1]);
      int lab=Th.be(i).lab;
      if(rev) swap(i1,i2);
-     *bb++ = BoundaryEdge(v,i1,i2,lab);
+     int iv[2]={i1,i2};
+     b[i].set(v,iv,lab);
     }
- {
-  Mesh * m = new Mesh(nbv,nbt,neb,v,t,b);
-  R2 Pn,Px;
-  m->BoundingBox(Pn,Px);
-  m->quadtree=new Fem2D::FQuadTree(m,Pn,Px,m->nv);
-  return m;
-
-}
+  return new Mesh2(nbv,nbt,neb,v,t,b);
 }
 // movemesh
 
+// movemesh(ThS,transfo=[X,Y]): a 2D mesh from a surface mesh
 class Movemesh_OpS2 : public E_F0mps {
  public:
   Expression eTh;
@@ -9114,17 +9073,14 @@ class Movemesh_OpS2 : public E_F0mps {
           Z=to< double >((*a)[2]);
     }
   }
-
   AnyType operator( )(Stack stack) const;
 };
 class MovemeshS2 : public OneOperator {
  public:
   int cas;
-  typedef const Mesh *pmesh;
+  typedef const Mesh2 *pmesh2;
   typedef const MeshS *pmeshS;
-  MovemeshS2( ) : OneOperator(atype< pmesh >( ), atype< pmeshS >( )), cas(0) {}
-
- // MovemeshS2(int) : OneOperator(atype< pmesh >( ), atype< pmeshS >( ), atype< E_Array >( )), cas(1) {}
+  MovemeshS2( ) : OneOperator(atype< pmesh2 >( ), atype< pmeshS >( )), cas(0) {}
 
   E_F0 *code(const basicAC_F0 &args) const {
       return new Movemesh_OpS2(args, t[0]->CastTo(args[0]));
@@ -9132,8 +9088,6 @@ class MovemeshS2 : public OneOperator {
 };
 
 AnyType Movemesh_OpS2::operator( )(Stack stack) const {
-    typedef const Mesh *pmesh;
-    typedef const MeshS *pmeshS;
 
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
   MeshS *pTh = GetAny< MeshS * >((*eTh)(stack));
@@ -9179,10 +9133,10 @@ AnyType Movemesh_OpS2::operator( )(Stack stack) const {
             }
         }
 
-  const Mesh *pThr= MoveTheMesh(Th,U,V,orientation);
+  const Mesh2 *pThr= MoveTheMesh2(Th,U,V,orientation);
   *mp=mps;
   Add2StackOfPtr2FreeRC(stack,pThr);
-  return SetAny<pmesh>(pThr);
+  return SetAny<const Mesh2 *>(pThr);
 }
 
 // instance arguments for meshS
@@ -9193,31 +9147,32 @@ basicAC_F0::name_and_type Movemesh_OpS2::name_param[] = {
   {"orientation", &typeid(bool)}    // 2
 };
 
+// movemesh23 of the 2D mesh
 template<>
-class Movemesh< Mesh > : public OneOperator {
+class Movemesh< Mesh2 > : public OneOperator {
  public:
   int cas;
-  typedef const Mesh *pmesh;
+  typedef const Mesh2 *pmesh2;
   typedef const MeshS *pmeshS;
-  Movemesh( ) : OneOperator(atype< pmeshS >( ), atype< pmesh >( )), cas(0) {}
+  Movemesh( ) : OneOperator(atype< pmeshS >( ), atype< pmesh2 >( )), cas(0) {}
 
-  Movemesh(int) : OneOperator(atype< pmeshS >( ), atype< pmesh >( ), atype< E_Array >( )), cas(1) {}
+  Movemesh(int) : OneOperator(atype< pmeshS >( ), atype< pmesh2 >( ), atype< E_Array >( )), cas(1) {}
 
   E_F0 *code(const basicAC_F0 &args) const {
     if (cas == 0) {
-      return new Movemesh_Op< Mesh >(args, t[0]->CastTo(args[0]));
+      return new Movemesh_Op< Mesh2 >(args, t[0]->CastTo(args[0]));
     } else if (cas == 1) {
       const E_Array *a = dynamic_cast< const E_Array * >(args[1].LeftValue( ));
 
       ffassert(a);
       if (a->size( ) != 3) {
-        CompileError("movemesh(Th,[X,Y,Z],...) need 3 componates in array ", atype< pmesh >( ));
+        CompileError("movemesh(Th,[X,Y,Z],...) need 3 componates in array ", atype< pmesh2 >( ));
       }
 
       Expression X = to< double >((*a)[0]);
       Expression Y = to< double >((*a)[1]);
       Expression Z = to< double >((*a)[2]);
-      return new Movemesh_Op< Mesh >(args, t[0]->CastTo(args[0]), X, Y, Z);
+      return new Movemesh_Op< Mesh2 >(args, t[0]->CastTo(args[0]), X, Y, Z);
     } else {
       return 0;
     }
@@ -9827,7 +9782,6 @@ static void Load_Init_msh3( ) {
   Dcl_Type< listMesh3 >( );
   Dcl_Type< listMeshS >( );
   Dcl_Type< listMeshL >( );
-  typedef const Mesh *pmesh;
   typedef const Mesh3 *pmesh3;
   typedef const MeshS *pmeshS;
   typedef const MeshL *pmeshL;
@@ -9847,7 +9801,7 @@ static void Load_Init_msh3( ) {
 
   Global.Add("deplacement", "(", new DeplacementTab);       // movemesh ?
   Global.Add("checkbemesh", "(", new CheckManifoldMesh);    // ??
-  Global.Add("buildlayers", "(", new BuildLayerMesh);
+  Global.Add("buildlayers", "(", new BuildLayerMesh);    // mesh -> mesh3
 
   Global.Add("trunc", "(", new Op_trunc_mesh3);
   Global.Add("gluemesh", "(", new Op_GluMesh3tab);
@@ -9905,8 +9859,7 @@ static void Load_Init_msh3( ) {
   Global.Add("movemesh3", "(", new Movemesh< Mesh3 >);
   Global.Add("movemesh", "(", new Movemesh< Mesh3 >(1));
 
-  Global.Add("movemesh23", "(", new Movemesh< Mesh >);
-  // Global.Add("movemesh", "(", new Movemesh<Mesh>(1));
+  Global.Add("movemesh23", "(", new Movemesh< Mesh2 >);    // mesh -> meshS
   //  Global.Add("movemesh", "(", new MovemeshS2(1)); genere un ambiguete on vide ...
     Global.Add("movemesh", "(", new MovemeshS2);
 
@@ -9928,8 +9881,8 @@ static void Load_Init_msh3( ) {
   Global.Add("buildBdMesh", "(", new BuildMeshLFromMeshS);
 
   Global.Add("extract", "(", new ExtractMesh< MeshS, MeshL >);    // take a MeshS in arg and return a part of MeshL
-  Global.Add("extract", "(", new ExtractMeshLfromMesh);    // take a Mesh in arg and return a part of MeshL
-  Global.Add("extract", "(", new ExtractMeshLfromMesh(1));    
+  Global.Add("extract", "(", new ExtractMeshLfromMesh);    // take a 2D mesh in arg and return a part of MeshL
+  Global.Add("extract", "(", new ExtractMeshLfromMesh(1));
   
   Global.Add("OrientNormal", "(", new OrientNormal<MeshS>);
   Global.Add("OrientNormal", "(", new OrientNormal<MeshL>);

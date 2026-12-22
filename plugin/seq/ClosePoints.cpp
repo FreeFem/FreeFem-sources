@@ -27,6 +27,7 @@
 
 #include <ff++.hpp>
 #include <AFunction_ext.hpp>
+#include "mesh2d_generic.hpp"    // Mesh2dTools: quadtree of vertices, boundary edge of two vertices
 using namespace Fem2D;
 
 static bool debug = false;
@@ -818,9 +819,10 @@ KN< long > *CloseTo(Stack stack, double const &eps, Transpose< KNM< double > * >
 }
 
 template< bool inv >
-KN< long > *CloseTo(Stack stack, double const &eps, pmesh const &pTh, KNM< double > *const &pq) {
+KN< long > *CloseTo(Stack stack, double const &eps, Mesh2 const *const &pTh, KNM< double > *const &pq) {
+  typedef Mesh2dTools Tools;
   ffassert(pTh && pq);
-  const Mesh &Th = *pTh;
+  const Mesh2 &Th = *pTh;
   const KNM< double > Q = *pq;
   int np = Q.N( );
   assert(Q.M( ) >= 2);
@@ -834,9 +836,9 @@ KN< long > *CloseTo(Stack stack, double const &eps, pmesh const &pTh, KNM< doubl
     }
   }
 
-  for (int i = 0; i < Th.neb; i++) {
-    b[Th(Th.bedges[i][0])] = 1;
-    b[Th(Th.bedges[i][1])] = 1;
+  for (int i = 0; i < Tools::nbe(Th); i++) {
+    b[Th(Th.be(i)[0])] = 1;
+    b[Th(Th.be(i)[1])] = 1;
   }
 
   *pr = -1L;
@@ -847,8 +849,7 @@ KN< long > *CloseTo(Stack stack, double const &eps, pmesh const &pTh, KNM< doubl
     cout << " CloseTo (border): Th.nv " << Th.nv << " " << nv<< " "<< b.sum()  << "/ " << Pmin << " " << Pmax << endl;
   }
 
-  FQuadTree *quadtree =
-    new FQuadTree(pTh, Pmin, Pmax, nv);    // put all the old vertices in the quadtree
+  Tools::QuadTree *quadtree = Tools::newQuadTree(Th, Pmin, Pmax, nv);    // put all the old vertices in the quadtree
 
   // copy of the old vertices
   for (int i = 0; i < Th.nv; i++) {
@@ -862,7 +863,7 @@ KN< long > *CloseTo(Stack stack, double const &eps, pmesh const &pTh, KNM< doubl
   int kk=0;
   for (int j = 0; j < np; ++j) {
     R2 P(Q(j, 0), Q(j, 1));
-    Vertex *pV = quadtree->ToClose(P, eps);
+    Tools::V *pV = quadtree->ToClose(P, eps);
     if (pV) {
       kk++;
       pV = quadtree->NearestVertex(P);
@@ -1133,8 +1134,8 @@ long ff_flann_search(KNM_< double > const &P, KNM_< double > const &Q, double co
 
 #endif
 using bamg::BinaryRand;
-int WalkInTriangle(const Mesh &Th, int it, double *lambda, R2 PF) {
-  const Triangle &T(Th[it]);
+int WalkInTriangle(const Mesh2 &Th, int it, double *lambda, R2 PF) {
+  const Mesh2::Element &T(Th[it]);
   const R2 Q[3] = {(const R2)T[0], (const R2)T[1], (const R2)T[2]};
 
   R2 P = lambda[0] * Q[0] + lambda[1] * Q[1] + lambda[2] * Q[2];
@@ -1161,7 +1162,7 @@ int WalkInTriangle(const Mesh &Th, int it, double *lambda, R2 PF) {
     if (l[0] < eps && lambda[0] != l[0]) neg[k++] = 0;
     if (l[1] < eps && lambda[1] != l[1]) neg[k++] = 1;
     if (l[2] < eps && lambda[2] != l[2]) neg[k++] = 2;
-    R eps1 = T.area * 1.e-5;
+    R eps1 = Mesh2dTools::area(T) * 1.e-5;
 
     if (k == 2)    // 2
     {
@@ -1201,11 +1202,11 @@ int WalkInTriangle(const Mesh &Th, int it, double *lambda, R2 PF) {
   if (lambda[2] < 0) lambda[jj] += lambda[2], lambda[2] = 0;
   return kk;
 }
-BoundaryEdge *Cut(const Mesh &Th, R2 P, R2 &PF) {
+const Mesh2dTools::B *Cut(const Mesh2 &Th, R2 P, R2 &PF) {
   R2 PHat;
   bool outside;
   R l[3];
-  const Triangle *K = Th.Find(P, PHat, outside);
+  const Mesh2::Element *K = Th.Find(P, PHat, outside);
   ffassert(!outside);
   int it = Th(K);
   PHat.toBary(l);
@@ -1219,7 +1220,7 @@ BoundaryEdge *Cut(const Mesh &Th, R2 P, R2 &PF) {
     if (itt == it || itt < 0) {
       PF = Th[it](R2(l + 1));    // point de sortie
       int i1 = Th(it, (jj + 1) % 3), i2 = Th(it, (jj + 2) % 3);
-      return Th.TheBoundaryEdge(i1, i2);
+      return Mesh2dTools::boundaryEdge(Th, i1, i2);
     }
     it = itt;
     l[j] = 0;
@@ -1229,9 +1230,9 @@ BoundaryEdge *Cut(const Mesh &Th, R2 P, R2 &PF) {
   }
   return 0;
 }
-long BorderIntersect(pmesh const &pTh, KN_< double > const &IX, KN_< double > const &IY,
+long BorderIntersect(Mesh2 const *const &pTh, KN_< double > const &IX, KN_< double > const &IY,
                      KN_< double > const &OX, KN_< double > const &OY, KN_< long > const &cL) {
-  const Mesh &Th = *pTh;
+  const Mesh2 &Th = *pTh;
   KN_< double > ox = OX, oy = OY;
   KN_< long > L = cL;
   int np = IX.N( );
@@ -1240,7 +1241,7 @@ long BorderIntersect(pmesh const &pTh, KN_< double > const &IX, KN_< double > co
   for (int i = 0; i < np; ++i) {
     R2 P(IX[i], IY[i]);
     R2 Q(OX[i], OY[i]);
-    BoundaryEdge *e = Cut(Th, P, Q);
+    const Mesh2dTools::B *e = Cut(Th, P, Q);
 
     if (e) {
       L[i] = e->lab;
@@ -1275,13 +1276,13 @@ static void init( ) {
   Global.Add("ClosePoints", "(",
              new OneOperator2s_< KN< long > *, double, KNM_< double > >(CloseTo< false >));
   Global.Add("ClosePoints", "(",
-             new OneOperator3s_< KN< long > *, double, pmesh, KNM< double > * >(CloseTo< false >));
+             new OneOperator3s_< KN< long > *, double, pmesh2, KNM< double > * >(CloseTo< false >));
   Global.Add("ClosePoints1", "(",
              new OneOperator2s_< KN< long > *, double, KNM_< double > >(CloseTo< true >));
   Global.Add("ClosePoints1", "(",
-             new OneOperator3s_< KN< long > *, double, pmesh, KNM< double > * >(CloseTo< true >));
+             new OneOperator3s_< KN< long > *, double, pmesh2, KNM< double > * >(CloseTo< true >));
   Global.Add("BorderIntersect", "(",
-             new OneOperator6_< long, pmesh, KN_< double >, KN_< double >, KN_< double >,
+             new OneOperator6_< long, pmesh2, KN_< double >, KN_< double >, KN_< double >,
                                 KN_< double >, KN_< long > >(BorderIntersect));
 }
 

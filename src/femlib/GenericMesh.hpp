@@ -506,6 +506,11 @@ class GenericMesh : public RefCounter
 {
 public:
   typedef GenericMesh GMesh;
+  // a number of the mesh, unique in the run: a mesh freed then another one built at the same address are not the
+  // same mesh for the current point (MeshPoint::meshuid). One counter for each kind of mesh (static of the
+  // template), and the kind of mesh in the 4 low bits: two meshes of different kinds never have the same number
+  static int NewMeshUid() { static int count = 0; return 16 * (++count) + 3 * (V::Rd::d - 1) + (T::RdHat::d - 1); }
+  int uid = NewMeshUid();
   typedef T Element;
   typedef typename V::Rd Rd;
   typedef typename Rd::R R;
@@ -767,7 +772,9 @@ public:
 
   //  const Element * Find(const Rd & P) const ;
   const Element * Find(Rd P, RdHat & Phat,bool & outside,const Element * tstart=0) const
-  {return EF23::Find<GMesh>(*this,this->gtree,P,Phat,outside,tstart);}
+  { // the tree of the vertices is built at the first search if the mesh did not build it (2D mesh)
+    if(!this->gtree) const_cast<GenericMesh*>(this)->BuildGTree();
+    return EF23::Find<GMesh>(*this,this->gtree,P,Phat,outside,tstart);}
 
   R mesure(){ return mes;}
   R bordermesure(){ return mesb;}
@@ -822,14 +829,16 @@ void GenericMesh<T,B,V>::BuildjElementConteningVertex()
     for(int i=0;i<nv;++i)
 	if (ElementConteningVertex[i]<0)
 	    if(kerr<10) lerr[kerr++]=i;
-    if(kerr)
+    // 2D mesh: a vertex in no triangle is accepted (some tools produce such meshes)
+    const bool orphanok = (Rd::d==2 && RdHat::d==2);
+    if(kerr && (!orphanok || verbosity>1))
       {
-	cerr << " Fatal error: some vertex are not at least in one element  \n       :   " ;
+	cerr << (orphanok ? " Warning: some vertex are not at least in one element  \n       :   " : " Fatal error: some vertex are not at least in one element  \n       :   ") ;
 	for(int i=0;i<kerr;++i)
 	    cerr << " " << lerr[i];
 	cerr << endl;
       }
-    ffassert(kerr==0);//  Sure Error.
+    ffassert(kerr==0 || orphanok);//  Sure Error.
 
 }
     template<typename T,typename B,typename V>
@@ -1918,7 +1927,7 @@ DataFENodeDF GenericMesh<T,B,V>::BuildDFNumbering(int ndfon[NbTypeItemElement],i
 	    for(int i=0;i<m;i++)
 	      {
 		Key ki=keys[i],kio=ki;
-		typename HashTable<Key,Key>::iterator pe= equi.find(ki);
+		typename HashTable<Key,Key>::iterator pe= equi.n ? equi.find(ki) : nullptr;
 		  if(pe) {   ki= pe->v;  }
 		typename HashTable<Key,int>::iterator pk= h.find(ki);
 		if(!pk)
@@ -1933,7 +1942,7 @@ DataFENodeDF GenericMesh<T,B,V>::BuildDFNumbering(int ndfon[NbTypeItemElement],i
 	      }
 	  }
       }
-       if(verbosity)
+       if(verbosity > ((Rd::d==2 && RdHat::d==2) ? 2 : 0))    // 2D mesh: no message at verbosity 1 and 2
 	 {   cout << "  -- Build Nodes/DF on mesh :   n.v. " << nv <<  ", n. elmt. " << nt << ", n b. elmt. " <<nbe << endl;
 	     cout << "     nb of Nodes " << nbNodes << "    nb of DoF   " << NbOfDF <<"  DFon="
 	          << ndfon[0]<<ndfon[1]<<ndfon[2]<<ndfon[3]<<endl ;

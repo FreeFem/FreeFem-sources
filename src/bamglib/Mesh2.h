@@ -173,7 +173,7 @@ namespace bamg {
     I2 i;    // allow to use i.x, and i.y in long int (beware of scale and centering)
     R2 r;    // allow to use r.x, and r.y in double
     Metric m;
-    Int4 ReferenceNumber;
+    Int4 ReferenceNumber = 0;    // 0 until it is set (develop reads it uninitialised, in practice 0)
     Direction DirOfSearch;
     union {
       Triangle *t;    // one triangle which contained  the vertex

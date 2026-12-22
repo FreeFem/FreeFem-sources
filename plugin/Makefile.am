@@ -36,7 +36,7 @@ seq/Element_P2pnc.cpp \
 seq/Element_P3.cpp \
 seq/Element_P3.hpp \
 seq/Element_P3dc.cpp \
-seq/Element_P3dc.hpp \
+seq/mesh2d_generic.hpp seq/Element_P3dc.hpp \
 seq/Element_P4.cpp \
 seq/Element_P4.hpp \
 seq/Element_P4dc.cpp \
@@ -49,8 +49,6 @@ seq/FreeFemQA.cpp \
 seq/Geometry.hpp \
 seq/GeometryQA.cpp \
 seq/IncompleteCholesky.cpp \
-seq/LayerMesh.cpp \
-seq/LayerMesh.hpp \
 seq/MUMPS.cpp \
 seq/MUMPS_seq.cpp \
 seq/MetricKuate.cpp \
@@ -64,8 +62,6 @@ seq/Shur-Complement.cpp \
 seq/SortedList.h \
 seq/SuperLu.cpp \
 seq/TensorK.hpp \
-seq/TransfoMesh_v2.cpp \
-seq/TransfoMesh_v2.hpp \
 seq/UMFPACK64.cpp \
 seq/vortextools.cpp \
 seq/VTK_writer.cpp \
@@ -75,7 +71,6 @@ seq/aniso.cpp \
 seq/bfstream.cpp \
 seq/bmo.cpp \
 seq/bmo.hpp \
-seq/buildlayer.cpp \
 seq/clapack.h \
 seq/cmaes.cpp \
 seq/cmaes.h \

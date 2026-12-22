@@ -145,15 +145,14 @@ double funcs1(Stack s, const double &a) { return a; }
 
 // OneOperator1s_   s => add stack  to parameter of the function ...
 // _ => pass const reference ...
-typedef pair< pferbasearray, int > pferarray;
-
-double mytest(Stack stack, pferarray const &p) {
+// an array of FE functions on a 2D mesh
+double mytest(Stack stack, pf2rarray const &p) {
   double ret = 0;
 
   typedef double K;
   int comp = p.second;
   cout << " " << comp << endl;    // Numero de la composation generalement 0
-  pferbasearray pa = p.first;
+  pf2rbasearray pa = p.first;
   int N = pa->N;
   cout << " N = " << N << " ";
 
@@ -198,7 +197,7 @@ static void Load_Init( ) {
                        KN< double > *, KN< double > *, KN< double > *, KN< double > * >(
       CppModTemplate8));
 
-  Global.Add("test", "(", new OneOperator1s_< double, pferarray >(mytest));
+  Global.Add("test", "(", new OneOperator1s_< double, pf2rarray >(mytest));
 }
 
 LOADFUNC(Load_Init)

@@ -363,7 +363,7 @@ int DistanceIso0(const Tet &K, double *f, double *fK) {
   return ret;
 }
 
-int DistanceIso0(const Triangle &K, double *f, double *fK) {
+int DistanceIso0(const Mesh2::Element &K, double *f, double *fK) {
   // fk value f
 
   const double eps = 1e-16;
@@ -469,8 +469,8 @@ class Distance2d_Op : public E_F0mps {
 
 basicAC_F0::name_and_type Distance2d_Op::name_param[] = {{"distmax", &typeid(double)}};
 
-pair< double, long > Add(const Mesh &Th, int kk, int ee, double *fv) {
-  const Triangle &K = Th[kk];
+pair< double, long > Add(const Mesh2 &Th, int kk, int ee, double *fv) {
+  const Mesh2::Element &K = Th[kk];
   int a = (ee + 1) % 3;
   int b = (ee + 2) % 3;
   int q = ee;
@@ -502,8 +502,8 @@ pair< double, long > Add(const Mesh3 &Th, int kk, int ee, double *fv) {
   return pair< double, long >(fq, kk * 4 + ee);
 }
 
-int DistanceIso0(const Mesh &Th, int k, double *f, double *fv) {
-  typedef Mesh::Element Elem;
+int DistanceIso0(const Mesh2 &Th, int k, double *f, double *fv) {
+  typedef Mesh2::Element Elem;
   const int nbve = 3;
   const Elem &K = Th[k];
   int iK[nbve] = {Th(k, 0), Th(k, 1), Th(k, 2)};
@@ -545,10 +545,10 @@ int DistanceIso0(const Mesh3 &Th, int k, double *f, double *fv) {
   return cas;
 }
 
-template< class Mesh >
-AnyType Distance(Stack stack, const Mesh *pTh, Expression eff, KN< double > *pxx, double dmax) {
-  typedef typename Mesh::Element Elem;
-  const int nbve = Mesh::Rd::d + 1;
+template< class MMesh >
+AnyType Distance(Stack stack, const MMesh *pTh, Expression eff, KN< double > *pxx, double dmax) {
+  typedef typename MMesh::Element Elem;
+  const int nbve = MMesh::Rd::d + 1;
   debug = 0;
   if (verbosity > 99) {
     debug = 1;
@@ -559,7 +559,7 @@ AnyType Distance(Stack stack, const Mesh *pTh, Expression eff, KN< double > *pxx
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
   double isovalue = 0.;
   ffassert(pTh);
-  const Mesh &Th(*pTh);
+  const MMesh &Th(*pTh);
   long nbv = Th.nv;    // nombre de sommet
   long nbt = Th.nt;    // nombre de triangles
   // long  nbe=Th.neb; // nombre d'aretes fontiere
@@ -677,9 +677,9 @@ AnyType Distance2d_Op::operator( )(Stack stack) const {
 
   KN< double > *pxx = 0;
   pxx = GetAny< KN< double > * >((*exx)(stack));
-  const Mesh *pTh = GetAny< const Mesh * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
 
-  return Distance< Mesh >(stack, pTh, eff, pxx, dmax);
+  return Distance< Mesh2 >(stack, pTh, eff, pxx, dmax);
 }
 
 class Distance3d_Op : public E_F0mps {
@@ -732,9 +732,8 @@ AnyType Distance3d_Op::operator( )(Stack stack) const {
 
 class Distance2d_P1 : public OneOperator {
  public:
-  typedef const Mesh *pmesh;
   Distance2d_P1( )
-    : OneOperator(atype< long >( ), atype< pmesh >( ), atype< double >( ),
+    : OneOperator(atype< long >( ), atype< const Mesh2 * >( ), atype< double >( ),
                   atype< KN< double > * >( )) {}
 
   E_F0 *code(const basicAC_F0 &args) const {
@@ -757,9 +756,6 @@ class Distance3d_P1 : public OneOperator {
 };
 
 static void finit( ) {
-  typedef const Mesh *pmesh;
-  typedef const Mesh3 *pmesh3;
-
   Global.Add("distance", "(", new Distance2d_P1);
   Global.Add("distance", "(", new Distance3d_P1);
   Global.Add("checkdist", "(", new OneOperator2< double, double, double >(CheckDist));

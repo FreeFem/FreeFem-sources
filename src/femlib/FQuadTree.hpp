@@ -34,7 +34,6 @@ const IntQuad MaxISize = ( 1L << MaxDeep);
    add bool nearest=false Mai 20128 FH. for inytersect mesh 
      Vertex *  ToClose(const R2 & ,R ,long,long,bool nearest=false);
  */
-class Mesh;
 //typename Vertex;
 
 class FQuadTree {
@@ -88,7 +87,6 @@ class FQuadTree {
 
 public:
   QuadTreeBox * root;
-  const Mesh *th;
 
   long NbQuadTreeBoxSearch,NbVerticesSearch;
   long NbQuadTreeBox,NbVertices;
@@ -156,8 +154,6 @@ void  ILineTo(long i,long j)
     return sb->bc++;
   }
   ~FQuadTree();
-  FQuadTree(const Mesh* t,long tnv,R2 Pmin,R2 Pmax,long nbv=-1);
-  FQuadTree(const Mesh * t,R2 Pmin,R2 Pmax,long nbv=-1);
   FQuadTree(Vertex * v,R2 Pmin,R2 Pmax,long nbv);
   FQuadTree();
   friend ostream& operator <<(ostream& f, const  FQuadTree & qt);

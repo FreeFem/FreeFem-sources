@@ -31,19 +31,18 @@
 #include "ff++.hpp"
 #include "AFunction_ext.hpp"
 
-template<class Mesh> struct nbvertexElement { static const  int value = Mesh::Element::nv; };
-template<> struct nbvertexElement<Mesh> { static const  int value = Mesh::Element::NbV; };
+template<class MMesh> struct nbvertexElement { static const  int value = MMesh::Element::nv; };
 
-template<class Mesh,class K>
-long connexecomponantea(const Mesh * pTh,KN<K>* pcc)
+template<class MMesh,class K>
+long connexecomponantea(const MMesh * pTh,KN<K>* pcc)
 {
-    const Mesh & Th= *pTh;
+    const MMesh & Th= *pTh;
     const long nv = Th.nv;
     const long nt = Th.nt;
-    const int d = Mesh::Rd::d;
-    const int dh = Mesh::RdHat::d;
+    const int d = MMesh::Rd::d;
+    const int dh = MMesh::RdHat::d;
 
-    const long  nvk = nbvertexElement<Mesh>::value;
+    const long  nvk = nbvertexElement<MMesh>::value;
    if(verbosity>9)  cout << " nvk ="<< nvk << endl;
     if(pcc->N() != Th.nt) pcc->resize(Th.nt);
     KN<K> & cc=*pcc;
@@ -86,16 +85,16 @@ long connexecomponantea(const Mesh * pTh,KN<K>* pcc)
         " dim = " << d << " dim s " << dh <<  endl;
     return nc;
 }
-template<class Mesh,class K>
-long connexecomponantev(const Mesh * pTh,KN<K>* pcc)
+template<class MMesh,class K>
+long connexecomponantev(const MMesh * pTh,KN<K>* pcc)
 {
-    const Mesh & Th= *pTh;
+    const MMesh & Th= *pTh;
     const long nv = Th.nv;
     const long nt = Th.nt;
-    const int d = Mesh::Rd::d;
-    const int dh = Mesh::RdHat::d;
+    const int d = MMesh::Rd::d;
+    const int dh = MMesh::RdHat::d;
 
-    const long  nvk = nbvertexElement<Mesh>::value;
+    const long  nvk = nbvertexElement<MMesh>::value;
    if(verbosity>9)  cout << " nvk ="<< nvk << endl;
     if(pcc->N() != Th.nv) pcc->resize(Th.nv);
     KN<K> & cc=*pcc;
@@ -139,19 +138,19 @@ long connexecomponantev(const Mesh * pTh,KN<K>* pcc)
     return nc;
 }
 
-template<class Mesh,class K>
-long connexecomponante(const Mesh * pTh,KN<K>* pcc,long flags)
+template<class MMesh,class K>
+long connexecomponante(const MMesh * pTh,KN<K>* pcc,long flags)
 {
     if(verbosity) cout << " ConnectedComponents closure flags "<< flags <<endl;
     long nbc =0;
-    const Mesh & Th= *pTh;
+    const MMesh & Th= *pTh;
     if(flags==1) //  data on element ..
     {
         KN<long> cv(pTh->nv);
         nbc = connexecomponantev(pTh,&cv);
         if( pcc->N() != Th.nt) pcc->resize(Th.nt);
         KN<K> & c = *pcc;
-        const long  nvk = nbvertexElement<Mesh>::value;
+        const long  nvk = nbvertexElement<MMesh>::value;
         
         for( int k=0; k< Th.nt;++k)
           c[k]= cv[Th(k,0)];
@@ -163,11 +162,11 @@ long connexecomponante(const Mesh * pTh,KN<K>* pcc,long flags)
     if(verbosity) cout << " nb. ConnectedComponents  "<< nbc << endl;
     return nbc;
 }
-template<class Mesh,class K>
+template<class MMesh,class K>
 class ConnectedComponents   :   public E_F0mps {
 public:
  // typedef double K;
-   typedef Mesh const * pmesh;
+   typedef MMesh const * pmeshT;
   typedef long  Result;
   Expression eTh,ecc;
   static basicAC_F0::name_and_type name_param[] ;
@@ -181,12 +180,12 @@ public:
   {
       cout << "ConnectedComponents n_name_param" << n_name_param << endl;
     args.SetNameParam(n_name_param,name_param,nargs);
-    eTh=to<pmesh>(args[0]);
+    eTh=to<pmeshT>(args[0]);
     ecc=to<KN<K>*>(args[1]);
   }
 
   static ArrayOfaType  typeargs() {
-    return  ArrayOfaType(atype<pmesh>(),atype<KN<K>*>(),false);}
+    return  ArrayOfaType(atype<pmeshT>(),atype<KN<K>*>(),false);}
 
   /// <<MeshCarre2_f>>
 
@@ -198,25 +197,25 @@ public:
     flags = flags != 0;
     long flagsv=arg(1,s,0);
     if(flagsv) flags=2;
-        pmesh pTh=  GetAny<pmesh>( (*eTh)(s));
+        pmeshT pTh=  GetAny<pmeshT>( (*eTh)(s));
          KN<K>* pcc = GetAny<KN<K>*>( (*ecc)(s));
     /// calls [[Carre]]
 
       return connexecomponante(pTh,pcc,flags);
   }
 
-  operator aType () const { return atype<pmesh>();}
+  operator aType () const { return atype<pmeshT>();}
 };
 
-template<class Mesh,class Cmp=std::less<double> >
-KN_<long> iminKP1(Stack stack,const Mesh * const & pTh,KN<double> * const & pu)
+template<class MMesh,class Cmp=std::less<double> >
+KN_<long> iminKP1(Stack stack,const MMesh * const & pTh,KN<double> * const & pu)
 {
     const Cmp cmp=Cmp();
     if(verbosity>9) cout << "iminKP1:  cmp(1.,2.) =" << cmp(1.,2.)<< endl;
-    const int d= Mesh::RdHat::d;
+    const int d= MMesh::RdHat::d;
     const int nbvK = d+1;
     ffassert(pu);
-    const Mesh & Th=*pTh;
+    const MMesh & Th=*pTh;
     KN<double> &u=*pu;
     ffassert(u.N()== Th.nv); // P1 ...
     long *pi = Add2StackOfPtr2FreeA(stack,new long[Th.nt]);
@@ -234,19 +233,19 @@ KN_<long> iminKP1(Stack stack,const Mesh * const & pTh,KN<double> * const & pu)
     }
     return KN_<long>(pi,Th.nt);
 }
-template<class Mesh >
-KN_<long> imaxKP1(Stack stack,const Mesh * const & pTh,KN<double> * const & pu)
-{ return iminKP1<Mesh,greater<double> >(stack,pTh,pu);}
+template<class MMesh >
+KN_<long> imaxKP1(Stack stack,const MMesh * const & pTh,KN<double> * const & pu)
+{ return iminKP1<MMesh,greater<double> >(stack,pTh,pu);}
 
-template<class Mesh,class K>
-basicAC_F0::name_and_type  ConnectedComponents<Mesh,K>::name_param[]= {
+template<class MMesh,class K>
+basicAC_F0::name_and_type  ConnectedComponents<MMesh,K>::name_param[]= {
     {  "closure", &typeid(long) },
     {  "vertices", &typeid(long) }
 };
 
 static void inittt( ) {
-    Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh,double> > );
-    Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh,long> > );
+    Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh2,double> > );
+    Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh2,long> > );
     Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh3,double> > );
     Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<Mesh3,long> > );
     Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<MeshL,double> > );
@@ -254,18 +253,18 @@ static void inittt( ) {
     Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<MeshS,double> > );
     Global.Add("ConnectedComponents", "(",new OneOperatorCode<ConnectedComponents<MeshS,long> > );
     Global.Add("iminKP1", "(",new OneOperator2s_<KN_<long>,pmesh3,KN<double> * >(iminKP1));
-    Global.Add("iminKP1", "(",new OneOperator2s_<KN_<long>,pmesh,KN<double> * >(iminKP1));
+    Global.Add("iminKP1", "(",new OneOperator2s_<KN_<long>,pmesh2,KN<double> * >(iminKP1));
     Global.Add("iminKP1", "(",new OneOperator2s_<KN_<long>,pmeshL,KN<double> * >(iminKP1));
     Global.Add("iminKP1", "(",new OneOperator2s_<KN_<long>,pmeshS,KN<double> * >(iminKP1));
     Global.Add("imaxKP1", "(",new OneOperator2s_<KN_<long>,pmesh3,KN<double> * >(imaxKP1));
-    Global.Add("imaxKP1", "(",new OneOperator2s_<KN_<long>,pmesh,KN<double> * >(imaxKP1));
+    Global.Add("imaxKP1", "(",new OneOperator2s_<KN_<long>,pmesh2,KN<double> * >(imaxKP1));
     Global.Add("imaxKP1", "(",new OneOperator2s_<KN_<long>,pmeshL,KN<double> * >(imaxKP1));
     Global.Add("imaxKP1", "(",new OneOperator2s_<KN_<long>,pmeshS,KN<double> * >(imaxKP1));
 /*
   Global.Add("connexecomponantev", "(",
-             new OneOperator2<long,pmesh,KN<long>* >(connexecomponantev));
+             new OneOperator2<long,pmesh2,KN<long>* >(connexecomponantev));
   Global.Add("connexecomponantev", "(",
-               new OneOperator2<long,pmesh,KN<double>* >(connexecomponantev));
+               new OneOperator2<long,pmesh2,KN<double>* >(connexecomponantev));
   Global.Add("connexecomponantev", "(",
                new OneOperator2<long,pmesh3,KN<long>* >(connexecomponantev));
   Global.Add("connexecomponantev", "(",
@@ -280,9 +279,9 @@ static void inittt( ) {
                    new OneOperator2<long,pmeshS,KN<double>* >(connexecomponantev));
  
     Global.Add("connexecomponantea", "(",
-               new OneOperator2<long,pmesh,KN<long>* >(connexecomponantea));
+               new OneOperator2<long,pmesh2,KN<long>* >(connexecomponantea));
     Global.Add("connexecomponantea", "(",
-                 new OneOperator2<long,pmesh,KN<double>* >(connexecomponantea));
+                 new OneOperator2<long,pmesh2,KN<double>* >(connexecomponantea));
 
     Global.Add("connexecomponantea", "(",
                  new OneOperator2<long,pmesh3,KN<long>* >(connexecomponantea));

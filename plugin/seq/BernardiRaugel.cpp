@@ -40,102 +40,84 @@ namespace Fem2D {
    * normals bubbles edges function (P_2) The degree of freedom is 6 values of the 2 components at
    * the 3 vertices and the 3 flux on the 3 edges So 9 degrees of freedom and N = 2
    */
-  class TypeOfFE_P2BRLagrange : public TypeOfFE {
+  // Vector element (N = 2), space P1^2 + the 3 normal edge bubbles, 9 dof, local numbering:
+  //   dof 2*i+c (i = 0,1,2 ; c = 0,1): value of the component c at the vertex i,
+  //   dof 6+e (e = 0,1,2): int_e v . n_e , n_e = normal of the edge e (opposite to the vertex e) given by
+  //     EdgeOrientation(e) * Edge(e).perp() / |e|.
+  class TypeOfFE_P2BR_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
-    static int Data[];
+    typedef Mesh2 Mesh;
+    typedef Mesh2::Element Element;
+    typedef GFElement< Mesh2 > FElement;
+    static int dfon[];
 
-    TypeOfFE_P2BRLagrange( )
-      : TypeOfFE(6 + 3 + 0,          // Number of degrees of freedom
-                 2,                  // Dimension N
-                 Data,               // Data array
-                 4,                  // Number of subdivisions for plotting
-                 1,                  // Number of sub finite element
-                 6 + 3 * (2 + 2),    // Number kPi of coefficients to build the interpolation
-                 9,                  // number nPi of integration points to build the interpolation
-                 0    // Array to store the coefficient alpha_k to build the interpolator
-        ) {
-      const double gauss1 = (1. - sqrt(1. / 3.)) / 2;
-      const double gauss2 = 1. - gauss1;
-      const R2 Pt[] = {R2(0, 0), R2(1, 0), R2(0, 1)};
-
-      // For the 3 vertices: 6 coefficents
-      int kk = 0;
-
-      for (int p = 0; p < 3; p++) {
-        P_Pi_h[p] = Pt[p];
-        pij_alpha[kk] = IPJ(kk, p, 0);
-        ++kk;
-        pij_alpha[kk] = IPJ(kk, p, 1);
-        ++kk;
-      }
-
-      // Integration point on edge e
-      int p = 3;
-
-      for (int e = 0; e < 3; ++e) {
-        R2 A = Pt[VerticesOfTriangularEdge[e][0]];
-        R2 B = Pt[VerticesOfTriangularEdge[e][1]];
-        P_Pi_h[p] = A * gauss1 + B * gauss2;
-        pij_alpha[kk++] = IPJ(6 + e, p, 0);    // coef = 0.5 * l_e * ne_x * sge
-        pij_alpha[kk++] = IPJ(6 + e, p, 1);    // coef = 0.5 * l_e * ne_y * sge
-        p++;
-        P_Pi_h[p] = A * gauss2 + B * gauss1;
-        pij_alpha[kk++] = IPJ(6 + e, p, 0);    // coef = 0.5 * l_e * ne_x * sge
-        pij_alpha[kk++] = IPJ(6 + e, p, 1);    // coef = 0.5 * l_e * ne_y * sge
-        p++;
-      }
-
-      assert(P_Pi_h.N( ) == p);
-      assert(pij_alpha.N( ) == kk);
-    }
-
-    void FB(const bool *whatd, const Mesh &Th, const Triangle &K, const RdHat &PHat,
+    TypeOfFE_P2BR_Mesh2( );
+    void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
             RNMK_ &val) const;
-    void Pi_h_alpha(const baseFElement &K, KN_< double > &v) const;
+    void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
+             int *nump) const;
   };
 
-  // Data array
-  int TypeOfFE_P2BRLagrange::Data[] = {0, 0, 1, 1, 2, 2, 3, 4, 5, 0, 1, 0, 1, 0, 1, 0, 0,
-                                       0, 0, 0, 1, 1, 2, 2, 3, 4, 5, 0, 0, 0, 0, 0, 0, 0,
-                                       0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 9, 9};
+  int TypeOfFE_P2BR_Mesh2::dfon[] = {2, 1, 0, 0};    // dof per vertex, edge, triangle, volume
 
-  /*!
-   * \brief Define alpha k
-   * \param K const baseFElement &
-   * \param v KN<double> &
-   */
-  // Define alpha_k
-  void TypeOfFE_P2BRLagrange::Pi_h_alpha(const baseFElement &K, KN_< double > &v) const {
-    const Triangle &T(K.T);
-    int k = 0;
+  TypeOfFE_P2BR_Mesh2::TypeOfFE_P2BR_Mesh2( )
+    : GTypeOfFE< Mesh2 >(dfon, 2, 4, 6 + 3 * (2 + 2), 9, false, false) {
+    const double gauss1 = (1. - sqrt(1. / 3.)) / 2;
+    const double gauss2 = 1. - gauss1;
+    const R2 Pt[] = {R2(0, 0), R2(1, 0), R2(0, 1)};
 
-    // Coefficents for the 3 vertices time the 2 components
-    for (int i = 0; i < 6; i++) {
-      v[k++] = 1;
+    // the 3 vertices: 6 coefficients
+    int kk = 0;
+    for (int p = 0; p < 3; p++) {
+      this->PtInterpolation[p] = Pt[p];
+      for (int c = 0; c < 2; ++c, ++kk) {
+        this->pInterpolation[kk] = p;
+        this->cInterpolation[kk] = c;
+        this->dofInterpolation[kk] = kk;
+        this->coefInterpolation[kk] = 1.;
+      }
     }
 
-    // Integration on edges
+    // 2 Gauss points on each edge e; coef = 0.5 * Edge(e).perp() * EdgeOrientation(e), filled by set
+    int p = 3;
+    for (int e = 0; e < 3; ++e) {
+      R2 A = Pt[Element::nvedge[e][0]];
+      R2 B = Pt[Element::nvedge[e][1]];
+      for (int q = 0; q < 2; ++q, ++p) {
+        this->PtInterpolation[p] = q == 0 ? A * gauss1 + B * gauss2 : A * gauss2 + B * gauss1;
+        for (int c = 0; c < 2; ++c, ++kk) {
+          this->pInterpolation[kk] = p;
+          this->cInterpolation[kk] = c;
+          this->dofInterpolation[kk] = 6 + e;
+          this->coefInterpolation[kk] = 0.;
+        }
+      }
+    }
+
+    ffassert(p == this->NbPtforInterpolation);
+    ffassert(kk == this->NbcoefforInterpolation);
+  }
+
+  void TypeOfFE_P2BR_Mesh2::set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M,
+                                int ocoef, int odf, int *nump) const {
+    int k = ocoef;
+    for (int i = 0; i < 6; i++) M.coef[k++] = 1;
     for (int i = 0; i < 3; i++) {
-      R2 N(T.Edge(i).perp( ));
-      N *= T.EdgeOrientation(i) * 0.5;
-      v[k++] = N.x;
-      v[k++] = N.y;
-      v[k++] = N.x;
-      v[k++] = N.y;
+      R2 N(K.Edge(i).perp( ));
+      N *= K.EdgeOrientation(i) * 0.5;
+      M.coef[k++] = N.x;
+      M.coef[k++] = N.y;
+      M.coef[k++] = N.x;
+      M.coef[k++] = N.y;
     }
   }
 
-  /*!
-   * \brief Shape function
-   * \param whatd const bool*
-   * \param const Mesh &
-   * \param K const Triangle &
-   * \param PHat const RdHat &
-   * \param val RNMK_
-   */
-  // Shape function
-  void TypeOfFE_P2BRLagrange::FB(const bool *whatd, const Mesh &, const Triangle &K,
-                                 const RdHat &PHat, RNMK_ &val) const {
+  void TypeOfFE_P2BR_Mesh2::FB(const What_d whatdn, const Mesh &Th, const Element &K,
+                               const RdHat &PHat, RNMK_ &val) const {
+    // the order of the floating-point operations below is required for reproducible results
+    bool whatd[last_operatortype];    // the operators asked
+    for (int i = 0; i < last_operatortype; ++i) whatd[i] = (whatdn & (1 << i)) != 0;
+
     R2 A(K[0]), B(K[1]), C(K[2]);
     R l0 = 1 - PHat.x - PHat.y, l1 = PHat.x, l2 = PHat.y;
     // int_e_1 l0*l0 = |e_1|/3 and int_e_1 l0*l1 = |e_1|/6
@@ -143,7 +125,7 @@ namespace Fem2D {
     R2 E[3] = {K.Edge(0), K.Edge(1), K.Edge(2)};
     double l2E[3] = {(E[0], E[0]), (E[1], E[1]), (E[2], E[2])};
     // double lE[3] = {sqrt(l2E[0]), sqrt(l2E[1]), sqrt(l2E[2])};
-    double sgE[3] = {K.EdgeOrientation(0), K.EdgeOrientation(1), K.EdgeOrientation(2)};
+    double sgE[3] = {(double)K.EdgeOrientation(0), (double)K.EdgeOrientation(1), (double)K.EdgeOrientation(2)};
     R2 cN[3] = {E[0].perp( ) * (6. * sgE[0] / l2E[0]), E[1].perp( ) * (6. * sgE[1] / l2E[1]),
                 E[2].perp( ) * (6. * sgE[2] / l2E[2])};
 
@@ -272,11 +254,10 @@ namespace Fem2D {
         }
       }
     }
-  }
+    }
+
 
   // Add the finite element to the FreeFem++ table
-  // a static variable to define the finite element
-  static TypeOfFE_P2BRLagrange P2LagrangeP2BR;
-  // now, adding FE in FreeFem++ table
-  static AddNewFE P2BR("P2BR", &P2LagrangeP2BR);
+  static TypeOfFE_P2BR_Mesh2 P2BR_Mesh2;
+  static AddNewFE Reg_P2BR_Mesh2("P2BR", &P2BR_Mesh2);    // the name P2BR and its 2D element
 }    // namespace Fem2D

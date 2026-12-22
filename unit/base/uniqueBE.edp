@@ -1,0 +1,10 @@
+// uniqueBE: 1 on the boundary, and on one side only of the internal edges
+include "test.idp"
+
+cout << functionDEFINITION << "uniqueBE" << endl;
+
+{ // 2D: perimeter 4, one diagonal sqrt(2)
+  mesh Th = square(1, 1);
+  test(abs(int1d(Th)(uniqueBE) - 4) < HWERROR);
+  test(abs(intalledges(Th)(uniqueBE) - (4 + sqrt(2.))) < HWERROR);
+}

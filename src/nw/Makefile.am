@@ -26,9 +26,7 @@ bin_PROGRAMS = FreeFem++ FreeFem++-nw @FFGLUTPROG@
 EXTRA_PROGRAMS = ffglut
 
 # FFCS:visualization stream redirection
-ffglut_SOURCES = ../femlib/Drawing.cpp \
-  ../femlib/fem.cpp \
-  ../fflib/ffapi.cpp \
+ffglut_SOURCES = ../fflib/ffapi.cpp \
   ../femlib/FQuadTree.cpp \
   ../femlib/GQuadTree.cpp \
   ../femlib/Mesh1dn.cpp \

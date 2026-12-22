@@ -33,6 +33,7 @@
 
 
 #include <map>
+#include <type_traits>
 
 #include "ufunction.hpp"
 
@@ -474,7 +475,7 @@ void GTypeOfFESum<Mesh>::Build()
     if(verbosity>5)
     cout << npp;
     this->NbPtforInterpolation=npp;
-    this->PtInterpolation.init(npp);
+    this->PtInterpolation.resize(npp); // resize: PtInterpolation(0) is already allocated
     for(int i=0;i<kkk;++i)// correction bug ..
       this->PtInterpolation[numPtInterpolation[i]]=Ptt[i];
   }
@@ -527,29 +528,327 @@ template<class Mesh> void GTypeOfFESum<Mesh>::set(const Mesh & Th,const Element 
          }
      }
      
+// ---------------------------------------------------------------------------------------------------------
+//  Numbering of the nodes and of the degrees of freedom of a fespace on the 2D mesh (Mesh2).
+//  The numbers below are the historical ones of FreeFEM in 2D (periodic classes, Gibbs renumbering of gibbs.cpp);
+//  they must not change: the dof numbers are visible to the scripts and fix the order of the unknowns.
+//   - one node by vertex / edge / triangle having dof;
+//   - only vertex nodes and no periodicity: the nodes are the vertices (no array);
+//   - otherwise: the vertex nodes first (number of the vertex, or of its periodic class), then, if periodic and
+//     dof on edges, one node by class of boundary edges (all the boundary edges, class = the edge alone if it is
+//     not periodic), then loop on the triangles k: the edges 0,1,2 of k not yet numbered, then the node of k;
+//   - then the Gibbs renumbering of the nodes (kept only if the skyline does not grow).
+//  The edges are identified by their two vertices, so nothing depends on the orientation of the edges nor
+//  on the adjacency / boundary links of the mesh.
+// ---------------------------------------------------------------------------------------------------------
+}
+// Gibbs renumbering kernel of gibbs.cpp
+int gibbsa_(long *n, long *ptvois, long *vois, long *r, long *m, long *nv, long *nx, long *ny, long *nn,
+            long *w1, long *w2, long *pfold, long *pfnew, long *impre, long *nfout);
+namespace Fem2D {
+
+// the node-node graph (ptvoi, vois) for gibbsa_,
+// nodes of the element i : noe[nbne*i+j], j < nbne
+static int gibbsvNodes(long nbss,long nbt,int nbne,const int *noe,long* ptvoi,long* vois,long* lvois,long* w,long* v)
+{
+    long i, j, k, T, ss, iii, ptv, ptv1, i2;
+    --v;
+    --w;
+    --vois;
+    --ptvoi;
+    for (i = 1; i <= nbss; ++i) {
+        w[i] = -1;
+        ptvoi[i] = 0; }
+    ptvoi[nbss + 1] = 0;
+    for (i = 0; i < nbt; ++i)
+        for (j = 0; j < nbne ; ++j) {
+            ss = noe[nbne*i+j] +1;
+            ++ptvoi[ss + 1];
+            w[ss] = 0;}
+    for (i = 1; i <= nbss; ++i)
+        ptvoi[i + 1] += ptvoi[i];
+    for (i = 0; i < nbt; ++i)
+        for (j = 0; j < nbne ; ++j) {
+            ss = noe[nbne*i+j] +1;
+            ffassert( ss>0 && ss <= nbss);
+            ++ptvoi[ss];
+            v[ptvoi[ss]] = i;
+        }
+    ptv1 = 0;
+    iii = 1;
+    for (i = 1; i <= nbss; ++i) {
+        ptv = ptv1 + 1;
+        ptv1 = ptvoi[i];
+        ptvoi[i] = iii;
+        i2 = ptv1;
+        for (j = ptv; j <= i2; ++j) {
+            T = v[j];
+            for (k = 0; k < nbne; ++k) {
+                ss = noe[nbne*T+k] +1;
+                if (w[ss] != i) {
+                    w[ss] = i;
+                    if (iii > *lvois)  return 2 ; // not enough room
+                    vois[iii] = ss;
+                    ++iii;}
+            }
+        }
+    }
+    ptvoi[nbss + 1] = iii;
+    *lvois = iii - 1;
+    return 0;
+}
+
+// Gibbs renumbering of the nodes: r[old node] = new node if the renumbering has to be applied
+static bool GibbsNodes(int nv,int nbt,int nbne,const int *noe,KN<long> & r)
+{
+    long  pfold =0, pfnew=0;
+    long nbvperelem = 20;
+    long nbvoisin =  (nbvperelem)*nv;
+    long printint=0, iodev=6;
+    int nnx= nbt*nbne;
+    KN<long> ptvois(nv+1),nn(nnx+1),vois(nbvoisin+100);
+    r.resize(nv+1);
+    int err = gibbsvNodes(nv,nbt,nbne,noe,ptvois,vois,&nbvoisin,r,nn) ;
+    if(nbvoisin <= nv) // no renumbering if not enough neighbours
+    {
+        err=1;
+        if(verbosity>1) cout << " No renumbering ( nbvois  " << nbvoisin << " <= " <<nv <<"  nb nodes  )" <<   endl;
+    }
+    else if(err==0   )
+    {
+        KN<long> m(nv+1),nn1(nv+1),nnv((nv+1)<<1),nx(nv+1),ny(nv+1),w1(nv+1),w2(nv+1);
+        long lnv = nv;
+        err = gibbsa_ (&lnv, ptvois, vois, r, m, nnv, nx, ny, nn1, w1, w2, &pfold, &pfnew,
+                       &printint, &iodev);
+    }
+    else
+        cerr << " Not enough memory (bug)" <<  nbvoisin << " " << nbvoisin/Max(nbt,1) <<  endl;
+    if (err==0 && verbosity>1)
+        cout << " FESpace:Gibbs: old skyline = " << pfold << "  new skyline = " << pfnew << endl;
+    if (err == 0 && (pfnew <= pfold))
+    {
+        for (int i=0;i<nv;i++)
+            r[i] -= 1;
+        return true;
+    }
+    return false;
+}
+
+static int FindClass(KN<int> & c,int i)
+{
+    while(c[i]!=i) i = c[i] = c[c[i]];
+    return i;
+}
+// numbers of the classes, in the order of their smallest item; return the number of classes
+static int NumberClasses(KN<int> & c)
+{
+    int n=c.N(),nc=0;
+    KN<int> num(n);
+    num=-1;
+    for(int i=0;i<n;++i)
+    {
+        int ri=FindClass(c,i);
+        if(num[ri]<0) num[ri]=nc++;
+        num[i]=num[ri];
+    }
+    c=num;
+    return nc;
+}
+
+// the message of the construction of a 2D fespace, printed before the message of the
+// Gibbs renumbering: nn nodes, of which nvn on the vertices and ntn on the triangles (the others on the edges)
+static void PrintNbOfNodesMesh2(int nn,int nvn,int ntn,const int ndfon[4])
+{
+    if(verbosity>2)
+        cout << "  FESpace: Nb Of Nodes = " << nn << " Nb of DF = "
+             << nvn*ndfon[0] + (nn-nvn-ntn)*ndfon[1] + ntn*ndfon[2] << endl << endl;
+}
+
+DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int andfon[4],int nbequibe,int *equibe,bool gibbs)
+{
+    typedef Mesh2::Element T;
+    typedef Mesh2::BorderElement B;
+    typedef SortArray<int,2> Key;
+    int ndfon[4]={andfon[0],andfon[1],andfon[2],andfon[3]};
+    ffassert(ndfon[3]==0);
+    const int nt=Th.nt, nv=Th.nv, nbe=Th.nbe;
+    const int ks=ndfon[0]>0, ke=ndfon[1]>0, kt=ndfon[2]>0; // one node by vertex, edge, triangle
+    const int nbne=3*ks+3*ke+kt; // nodes by element
+    const int MaxNbDFPerElement=3*ndfon[0]+3*ndfon[1]+ndfon[2];
+    ffassert(nbne>0);
+    int ndf=0;
+    bool samendf=true; // same number of dof on every node
+    for(int d=0;d<3;++d)
+        if(ndfon[d])
+        {
+            if(!ndf) ndf=ndfon[d];
+            else if(ndf != ndfon[d]) samendf=false;
+        }
+    const bool periodic = nbequibe>0 && equibe;
+    int *p=nullptr, *pp=nullptr;
+    int nn=0, NbOfDF=0;
+    if( ks && !ke && !kt && !periodic)
+    {
+        nn=nv; // the nodes are the vertices
+        PrintNbOfNodesMesh2(nn, nv, 0, ndfon);
+    }
+    else
+    {
+        KN<int> ndfv, ndfe; // periodic classes of the vertices and of the boundary edges
+        int nb_dfv=nv, nb_dfe=nbe;
+        if(periodic)
+        {
+            ndfv.resize(nv);
+            ndfe.resize(nbe);
+            for(int i=0;i<nv;++i) ndfv[i]=i;
+            for(int i=0;i<nbe;++i) ndfe[i]=i;
+            for(int ieq=0,keq=0;keq<nbequibe;++keq)
+            {
+                int p1[2],p2[2];
+                int be1=equibe[ieq]/8,pe1=equibe[ieq++]%8;
+                int be2=equibe[ieq]/8,pe2=equibe[ieq++]%8;
+                const B & b1(Th.be(be1));
+                const B & b2(Th.be(be2));
+                SetNumPerm<2>(pe1,p1);
+                SetNumPerm<2>(pe2,p2);
+                int c1=FindClass(ndfe,be1), c2=FindClass(ndfe,be2);
+                ndfe[Max(c1,c2)]=Min(c1,c2);
+                for(int i=0;i<2;++i)
+                {
+                    c1=FindClass(ndfv,Th(b1[p1[i]]));
+                    c2=FindClass(ndfv,Th(b2[p2[i]]));
+                    ndfv[Max(c1,c2)]=Min(c1,c2);
+                }
+            }
+            nb_dfv=NumberClasses(ndfv);
+            nb_dfe=NumberClasses(ndfe);
+            if(verbosity>2) cout << "  -- nb df on vertices " << nb_dfv << endl;
+        }
+        const int lne=nt*nbne;
+        p = new int[lne];
+        HashTable<Key,int> h(3*nt+nbe+1,nv+1); // edge -> node
+        if(ks) nn= periodic ? nb_dfv : nv;
+        if(ke && periodic)
+        { // the boundary edges first, by periodic class
+            for(int be=0;be<nbe;++be)
+            {
+                const B & b(Th.be(be));
+                Key key(Th(b[0]),Th(b[1]));
+                HashTable<Key,int>::iterator pk=h.find(key);
+                if(pk) pk->v = nn+ndfe[be];
+                else h.add(key,nn+ndfe[be]);
+            }
+            nn += nb_dfe;
+        }
+        int i=0;
+        for(int k=0;k<nt;++k)
+        {
+            const T & K(Th[k]);
+            if(ks)
+                for(int j=0;j<3;++j)
+                    p[i++] = periodic ? ndfv[Th(K[j])] : Th(K[j]);
+            if(ke)
+                for(int j=0;j<3;++j)
+                {
+                    Key key(Th(K[T::nvedge[j][0]]),Th(K[T::nvedge[j][1]]));
+                    HashTable<Key,int>::iterator pk=h.find(key);
+                    if(!pk) pk=h.add(key,nn++);
+                    p[i++]=pk->v;
+                }
+            if(kt) p[i++]=nn++;
+        }
+        ffassert(i==lne);
+        h.nfind=0; // no message of ~HashTable (verbosity > 4)
+        PrintNbOfNodesMesh2(nn, ks ? (periodic ? nb_dfv : nv) : 0, kt ? nt : 0, ndfon);
+        if(gibbs)
+        {
+            KN<long> r;
+            if(GibbsNodes(nn,nt,nbne,p,r))
+                for(int j=0;j<lne;++j)
+                    p[j]=r[p[j]];
+        }
+        if(!samendf)
+        {
+            const int ndfnode[3]={ndfon[0],ndfon[1],ndfon[2]};
+            pp = new int[nn+1];
+            for(int j=0;j<=nn;++j) pp[j]=-1;
+            i=0;
+            for(int k=0;k<nt;++k)
+            {
+                if(ks) for(int j=0;j<3;++j) pp[p[i++]+1]=ndfnode[0];
+                if(ke) for(int j=0;j<3;++j) pp[p[i++]+1]=ndfnode[1];
+                if(kt) pp[p[i++]+1]=ndfnode[2];
+            }
+            pp[0]=0;
+            for(int j=0;j<=nn;++j) ffassert(pp[j]!=-1);
+            for(int j=0;j<nn;++j)
+                pp[j+1] += pp[j];
+        }
+    }
+    NbOfDF = samendf ? nn*ndf : pp[nn];
+    return DataFENodeDF(ndfon,nt,nn,NbOfDF,p,pp,nbne,MaxNbDFPerElement);
+}
+
+DataFENodeDF BuildDFNumberingFE(const Mesh2 & Th,const GTypeOfFE<Mesh2> & tfe,int nbequibe,int *equibe,bool issum)
+{
+    int ndfon[4]={tfe.ndfonVertex,tfe.ndfonEdge,tfe.ndfonFace,tfe.ndfonVolume};
+    // Gibbs renumbering: always for [E1,E2,..], only if dof on vertices or edges for a simple element
+    bool gibbs = issum || dynamic_cast<const GTypeOfFESum<Mesh2> *>(&tfe) || ndfon[0] || ndfon[1];
+    return BuildDFNumberingMesh2(Th,ndfon,nbequibe,equibe,gibbs);
+}
+
+// The numbering of the product of kk copies of a space: the nodes of the space (its numbering, with its periodic
+// classes and its renumbering), with kk times the dof of each node.
+static DataFENodeDF ProductDFNumbering(const DataFENodeDF & Vh,int kk)
+{
+    int ndfon[NbTypeItemElement];
+    for(int i=0;i<NbTypeItemElement;++i) ndfon[i]=kk*Vh.ndfon[i];
+    const int nbne=Vh.MaxNbNodePerElement, nn=Vh.NbOfNodes;
+    int *p=nullptr, *pp=nullptr;
+    if(Vh.NodesOfElement)
+    {
+        const int lne=Vh.NbOfElements*nbne;
+        p=new int[lne];
+        for(int j=0;j<lne;++j) p[j]=Vh.NodesOfElement[j];
+    }
+    if(Vh.FirstDfOfNodeData)
+    {
+        pp=new int[nn+1];
+        for(int j=0;j<=nn;++j) pp[j]=kk*Vh.FirstDfOfNodeData[j];
+    }
+    ffassert(!Vh.FirstNodeOfElement); // not used by the generic spaces
+    return DataFENodeDF(ndfon,Vh.NbOfElements,nn,kk*Vh.NbOfDF,p,pp,nbne,kk*Vh.MaxNbDFPerElement);
+}
+
 template<class MMesh> 
      GFESpace<MMesh>::GFESpace(const GFESpace & Vh,int kk,int nbequibe,int *equibe)
      :
      GFESpacePtrTFE<MMesh>(new GTypeOfFESum<MMesh>(Vh,kk)),
-     DataFENodeDF(Vh.Th.BuildDFNumbering(this->ptrTFE->ndfonVertex,this->ptrTFE->ndfonEdge,this->ptrTFE->ndfonFace,this->ptrTFE->ndfonVolume,nbequibe,equibe)),
+     // 2D: the numbering of Vh, as the old 2D kernel (its periodic classes, the dof of P1dc); the other meshes as before
+     DataFENodeDF(std::is_same<MMesh,Mesh2>::value ? ProductDFNumbering(Vh,kk)
+                  : BuildDFNumberingFE(Vh.Th,*this->ptrTFE,nbequibe,equibe,true)),
      Th(Vh.Th),
      TFE(1,0,this->ptrTFE), 
      cmesh(Th),
      N(TFE[0]->N),
-     Nproduit(kk),
+     Nproduit(!std::is_same<MMesh,Mesh2>::value ? kk : (FirstDfOfNodeData ? 1 : MaxNbDFPerNode)),
      nb_sub_fem(TFE[0]->nb_sub_fem),
      dim_which_sub_fem(TFE[0]->dim_which_sub_fem),
      maxNbPtforInterpolation(TFE[0]->NbPtforInterpolation),
      maxNbcoefforInterpolation(TFE[0]->NbcoefforInterpolation)
      
      {
+         // the periodic classes are those of Vh (nbequibe, equibe are not used)
+         if(std::is_same<MMesh,Mesh2>::value)
+         ffassert(this->ptrTFE->ndfonVertex==ndfon[0] && this->ptrTFE->ndfonEdge==ndfon[1]
+                  && this->ptrTFE->ndfonFace==ndfon[2] && this->ptrTFE->ndfonVolume==ndfon[3]);
      }
     
 template<class MMesh> 
      GFESpace<MMesh>::GFESpace(const GFESpace ** pVh,int kk,int nbequibe,int *equibe)
      :
      GFESpacePtrTFE<MMesh>(new GTypeOfFESum<MMesh>(pVh,kk)),
-     DataFENodeDF((**pVh).Th.BuildDFNumbering(this->ptrTFE->ndfonVertex,this->ptrTFE->ndfonEdge,this->ptrTFE->ndfonFace,this->ptrTFE->ndfonVolume,nbequibe,equibe)),
+     DataFENodeDF(BuildDFNumberingFE((**pVh).Th,*this->ptrTFE,nbequibe,equibe,true)),
      Th((**pVh).Th),
      TFE(1,0,this->ptrTFE), 
      cmesh(Th),

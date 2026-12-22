@@ -26,31 +26,32 @@
  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  */
 // to add Finite Element to ff++
-class EConstantTypeOfFE :public E_F0
-{ 
-//  using namespace   Fem2D;
-  Fem2D::TypeOfFE * v;
-  size_t N;
-  bool isconst;
+//
+// The finite element NAMES of the language (P1, P2, RT0, P3, ...) are constants of type TypeOfFE2d*
+// ( = GTypeOfFE<Mesh2>*, the element of the 2D mesh):
+//   - a fespace on a 2D mesh takes the element itself;
+//   - a fespace on a mesh3 / meshS / meshL takes the element registered under the same NAME by
+//     AddNewFE3 / AddNewFES / AddNewFEL (third argument: the 2D name), whatever the order of the registrations.
+//
+//   static AddNewFE  P3_2d("P3", &myP3);              // the name P3 and its 2D element (GTypeOfFE<Mesh2>)
+//   static AddNewFE3 P3_3d("P33d", &myP3_3d, "P3");   // the name P33d, used also when P3 is asked on a mesh3
+//   static AddNewFES P3_S("P3S", &myP3_S, "P3");      // idem on a meshS
+//   static AddNewFEL P3_L("P3L", &myP3_L, "P3");      // idem on a meshL
+
+class EConstantTypeOfFE2d :public E_F0
+{ public:
+  typedef Fem2D::TypeOfFE2d * T;
+  T  v;
 public:
-  AnyType operator()(Stack ) const { /*cout << " ()" << v << endl*/;return SetAny<Fem2D::TypeOfFE*>(v);}
-    EConstantTypeOfFE( Fem2D::TypeOfFE * o,bool ic=true):v(o),N(v->N),isconst(ic) {assert(v); /*cout << "New constant " << o << endl;*/}
-  size_t nbitem() const { return N ;} 
-  EConstantTypeOfFE & operator=(Fem2D::TypeOfFE * vv) {
-      ffassert( !isconst  && vv && (vv->N == N)); //  same type 
-      v = vv;       
-      return  *this;
-  }
-   operator aType () const { assert(v);return atype<Fem2D::TypeOfFE*>();} 
+  AnyType operator()(Stack ) const { return SetAny<T>(v);}
+  EConstantTypeOfFE2d( T o):v(o) { assert(v);}
+  size_t nbitem() const { assert(v); return v->N ;}
+  operator aType () const { return atype<T>();}
 };
 
-
-struct AddNewFE {  
-  AddNewFE (const char * FEname,Fem2D::TypeOfFE* tfe) 
-  {
-    ffassert(tfe); // check 
-    Global.New(FEname, Type_Expr(atype<Fem2D::TypeOfFE*>() ,new  EConstantTypeOfFE(tfe)));
-  }
+struct AddNewFE {
+  // the name FEname of the language and its 2D finite element
+  AddNewFE (const char * FEname,Fem2D::TypeOfFE2d* tfe);
 };
 
 // 3d volume case
@@ -132,8 +133,10 @@ public:
     operator aType () const { assert(v);return atype<Fem2D::TypeOfFE3*>();} 
 };
 */
-extern map<TypeOfFE *,TypeOfFE3 *> TEF2dto3d;
-TypeOfFE * FindFE2(const char * s);
+// the elements of the mesh3 / meshS / meshL used when a 2D name is asked, by 2D name
+extern map<string,Fem2D::TypeOfFE3 *> FEName2dto3d;
+extern map<string,Fem2D::TypeOfFES *> FEName2dtoS;
+extern map<string,Fem2D::TypeOfFEL *> FEName2dtoL;
 
 struct AddNewFE3 {  
     AddNewFE3 (const char * FEname,Fem2D::TypeOfFE3* tfe,const char * FEname2=0) 
@@ -141,26 +144,24 @@ struct AddNewFE3 {
       ffassert(tfe); // check 
       Global.New(FEname, Type_Expr(atype<Fem2D::TypeOfFE3*>() ,new  EConstantTypeOfFE3(tfe)));
       if(FEname2 && strlen(FEname2))
-	  TEF2dto3d[FindFE2(FEname2)]=tfe;
+	  FEName2dto3d[FEname2]=tfe;
     }
 };
-extern map<TypeOfFE *,TypeOfFES *> TEF2dtoS;
 struct AddNewFES {
     AddNewFES (const char * FEname,Fem2D::TypeOfFES* tfe,const char * FEname2=0)
     {
         ffassert(tfe); // check
         Global.New(FEname, Type_Expr(atype<Fem2D::TypeOfFES*>() ,new  EConstantTypeOfFES(tfe)));
         if(FEname2 && strlen(FEname2))
-        TEF2dtoS[FindFE2(FEname2)]=tfe;
+        FEName2dtoS[FEname2]=tfe;
     }
 };
-extern map<TypeOfFE *,TypeOfFEL *> TEF2dtoL;
 struct AddNewFEL {
     AddNewFEL (const char * FEname,Fem2D::TypeOfFEL* tfe,const char * FEname2=0)
     {
         ffassert(tfe); // check
         Global.New(FEname, Type_Expr(atype<Fem2D::TypeOfFEL*>() ,new  EConstantTypeOfFEL(tfe)));
         if(FEname2 && strlen(FEname2))
-        TEF2dtoL[FindFE2(FEname2)]=tfe;
+        FEName2dtoL[FEname2]=tfe;
     }
 };

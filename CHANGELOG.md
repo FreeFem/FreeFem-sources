@@ -26,13 +26,32 @@ All notable changes to this project will be documented in this file.
 -
 
 ### Changed
--
+- the 2D mesh (`mesh`) is now built on the generic kernel (`GenericMesh`), like `mesh3`, `meshS` and `meshL`: same language, same numbering of vertices, triangles, boundary edges and degrees of freedom, same results; the old 2D kernel (classes `Mesh`, `FESpace`, `TypeOfFE` of `fem.hpp` / `FESpace.hpp`) is removed, so a plugin written on it must be ported to `Mesh2`, `FESpace2`, `GTypeOfFE<Mesh2>` (`AddNewFE("name", &element)`)
+- `mesh2` and `readmesh2` are aliases of `mesh` and `readmesh`
+- `ffglut` no longer reads the plot streams of version 2 (`#!ffglutdata2..`, FreeFem++ 3.0, 2008); the current streams (versions 3 and 4) are unchanged
 
 ### Deprecated
 -
 
 ### Removed
--
+- the old 2D kernel: classes `Fem2D::Mesh`, `FESpace`, `TypeOfFE`, `FElement` (`fem.hpp`, `FESpace.hpp`), the
+  language types `pmesh`, `pfes` / `v_fes`, `pfer` / `pfec`, and the files `FESpace.cpp`, `FESpace-v0.cpp`,
+  `Element_RT.cpp`, `Element_P2h.cpp`, `mortar.cpp`, `glutdraw.cpp`, `glumesh2D.cpp`; the old, uncompiled plugins
+  `LayerMesh.cpp`, `buildlayer.cpp`, `TransfoMesh_v2.cpp` (`buildlayers` is in the kernel). Scripts are not affected
+  (`mesh` is the new 2D mesh); plugins (including external ones) written on the old classes no longer compile and
+  must be ported. Migration note for plugin authors:
+
+  | old (2D) | new (2D) |
+  |---|---|
+  | `Fem2D::Mesh`, `Mesh::Triangle`, `Mesh::Vertex`, `BoundaryEdge` | `Fem2D::Mesh2`, `Mesh2::Element` (`Triangle2`), `Vertex2`, `BoundaryEdge2` (generic interface, as `Mesh3` / `MeshS` / `MeshL`: `Th.nv`, `Th.nt`, `Th.nbe`, `Th[k]`, `Th(k, i)`, `Th(K[i])`, `Th.be(e)`, `Th.ElementAdj`, `K.mesure()`) |
+  | `FESpace`, `TypeOfFE`, `FElement` | `FESpace2` (`GFESpace<Mesh2>`), `TypeOfFE2d` (`GTypeOfFE<Mesh2>`), `FElement2` |
+  | `pmesh` | `pmesh2` (`const Mesh2 *`) |
+  | `pfes`, `v_fes` | `pfes2d`, `v_fes2d` |
+  | `pfer`, `pfec` | `pf2r`, `pf2c` |
+  | 2D element registered with the old `TypeOfFE` | `static AddNewFE Reg("P3", &elt2d);` with `elt2d` a `TypeOfFE2d`; the 3D / surface / curve versions are bound to the 2D name: `AddNewFE3("P33d", &elt3d, "P3")` (also `AddNewFES`, `AddNewFEL`) |
+
+  The plugins of `plugin/seq` and `plugin/mpi` (e.g. `Element_P3.cpp`, `Element_PkEdge.cpp`, `splitmesh3.cpp`,
+  `mshmet.cpp`) are ported and can be used as examples.
 
 ### Fixed
 -

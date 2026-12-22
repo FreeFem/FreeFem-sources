@@ -1,0 +1,13 @@
+// [P2, RTmodif]: the second derivatives of the affine RTmodif basis are 0
+include "test.idp"
+
+cout << functionDEFINITION << "RTmodif second derivatives" << endl;
+
+mesh Th = square(1, 1);
+fespace V(Th, [P2, RTmodif]);
+V [u, v, w] = [x*x, x + 1, y + 3];
+for (int j = 0; j < 5; ++j) {
+  test(abs(dxx(u)(.3, .4) - 2) < ALGERROR);
+  test(abs(dxx(v)(.3, .4)) < HWERROR && abs(dxx(w)(.3, .4)) < HWERROR);
+  test(abs(dyy(v)(.3, .4)) < HWERROR && abs(dxy(w)(.3, .4)) < HWERROR);
+}

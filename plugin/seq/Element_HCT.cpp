@@ -39,75 +39,6 @@
 #include "AddNewFE.h"
 
 namespace Fem2D {
-  class TypeOfFE_HCT : public TypeOfFE {
-   public:
-    static int Data[];
-
-    TypeOfFE_HCT( )
-      : TypeOfFE(12,
-                 3,    // hack   u, u_x, u_y for interpolation
-                 Data, 2, 1,
-                 9 + 6,    // nb coef to build interpolation
-                 6,        // np point to build interpolation
-                 0) {
-      const R2 Pt[] = {R2(0, 0), R2(1, 0), R2(0, 1), R2(0.5, 0.5), R2(0, 0.5), R2(0.5, 0)};
-      // for the 3 vertices 3 coef => 9 coef ..
-      int kk = 0;
-
-      for (int p = 0; p < 3; p++) {
-        P_Pi_h[p] = Pt[p];
-        pij_alpha[kk] = IPJ(kk, p, 0);
-        kk++;    // VALUE
-        pij_alpha[kk] = IPJ(kk, p, 1);
-        kk++;    // DX
-        pij_alpha[kk] = IPJ(kk, p, 2);
-        kk++;    // DY
-      }
-
-      int p = 3;
-
-      for (int e = 0; e < 3; ++e) {    // point d'integration sur l'arete e
-        P_Pi_h[p] = Pt[p];
-        pij_alpha[kk++] = IPJ(9 + e, p, 1);    // coef =  ne_x * sge
-        pij_alpha[kk++] = IPJ(9 + e, p, 2);    // coef =  ne_y * sge
-        p++;
-      }
-
-      assert(P_Pi_h.N( ) == p);
-      assert(pij_alpha.N( ) == kk);
-    }
-
-    void FB(const bool *whatd, const Mesh &Th, const Triangle &K, const R2 &P, RNMK_ &val) const;
-    void Pi_h_alpha(const baseFElement &K, KN_< double > &v) const;
-  };
-  // on what     nu df on node node of df
-  int TypeOfFE_HCT::Data[] = {0, 0, 0, 1,  1,  1, 2, 2, 2, 3, 4,  5,     // support on what
-                              0, 1, 2, 0,  1,  2, 0, 1, 2, 0, 0,  0,     // df on node
-                              0, 0, 0, 1,  1,  1, 2, 2, 2, 3, 4,  5,     // th node
-                              0, 0, 0, 0,  0,  0, 0, 0, 0, 0, 0,  0,     // df of prevoius FE
-                              0, 1, 2, 3,  4,  5, 6, 7, 8, 9, 10, 11,    // ++ which df on prevoiu
-                              0, 0, 0,                                   // ???
-                              0, 0, 0, 12, 12, 12};
-  void TypeOfFE_HCT::Pi_h_alpha(const baseFElement &K, KN_< double > &v) const {
-    const Triangle &T(K.T);
-    int k = 0;
-
-    // coef pour les 3 sommets  fois le 3 composantes
-    for (int i = 0; i < 9; i++) {
-      v[k++] = 1;
-    }
-
-    // integration sur les aretes
-    for (int i = 0; i < 3; i++) {
-      R2 N(T.Edge(i).perp( ));
-      N *= T.EdgeOrientation(i) / N.norme( );
-      v[k++] = N.x;
-      v[k++] = N.y;
-    }
-
-    ffassert(v.N( ) == k);
-  }
-
   void set2zero(double *p, int k) {
     for (int i = 0; i < k; ++i) {
       p[i] = 0.;
@@ -138,10 +69,80 @@ namespace Fem2D {
       P3(li1, li1, li), P3(li1, li1, li2), P3(li2, li2, li1), P3(li2, li2, li), P3(li, li1, li2) \
   }
 
-  void TypeOfFE_HCT::FB(const bool *whatd, const Mesh &, const Triangle &K, const R2 &P,
-                        RNMK_ &val) const {
+  // HCT (Hsieh-Clough-Tocher, complete: C1, P3 on each of the 3 sub-triangles) on a 2D mesh (triangles)
+  // 12 dof, local numbering:
+  //   dof 3*i, 3*i+1, 3*i+2 (i = 0,1,2): value, d/dx, d/dy at the vertex i,
+  //   dof 9+e (e = 0,1,2): derivative along n_e at the middle of the edge e (opposite to the vertex e), with
+  //     n_e = EdgeOrientation(e) * Edge(e).perp() / |e|   (unit normal).
+  // It is declared with 3 components (u, u_x, u_y) so that the interpolation can use the
+  // gradient:  Vh [u, ux, uy] = [f, dx f, dy f];  the components 1 and 2 of the basis functions are the
+  // derivatives of the component 0.
+  class TypeOfFE_HCT_Mesh2 : public GTypeOfFE< Mesh2 > {
+   public:
+    typedef Mesh2 Mesh;
+    typedef Mesh2::Element Element;
+    typedef GFElement< Mesh2 > FElement;
+    static int dfon[];
+
+    TypeOfFE_HCT_Mesh2( );
+    void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
+            RNMK_ &val) const;
+    void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
+             int *nump) const;
+  };
+
+  int TypeOfFE_HCT_Mesh2::dfon[] = {3, 1, 0, 0};    // dof per vertex, edge, triangle, volume
+
+  TypeOfFE_HCT_Mesh2::TypeOfFE_HCT_Mesh2( )
+    : GTypeOfFE< Mesh2 >(dfon, 3, 2, 9 + 6, 6, false, false) {
+    const R2 Pt[] = {R2(0, 0), R2(1, 0), R2(0, 1), R2(0.5, 0.5), R2(0, 0.5), R2(0.5, 0)};
+    int kk = 0;
+
+    for (int p = 0; p < 3; p++) {    // value, d/dx, d/dy at the vertices
+      this->PtInterpolation[p] = Pt[p];
+      for (int c = 0; c < 3; ++c, ++kk) {
+        this->pInterpolation[kk] = p;
+        this->cInterpolation[kk] = c;
+        this->dofInterpolation[kk] = kk;
+        this->coefInterpolation[kk] = 1.;
+      }
+    }
+
+    for (int e = 0; e < 3; ++e) {    // gradient at the middle of the edge e; coef = n_e, filled by set
+      int p = 3 + e;
+      this->PtInterpolation[p] = Pt[p];
+      for (int c = 1; c <= 2; ++c, ++kk) {
+        this->pInterpolation[kk] = p;
+        this->cInterpolation[kk] = c;
+        this->dofInterpolation[kk] = 9 + e;
+        this->coefInterpolation[kk] = 0.;
+      }
+    }
+
+    ffassert(kk == this->NbcoefforInterpolation);
+  }
+
+  void TypeOfFE_HCT_Mesh2::set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M,
+                               int ocoef, int odf, int *nump) const {
+    int k = ocoef;
+    for (int i = 0; i < 9; i++) M.coef[k++] = 1;
+    for (int i = 0; i < 3; i++) {
+      R2 N(K.Edge(i).perp( ));
+      N *= K.EdgeOrientation(i) / N.norme( );
+      M.coef[k++] = N.x;
+      M.coef[k++] = N.y;
+    }
+  }
+
+  void TypeOfFE_HCT_Mesh2::FB(const What_d whatdn, const Mesh &Th, const Element &K,
+                              const RdHat &P, RNMK_ &val) const {
+    // the order of the floating-point operations below is required for reproducible results
+    bool whatd[last_operatortype];    // the operators asked
+    for (int i = 0; i < last_operatortype; ++i) whatd[i] = (whatdn & (1 << i)) != 0;
+    val = 0;
+
     typedef double R;
-    double area = K.area;
+    double area = K.mesure( );
     int Nop = val.K( );
     R2 A(K[0]), B(K[1]), C(K[2]);
     R l[3] = {1 - P.x - P.y, P.x, P.y};
@@ -150,8 +151,8 @@ namespace Fem2D {
     R lg2[3] = {E[0].norme2( ), E[1].norme2( ), E[2].norme2( )};
     R lg[3] = {sqrt(lg2[0]), sqrt(lg2[1]), sqrt(lg2[2])};
     R eta[3] = {(lg2[2] - lg2[1]) / lg2[0], (lg2[0] - lg2[2]) / lg2[1], (lg2[1] - lg2[0]) / lg2[2]};
-    double sgE[3] = {K.EdgeOrientation(0), K.EdgeOrientation(1), K.EdgeOrientation(2)};
-    val = 0;
+    double sgE[3] = {(double)K.EdgeOrientation(0), (double)K.EdgeOrientation(1), (double)K.EdgeOrientation(2)};
+    // (val set above)
 
     throwassert(val.N( ) >= 6);
     throwassert(val.M( ) == 3);
@@ -338,7 +339,7 @@ namespace Fem2D {
   }
 
   // a static variable to add the finite element to freefem++
-  static TypeOfFE_HCT Lagrange_HCT;
-  static AddNewFE FE_HCT("HCT", &Lagrange_HCT);
+  static TypeOfFE_HCT_Mesh2 HCT_Mesh2;
+  static AddNewFE Reg_HCT_Mesh2("HCT", &HCT_Mesh2);    // the name HCT and its 2D element
 }    // namespace Fem2D
 // --- fin --

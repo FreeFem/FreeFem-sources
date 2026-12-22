@@ -41,6 +41,8 @@
  *  Copyright 2007 Universite Pierre et marie Curie  All rights reserved.
  *
  */
+#include <limits>
+#include <memory>
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
@@ -511,6 +513,18 @@ struct GFESpacePtrTFE {
     virtual  ~GFESpacePtrTFE() { if(ptrTFE) delete ptrTFE;}
 };
     
+// Numbering of the nodes / degrees of freedom of a fespace.
+// Generic meshes: the numbering of GenericMesh::BuildDFNumbering.
+// 2D mesh (Mesh2): its own numbering (vertex, edge and triangle nodes, periodic classes, Gibbs renumbering of
+// gibbs.cpp), defined in FESpacen.cpp; these dof numbers must not change
+// (issum: the element is a sum / product of elements, [E1,E2,...]).
+template<class Mesh> class GTypeOfFESum;
+DataFENodeDF BuildDFNumberingMesh2(const Mesh2 & Th,const int ndfon[4],int nbequibe,int *equibe,bool gibbs);
+template<class MMesh>
+inline DataFENodeDF BuildDFNumberingFE(const MMesh & Th,const GTypeOfFE<MMesh> & tfe,int nbequibe,int *equibe,bool issum)
+{ return Th.BuildDFNumbering(tfe.ndfonVertex,tfe.ndfonEdge,tfe.ndfonFace,tfe.ndfonVolume,nbequibe,equibe); }
+DataFENodeDF BuildDFNumberingFE(const Mesh2 & Th,const GTypeOfFE<Mesh2> & tfe,int nbequibe,int *equibe,bool issum);
+
 template<class MMesh> 
 class GFESpace :  public RefCounter,protected GFESpacePtrTFE<MMesh>,  public DataFENodeDF, public UniqueffId  {
 public:
@@ -556,7 +570,7 @@ public:
     GFESpace(const Mesh & TTh,const GTypeOfFE<Mesh> & tfe=DataFE<Mesh>::P1,int nbequibe=0,int *equibe=nullptr)
     :
     GFESpacePtrTFE<MMesh>(nullptr),
-    DataFENodeDF(TTh.BuildDFNumbering(tfe.ndfonVertex,tfe.ndfonEdge,tfe.ndfonFace,tfe.ndfonVolume,nbequibe,equibe)),
+    DataFENodeDF(BuildDFNumberingFE(TTh,tfe,nbequibe,equibe,false)),
     Th(TTh),
     TFE(1,0,&tfe), 
     cmesh(TTh),
@@ -572,7 +586,11 @@ public:
           cerr << " Error, lockOrientation must be true to build fespace ; must check orientation element for mesh" ;
           assert(lockOrientation);
       }
-	if(verbosity) cout << "  -- FESpace: Nb of Nodes " << NbOfNodes 
+	// 2D mesh: the message is printed by BuildDFNumberingMesh2 (FESpacen.cpp)
+	if(Mesh::Rd::d==2 && Mesh::RdHat::d==2)
+	  { }
+	else
+	if(verbosity) cout << "  -- FESpace: Nb of Nodes " << NbOfNodes
 			   << " Nb of DoF " << NbOfDF <<endl;
     }
     
@@ -693,13 +711,32 @@ inline  complex<R> GFElement<Mesh>::operator()(const RdHat & PHat,const KN_<comp
 
 
 
+// the number of operators of the array of basis functions used to evaluate the operator op of a FE function
+template<class Mesh>
+inline int NbOfOperatorsForEvaluation(int op)
+{ return (Mesh::Rd::d==2 && Mesh::RdHat::d==2) ? op+1 : last_operatortype; }
+
 template<class Mesh>
 R GTypeOfFE<Mesh>::operator()(const GFElement<Mesh> & K,const  RdHat & PHat,const KN_<R> & u,int componante,int op) const 
-{
-    KNMK<R> fb(NbDoF,N,last_operatortype); //  the value for basic fonction
-    KN<R> fk(NbDoF);
+{   // the arrays on the stack when they are small (no allocation for each evaluation of a FE function)
+    // number of operators of the array of basis functions: all of them, or the operators 0..op for the 2D mesh (the
+    // 2D elements write the requested operators one by one, as with the former 2D kernel: an element which clears
+    // its array then clears op+1 slices, not all)
+    const int nop = NbOfOperatorsForEvaluation<Mesh>(op);
+    const int nbuf=2048, nbufk=256;
+    R bfb[nbuf], bfk[nbufk];
+    std::unique_ptr<KNMK<R> > pfb(NbDoF*N*nop<=nbuf ? 0 : new KNMK<R>(NbDoF,N,nop));
+    std::unique_ptr<KN<R> > pfk(NbDoF<=nbufk ? 0 : new KN<R>(NbDoF));
+    KNMK_<R> fb = pfb ? (KNMK_<R>) *pfb : KNMK_<R>(bfb,NbDoF,N,nop); //  the value for basic fonction
+    KN_<R> fk = pfk ? (KN_<R>) *pfk : KN_<R>(bfk,NbDoF);
     for (int i=0;i<NbDoF;i++) // get the local value
 	fk[i] = u[K(i)];
+    // the array is not initialised and FB must write the requested operator for every basis function and
+    // component, 0 included (e.g. the second derivatives of a P1 element): clearing it here for each evaluation
+    // is measurable. Without NDEBUG it is filled with NaN, so that an element which does not is seen.
+#ifndef NDEBUG
+    { R *z = &fb(0,0,0); for (int i=0, n=NbDoF*N*nop; i<n; ++i) z[i]=std::numeric_limits<R>::quiet_NaN(); }
+#endif
     //  get value of basic function
     FB( 1 << op ,K.Vh.Th,K.T,PHat,fb);  
     R r = (fb('.',componante,op),fk);  
@@ -774,10 +811,18 @@ R GTypeOfFESum<Mesh>::operator()(const GFElement<Mesh> & K,const RdHat & PHat,co
     const int ncomp = te.N;
     const int loccomp = componante - NN[isub];
     ffassert(0 <= loccomp && loccomp < ncomp);
-    KNMK<R> fb(nbf, ncomp, last_operatortype);
-    KN<R> fk(nbf);
+    const int nop = NbOfOperatorsForEvaluation<Mesh>(op);    // see GTypeOfFE::operator()
+    const int nbuf=2048, nbufk=256;    // the arrays on the stack when they are small (as GTypeOfFE::operator())
+    R bfb[nbuf], bfk[nbufk];
+    std::unique_ptr<KNMK<R> > pfb(nbf*ncomp*nop<=nbuf ? 0 : new KNMK<R>(nbf,ncomp,nop));
+    std::unique_ptr<KN<R> > pfk(nbf<=nbufk ? 0 : new KN<R>(nbf));
+    KNMK_<R> fb = pfb ? (KNMK_<R>) *pfb : KNMK_<R>(bfb,nbf,ncomp,nop);
+    KN_<R> fk = pfk ? (KN_<R>) *pfk : KN_<R>(bfk,nbf);
     const int dof0 = DF[isub];
     for (int i = 0; i < nbf; ++i) fk[i] = u[K(dof0 + i)];
+#ifndef NDEBUG
+    { R *z = &fb(0, 0, 0); for (int i = 0, n = nbf * ncomp * nop; i < n; ++i) z[i] = std::numeric_limits<R>::quiet_NaN(); }    // see GTypeOfFE::operator()
+#endif
     te.FB(1 << op, K.Vh.Th, K.T, PHat, fb);
     return (fb('.', loccomp, op), fk);
 }
@@ -827,6 +872,7 @@ void InterpolationMatrix<RdHat>::set(const GFElement<Mesh> & FK)
 typedef  GTypeOfFE<Mesh3> TypeOfFE3;
 typedef  GTypeOfFE<MeshS> TypeOfFES;
 typedef  GTypeOfFE<MeshL> TypeOfFEL;
+typedef  GTypeOfFE<Mesh2> TypeOfFE2d;   // 2D mesh
 typedef  GFESpace<Mesh3> FESpace3;
 typedef  GFESpace<MeshS> FESpaceS;
 typedef  GFESpace<MeshL> FESpaceL;

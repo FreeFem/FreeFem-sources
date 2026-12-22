@@ -480,13 +480,13 @@ long uZero(pf3c const & fu, pf3r const & fuc, double const &eps)
     return nkk;
 }
 
-long uZero2D1(const Mesh * const & pTh,KN<Complex>*const &pu, KN<double>*const &pucharge)
+long uZero2D1(const Mesh2 * const & pTh,KN<Complex>*const &pu, KN<double>*const &pucharge)
 {
-    typedef Mesh::Element Element;
+    typedef Mesh2::Element Element;
     typedef Element::Vertex Vertex;
     KN<Complex> &u = *pu;
     KN<double> &ucharge = *pucharge;
-    const Mesh &Th = *pTh;
+    const Mesh2 &Th = *pTh;
     ffassert(u.N()==Th.nv);
     ffassert(ucharge.N()==Th.nt);
     const double twopi = 2.*Pi;
@@ -511,20 +511,21 @@ long uZero2D1(const Mesh * const & pTh,KN<Complex>*const &pu, KN<double>*const &
 }
 
 
-long uZero2D(const Mesh * const & pTh,KNM<double>*const &ppoints,KN<Complex>*const &pu, KN<double>*const &pucharge, double* const & pdmin)
+long uZero2D(const Mesh2 * const & pTh,KNM<double>*const &ppoints,KN<Complex>*const &pu, KN<double>*const &pucharge, double* const & pdmin)
 {
     const double eps =1e-12,epscharge=0.1;
-    typedef Mesh::Element Element;
-    typedef Element::Vertex Vertex;
+    typedef Mesh2::Element Element;
+    typedef Mesh2::Vertex Vertex;
+    typedef EF23::GTree< Vertex > Tree;// the points found, in a quadtree (not vertices of the mesh)
     KN<Complex> &u = *pu;
     KN<double> &ucharge = *pucharge;
-    const Mesh &Th = *pTh;
+    const Mesh2 &Th = *pTh;
     KNM<double> &pts=*ppoints;
     KNM<double> points(Th.nt,2);
     KN<Vertex> Pf(Th.nt);
     R2 Pmin,Pmax;
     Th.BoundingBox(Pmin,Pmax);
-    FQuadTree *gtree=new FQuadTree(Pf,Pmin,Pmax,0);
+    Tree *gtree=new Tree(Pf,Pmin,Pmax,0);
     double mindist=1e100;
     
     double &dmin = *pdmin;
@@ -556,7 +557,7 @@ long uZero2D(const Mesh * const & pTh,KNM<double>*const &ppoints,KN<Complex>*con
                     R2 d(Pk,*pvi);
                     mindist = min(mindist,d.norme2());
                 }
-                Pf[nbc]=Pk;
+                Pf[nbc].x=Pk.x; Pf[nbc].y=Pk.y;
                 gtree->Add(Pf[nbc]);
                 points(nbc,0) = Pk.x;
                 points(nbc,1) = Pk.y;
@@ -948,8 +949,8 @@ double interpol(KN_<double> const &  so,KN_<double> const &  xo,KN_<double> cons
 }
 
 static void inittt( ) {
-    Global.Add("uZero2D", "(",new OneOperator5_<long,const Mesh *,KNM<double> *,KN<Complex> *,KN<double> *,double* >(uZero2D));
-   // Global.Add("uZero2D1", "(",new OneOperator3_<long,const Mesh *,KN<Complex> *,KN<double> * >(uZero2D1));
+    Global.Add("uZero2D", "(",new OneOperator5_<long,const Mesh2 *,KNM<double> *,KN<Complex> *,KN<double> *,double* >(uZero2D));
+   // Global.Add("uZero2D1", "(",new OneOperator3_<long,const Mesh2 *,KN<Complex> *,KN<double> * >(uZero2D1));
     Global.Add("uZero", "(",new OneOperator3_<long,pf3c,pf3r,double>(uZero));
     Global.Add("ZeroLines", "(",new OneOperator5_<long,pf3c,double,KNM<double> *,KN<long>*,KN<long>*> (ZeroLines) );
     Global.Add("BSp", "(",new OneOperator2s_<KNM_<double>,KNM_<double>,long >(BSp));

@@ -46,11 +46,10 @@ namespace EF23 {
 class Z0 {
 public:
   //  static bool INTER_SEG1d(int a,int b,int x,int y) { return (((y) > (a)) && ((x) <(b)));}
-    static bool INTER_SEG1dn(int a,int b,int x0,int d) {
-        int x= x0-d, y = x0+d;
-        if(verbosity>999 && y < x0  ) cout << "overflow ?? inter_1dn" << " ] "<< a << "," << b << "[ inter ] " << x << "," << y << "[\n";
-        if(y<0) y = std::numeric_limits<int>::max();// overflow in ..
-
+    // ]a,b[ and ]x0-d,x0+d[ intersect; in 64 bits (a box at the upper edge of the grid plus a width up to the size
+    // of the grid does not fit in an int)
+    static bool INTER_SEG1dn(long long a,long long b,long long x0,long long d) {
+        long long x= x0-d, y = x0+d;
         return (((y) > (a)) && ((x) <(b)));}
 
 };
@@ -71,9 +70,9 @@ public:
     
     bool less(Z1 h) const  { return abs(x) <h.x ;}
     bool interseg(Z1 pp,int hb,int h) const { 
-      return INTER_SEG1dn(x,x+hb,pp.x,h) ;}
+      return INTER_SEG1dn(x,(long long)x+hb,pp.x,h) ;}
     bool interseg(const Z1 &pp,int hb,const Z1 &h) const {
-      return INTER_SEG1dn(x,x+hb,pp.x,h.x) ;}
+      return INTER_SEG1dn(x,(long long)x+hb,pp.x,h.x) ;}
     operator R1 () const { return R1(x);}
   };
   
@@ -98,10 +97,10 @@ public:
     
     bool less(Z2 h) const  { return abs(x) <h.x && abs(y) <h.y;}
     bool interseg(Z2 pp,int hb,int h) const { 
-      return INTER_SEG1dn(x,x+hb,pp.x,h) && INTER_SEG1dn(y,y+hb,pp.y,h);}
+      return INTER_SEG1dn(x,(long long)x+hb,pp.x,h) && INTER_SEG1dn(y,(long long)y+hb,pp.y,h);}
     bool interseg(const Z2 &pp,int hb,const Z2 &h) const {
-      return INTER_SEG1dn(x,x+hb,pp.x,h.x)
-          && INTER_SEG1dn(y,y+hb,pp.y,h.y);}
+      return INTER_SEG1dn(x,(long long)x+hb,pp.x,h.x)
+          && INTER_SEG1dn(y,(long long)y+hb,pp.y,h.y);}
     operator R2 () const { return R2(x,y);}
   };
   
@@ -126,12 +125,12 @@ public:
     Int8 norm2() const { return (Int8) x*(Int8) x + (Int8) y*(Int8)y + (Int8) z*(Int8)z; }
     bool less(Z3 h) const  { return abs(x) <h.x && abs(y) <h.y && abs(z) < h.z ;}
     bool interseg(Z3 pp,int hb,int h) const { 
-      return INTER_SEG1dn(x,x+hb,pp.x,h) && INTER_SEG1dn(y,y+hb,pp.y,h) && INTER_SEG1dn(z,z+hb,pp.z,h) ;
+      return INTER_SEG1dn(x,(long long)x+hb,pp.x,h) && INTER_SEG1dn(y,(long long)y+hb,pp.y,h) && INTER_SEG1dn(z,(long long)z+hb,pp.z,h) ;
       }
     bool interseg(const Z3 &pp,int hb,const Z3 &h) const { 
-      return INTER_SEG1dn(x,x+hb,pp.x,h.x) 
-          && INTER_SEG1dn(y,y+hb,pp.y,h.y)
-          && INTER_SEG1dn(z,z+hb,pp.z,h.z);
+      return INTER_SEG1dn(x,(long long)x+hb,pp.x,h.x) 
+          && INTER_SEG1dn(y,(long long)y+hb,pp.y,h.y)
+          && INTER_SEG1dn(z,(long long)z+hb,pp.z,h.z);
       }
     operator R3 () const { return R3(x,y,z);} 
     

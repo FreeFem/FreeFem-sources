@@ -1065,6 +1065,9 @@ AnyType EigenValueC::E_EV::operator () (Stack stack) const {
   return (long)nconv;
 }
 
+// 2D mesh: the casts of the arrays of FE functions (pf2rarray, pf2carray and their base arrays) to the
+// generic FEbaseArrayKn<K>* taken by vector= are registered by the kernel (lgfem.cpp), as for the other meshes
+
 #ifndef DYNM_LOAD
 void init_eigenvalue () {
   if (verbosity && (mpirank == 0)) cout << "eigenvalue ";
