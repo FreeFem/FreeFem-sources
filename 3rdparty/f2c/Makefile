@@ -17,7 +17,7 @@ f2c:$(F2C_TAR) f2c.h-int
 	for i in `find . -name f2c.h`; do cp f2c.h-int $$i; done
 
 f2c/libf2c/makefile: Makefile
-	egrep -v 'ld -r|mv [$$]' <f2c/libf2c/makefile.u >f2c/libf2c/makefile
+	grep -Ev 'ld -r|mv [$$]' <f2c/libf2c/makefile.u >f2c/libf2c/makefile
 
 compile:f2c f2c/libf2c/makefile
 	cd f2c/src; make -f makefile.u f2c

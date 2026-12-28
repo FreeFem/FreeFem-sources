@@ -1,5 +1,5 @@
-# egrep "^int|^double" /opt/local/include/gsl/gsl_sf* 
-# egrep "^int|^double|^long" /usr/local/include/gsl/gsl_{cdf,randist,sf_*}.h | egrep -v ',$'  
+# grep -E "^int|^double" /opt/local/include/gsl/gsl_sf*
+# grep -E "^int|^double|^long" /usr/local/include/gsl/gsl_{cdf,randist,sf_*}.h | grep -Ev ',$'
 #  export  LANG=C
 BEGIN {FS="[(),]";
     FLOAD="gsl"
