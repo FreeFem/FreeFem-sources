@@ -6779,6 +6779,17 @@ struct OpMatrixDistributedRefused : public OneOperator {
   }
 };
 
+template<class R, class Mesh>
+struct OpMatrixInterpDistributedRefused : public OneOperator {
+  OpMatrixInterpDistributedRefused() : OneOperator(atype<Matrice_Creuse<R>*>(), atype<Matrice_Creuse<R>*>(),
+                                                  atype<const DMatrixInterpolation<Mesh>*>()) {}
+  E_F0* code(const basicAC_F0&) const {
+    CompileError("matrix = interpolate(Vdh, Udh) on distributed fespaces is not supported\n"
+                "Instead use load \"PETSc\" and write Mat P = interpolate(Vdh, Udh);\n");
+    return 0;
+  }
+};
+
 void init_lgfem( ) {
   if (verbosity && (mpirank == 0)) cout << "lg_fem ";
 #ifdef HAVE_CADNA
@@ -7210,7 +7221,9 @@ void init_lgfem( ) {
       AddIncrement< const TransferPlan<MeshL>* >, NotReturnOfthisType);
   zzzfff->Add("DtransferL", atype< const TransferPlan<MeshL>** >());
 
-
+  Dcl_Type< const DMatrixInterpolation<Mesh3>* >();
+  Dcl_Type< const DMatrixInterpolation<MeshS>* >();
+  Dcl_Type< const DMatrixInterpolation<MeshL>* >();
 
 
   // old --
@@ -7796,7 +7809,19 @@ void init_lgfem( ) {
                           new OpMatrixDistributedRefused<Complex, v_dfesS>,
                           new OpMatrixDistributedRefused<Complex, v_dfesL>);
 
-
+  // matrix = interpolate on distributed fespaces : explicit rebuttal
+  TheOperators->Add("<-", new OpMatrixInterpDistributedRefused<double, Mesh3>,
+                          new OpMatrixInterpDistributedRefused<double, MeshS>,
+                          new OpMatrixInterpDistributedRefused<double, MeshL>);
+  TheOperators->Add("<-", new OpMatrixInterpDistributedRefused<Complex, Mesh3>,
+                          new OpMatrixInterpDistributedRefused<Complex, MeshS>,
+                          new OpMatrixInterpDistributedRefused<Complex, MeshL>);
+  TheOperators->Add("=",  new OpMatrixInterpDistributedRefused<double, Mesh3>,
+                          new OpMatrixInterpDistributedRefused<double, MeshS>,
+                          new OpMatrixInterpDistributedRefused<double, MeshL>);
+  TheOperators->Add("=",  new OpMatrixInterpDistributedRefused<Complex, Mesh3>,
+                          new OpMatrixInterpDistributedRefused<Complex, MeshS>,
+                          new OpMatrixInterpDistributedRefused<Complex, MeshL>);
   //  correction du bug morale
   //  Attention il y a moralement un bug
   //  les initialisation   x = y   ( passe par l'operateur binaire <-  dans TheOperators

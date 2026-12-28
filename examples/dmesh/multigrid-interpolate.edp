@@ -1,0 +1,50 @@
+// NBPROC 4
+// Geometric multigrid on distributed meshes, with Mat P = interpolate(Vfine, Vcoarse).
+//   ff-mpirun -np 4 multigrid_interpolate.edp -v 0
+//
+// Three independent distributions of the unit cube: each level has its own partition,
+// the coarse subdomains are not required to match the fine ones.
+//   A[0], A[1], A[2] : operators, from the finest to the coarsest level
+//   P[i]             : prolongation from level i + 1 (columns) to level i (rows)
+// PETSc uses P[i] for the prolongation and its transpose for the restriction.
+load "msh3"
+load "PETSc"
+
+macro grad(u) [dx(u), dy(u), dz(u)]//
+
+int n = 16;
+Dmesh3 Th0 = distribute(cube(n, n, n), overlap = 1);
+Dmesh3 Th1 = distribute(cube(n/2, n/2, n/2), overlap = 1);
+Dmesh3 Th2 = distribute(cube(n/4, n/4, n/4), overlap = 1);
+fespace Vh0(Th0, P1);
+fespace Vh1(Th1, P1);
+fespace Vh2(Th2, P1);
+
+func gd = x + y*z;                 // Dirichlet value
+varf vP0(u, v) = int3d(Th0)(grad(u)'*grad(v)) + int3d(Th0)(10.*v) + on(1, 2, 3, 4, 5, 6, u = gd);
+varf vP1(u, v) = int3d(Th1)(grad(u)'*grad(v)) + on(1, 2, 3, 4, 5, 6, u = 0);
+varf vP2(u, v) = int3d(Th2)(grad(u)'*grad(v)) + on(1, 2, 3, 4, 5, 6, u = 0);
+
+Mat[int] A(3), P(2);
+A[0] = vP0(Vh0, Vh0, tgv = -2);
+A[1] = vP1(Vh1, Vh1, tgv = -2);
+A[2] = vP2(Vh2, Vh2, tgv = -2);
+P[0] = interpolate(Vh0, Vh1);      // destination first, source second
+P[1] = interpolate(Vh1, Vh2);
+real[int] b = vP0(0, Vh0, tgv = -2);
+
+// reference: LU on the finest level
+Mat D = vP0(Vh0, Vh0, tgv = -2);
+set(D, sparams = "-ksp_type preonly -pc_type lu");
+Vh0 uref, u;
+uref[] = D^-1*b;
+
+set(A, P, sparams = "-pc_type mg -ksp_type cg -ksp_rtol 1e-10 -ksp_max_it 50 -ksp_converged_reason");
+u[] = A[0]^-1*b;
+
+real[int] err = u[];
+err -= uref[];
+real l = err.linfty, g;
+mpiAllReduce(l, g, mpiCommWorld, mpiMAX);
+if (mpirank == 0) cout << "multigrid vs LU : max error " << g << endl;
+assert(g < 1e-7);

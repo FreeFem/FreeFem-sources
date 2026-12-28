@@ -1,0 +1,192 @@
+// NBPROC 4
+// Mat P = interpolate(Vdh, Udh) : lignes Vdh (destination), colonnes Udh (source).
+//   I1 P * u == interpolateD (overlap 0, 1, 2 ; general, trous, meme Dmesh, vectoriel, DmeshS, DmeshL)
+//   I2 P == chemin manuel transferPlan + interpolateMat + constructor
+//   I3 adjoint <P u, w> == <u, P' w>
+//   I4 U2Vc = permutation des composantes
+//   I5 MatPtAP et Nest avec P
+//   I6 redistribute de la source, de la destination : vecteur perime refuse, P = interpolate(...) exact
+//   I7 refus sans toucher P
+load "msh3"
+load "PETSc"
+load "Element_Mixte3d"
+
+int nFail = 0;
+func int CHECK(string name, real e, real tol) {
+  real l = e, g;
+  mpiAllReduce(l, g, mpiCommWorld, mpiMAX);
+  bool ok = g <= tol;
+  if (!ok) nFail++;
+  if (mpirank == 0) cout << "  " << name << " " << g << (ok ? "  PASS" : "  FAIL") << endl;
+  return 0;
+}
+
+macro f() (1 + x + 2*y*y + 3*z + sin(3*x)*cos(2*y))//
+// I1 et I3 (pas de commentaire dans le corps : il terminerait la macro)
+macro I1(Vdh, Udh, u, name) {
+  Mat P = interpolate(Vdh, Udh);
+  real[int] ref(Vdh.ndof);
+  interpolateD(Udh, u, Vdh, ref);
+  real[int] v = P*u;
+  v -= ref;
+  CHECK("I1 " + name, v.linfty, 1e-12);
+  Mat MD(Vdh), MS(Udh);
+  real[int] w(Vdh.ndof);
+  w = ref;
+  real[int] v2 = P*u, Ptw = P'*w, gv, gw, gt, gu;
+  ChangeNumbering(MD, v2, gv);
+  ChangeNumbering(MD, w, gw);
+  ChangeNumbering(MS, Ptw, gt);
+  ChangeNumbering(MS, u, gu);
+  real[int] l(2), s(2);
+  l[0] = gv'*gw;
+  l[1] = gt'*gu;
+  mpiAllReduce(l, s, mpiCommWorld, mpiSUM);
+  CHECK("I3 " + name, abs(s[0] - s[1])/(abs(s[0]) + 1e-30), 1e-12);
+}//
+
+mesh3 T1 = cube(8, 8, 8);
+mesh3 T2 = cube(6, 6, 6, [0.2 + 0.6*x, 0.2 + 0.6*y, 0.2 + 0.6*z]);
+mesh3 T3 = cube(5, 5, 5, [0.5 + x, y, z]);
+for (int ov = 0; ov < 3; ov++) {
+  if (mpirank == 0) cout << "--- overlap = " << ov << endl;
+  Dmesh3 A = distribute(T1, overlap = ov), B = distribute(T2, overlap = ov), C = distribute(T3, overlap = ov);
+  fespace UA1(A, P1);
+  fespace UA2(A, P2);
+  fespace VB1(B, P1);
+  fespace VC2(C, P2);
+  fespace UA3(A, [P2, P2, P2]);
+  fespace VB3(B, [P1, P1, P1]);
+  UA1 u1 = f;
+  UA2 u2 = f;
+  UA3 [ux, uy, uz] = [f, x*y, z - x];
+  I1(VB1, UA1, u1[], "P1->P1      ")
+  I1(VB1, UA2, u2[], "P2->P1      ")
+  I1(VC2, UA1, u1[], "trous P1->P2")
+  I1(UA1, UA2, u2[], "meme Dmesh  ")
+  I1(VB3, UA3, ux[], "vectoriel   ")
+  // I2
+  if (ov > 0) {
+    Mat P = interpolate(VB1, UA2), MD(VB1), MS(UA2), Pm;
+    Dtransfer3 Pl = transferPlan(UA2, VB1);
+    int[int] num;
+    GlobalNumbering(MS, num);
+    matrix loc;
+    real[int] col;
+    interpolateMat(Pl, num, loc, col);
+    constructor(Pm, MD, MS, loc, numbering = col);
+    real[int] a = P*u2[], b = Pm*u2[], c = P'*a, d = Pm'*a;
+    a -= b;
+    c -= d;
+    CHECK("I2 P == chemin manuel", a.linfty + c.linfty, 0.);
+  }
+  // I4
+  {
+    int[int] perm = [2, 0, 1];
+    Mat P = interpolate(VB3, UA3, U2Vc = perm), Q = interpolate(VB3, UA3);
+    UA3 [px, py, pz] = [z - x, f, x*y];
+    real[int] a = P*ux[], b = Q*px[];
+    a -= b;
+    CHECK("I4 U2Vc", a.linfty, 1e-12);
+  }
+  // DmeshS, DmeshL
+  meshS S1 = square3(10, 10, [x, y, 0]), S2 = square3(7, 7, [0.1 + 0.8*x, 0.1 + 0.8*y, 0]);
+  DmeshS SA = distribute(S1, overlap = ov), SB = distribute(S2, overlap = ov);
+  fespace USA(SA, P2);
+  fespace VSB(SB, P1);
+  USA us = f;
+  I1(VSB, USA, us[], "DmeshS P2->P1")
+  meshL L1 = segment(40, [x, 0, 0]), L2 = segment(23, [0.1 + 0.8*x, 0, 0]);
+  DmeshL LA = distribute(L1, overlap = ov), LB = distribute(L2, overlap = ov);
+  fespace ULA(LA, P1);
+  fespace VLB(LB, P1);
+  ULA ul = f;
+  I1(VLB, ULA, ul[], "DmeshL P1->P1")
+}
+
+{
+  // I5 : grossier H -> fin h
+  Dmesh3 Ah = distribute(T1, overlap = 1), AH = distribute(cube(4, 4, 4), overlap = 1);
+  fespace Vh(Ah, P1);
+  fespace VH(AH, P1);
+  varf va(u, v) = int3d(Ah)(dx(u)*dx(v) + dy(u)*dy(v) + dz(u)*dz(v) + u*v);
+  Mat K = va(Vh, Vh), P = interpolate(Vh, VH), AP;
+  VH uH = f;
+  real[int] a = P*uH[], b = K*a, c = P'*b;
+  Mat MH(VH), KH;
+  MatPtAP(K, P, KH);
+  real[int] gu, gc;
+  ChangeNumbering(MH, uH[], gu);
+  ChangeNumbering(MH, c, gc);
+  real[int] gk(gu.n);
+  MatMult(KH, gu, gk);
+  gk -= gc;
+  CHECK("I5 MatPtAP", gk.linfty, 1e-11);
+  Mat N = [[K, P], [P', 0]];
+  real[int] un(Vh.ndof + VH.ndof);
+  un(0:Vh.ndof - 1) = a;
+  un(Vh.ndof:un.n - 1) = uH[];
+  real[int] r = N*un, r1 = b, r2 = P'*a;
+  r1 += a;
+  r(0:Vh.ndof - 1) -= r1;
+  r(Vh.ndof:un.n - 1) -= r2;
+  CHECK("I5 Nest", r.linfty, 1e-11);
+
+  // I6, I7
+  Dmesh3 S = distribute(T1, overlap = 1), D = distribute(T2, overlap = 1);
+  fespace Us(S, P1);
+  fespace Vd(D, P1);
+  fespace Wd(D, [P1, P1]);
+  Mat R = interpolate(Vd, Us);
+  for (int k = 0; k < 2; k++) {
+    if (k == 0) S = distribute(cube(7, 9, 6), overlap = 1);
+    else D = distribute(cube(5, 4, 6), overlap = 1);
+    Us u = f;
+    real[int] w(Vd.ndof);
+    w = 1.;
+    int ref = 0;
+    try {
+      if (k == 0) { real[int] v = R*u[]; }
+      else { real[int] v = R'*w; }
+    } catch (...) { ref = 1; }
+    CHECK("I6 vecteur perime refuse", 1 - ref, 0);
+    R = interpolate(Vd, Us);
+    Vd vr;
+    interpolateD(Us, u[], Vd, vr[]);
+    real[int] v = R*u[];
+    v -= vr[];
+    CHECK("I6 P reconstruite", v.linfty, 1e-12);
+  }
+  fespace Es(S, Edge03d);
+  fespace RTd(D, RT03d);
+  fespace Us3(S, [P1, P1, P1]);
+  fespace Vd3(D, [P1, P1, P1]);
+  int nref = 0;
+  int[int] bad = [3];
+  try { R = interpolate(Vd, Us, t = 1); } catch (...) { nref++; }
+  try { R = interpolate(Vd, Us, op = 1); } catch (...) { nref++; }
+  try { R = interpolate(Vd, Us, inside = 0); } catch (...) { nref++; }
+  try { R = interpolate(Vd, Us, composante = 0); } catch (...) { nref++; }
+  try { R = interpolate(Vd, Us, U2Vc = bad); } catch (...) { nref++; }
+  try { R = interpolate(Wd, Us); } catch (...) { nref++; }
+  try { R = interpolate(Vd3, Es); } catch (...) { nref++; }
+  try { R = interpolate(RTd, Us3); } catch (...) { nref++; }
+  CHECK("I7 refus", 8 - nref, 0);
+  // H(div) / H(curl) : accepte sur le meme Dmesh
+  {
+    Mat G = interpolate(Vd3, RTd);
+    RTd [s1, s2, s3] = [1, 2, 3];
+    Vd3 [t1, t2, t3] = [1, 2, 3];
+    real[int] g = G*s1[];
+    g -= t1[];
+    CHECK("I7 RT0 meme Dmesh", g.linfty, 1e-11);
+  }
+  Us u = f;
+  Vd vr;
+  interpolateD(Us, u[], Vd, vr[]);
+  real[int] v = R*u[];
+  v -= vr[];
+  CHECK("I7 P intacte", v.linfty, 1e-12);
+}
+if (mpirank == 0) cout << "test_interpolateMat : " << (nFail > 0 ? "FAIL" : "OK") << endl;
+assert(nFail == 0);

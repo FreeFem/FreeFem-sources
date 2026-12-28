@@ -635,6 +635,9 @@ namespace PETSc {
     if (ptA->_dmesh) ptA->_dmesh->destroy();
     ptA->_dmesh = ptB->_dmesh ? ptB->_dmesh : ptC->_dmesh;
     if (ptA->_dmesh) ptA->_dmesh->increment();
+    if (ptA->_cdmesh) ptA->_cdmesh->destroy();
+    ptA->_cdmesh = ptC->_dmesh;
+    if (ptA->_cdmesh) ptA->_cdmesh->increment();
   }
 
   // nearnullspace=, deflation=, vectors= : chaque element doit avoir la taille locale de
@@ -873,7 +876,7 @@ namespace PETSc {
   int checkRectMatches(Dmat& B, const DGFESpace<MMesh>& Vr, const DGFESpace<MMesh>& Vc, int nr, int nc) {
     int st = 0;
     if (!B._petsc || B._A || !B._cnum || !B._exchange || !B._exchange[0] || !B._exchange[1]) st = 1;
-    else if (B._dmesh != &Vr.DTh()) st = 1;                       // redistribute : reconstruction
+    else if (B._dmesh != &Vr.DTh() || B._cdmesh != &Vc.DTh()) st = 1; // redistribute (lignes ou colonnes): reconstruction
     else if (B._exchange[0]->getDof() != nr || B._exchange[1]->getDof() != nc) st = 1;
     return agreeOnStatus(st, Vr.DTh().comm);
   }
@@ -902,6 +905,78 @@ namespace PETSc {
   template<class MMesh, class fes1, class fes2, class R>
   typename std::enable_if< !std::is_same<fes1, v_dfes<MMesh> >::value >::type
   assembleRectangular(Dmat&, const typename fes1::FESpace*, const typename fes2::FESpace*, Matrice_Creuse<R>&) {}
+
+  // P * u ou P' * w, P rectangulaire distribuee : vecteurs a la taille locale des espaces de P
+  // (sinon : espace reconstruit par un redistribute). Collectif, comme le produit.
+  template<class HpddmType>
+  void checkRectProduct(const DistributedCSR<HpddmType>& A, char trans, long nIn, long nOut) {
+    if (!A._cdmesh || !A._exchange || !A._exchange[0] || !A._exchange[1]) return;
+    const int in = trans == 'T' ? 0 : 1;
+    int st = (nIn != A._exchange[in]->getDof() || nOut != A._exchange[1 - in]->getDof()) ? 1 : 0;
+    MPI_Comm comm = PetscObjectComm((PetscObject)A._petsc);
+    if (agreeOnStatus(st, &comm))
+      distributedError(&comm, "product with a rectangular Mat: a vector does not have the local size of the FE space "
+                              "of the Mat (rebuild the Mat and the vector after distribute/redistribute)");
+  }
+
+  // matrice locale d'interpolation (reelle) au type scalaire de PETSc ; prend possession de M
+  inline MatriceMorse<double>* toScalarMorse(MatriceMorse<double>* M, double) { return M; }
+  inline MatriceMorse<Complex>* toScalarMorse(MatriceMorse<double>* M, Complex) {
+    MatriceMorse<Complex>* C = new MatriceMorse<Complex>(M->n, M->m, M->nnz, 0);
+    for (size_t k = 0; k < M->nnz; ++k) (*C)(M->i[k], M->j[k]) = M->aij[k];
+    delete M;
+    return C;
+  }
+
+  // Mat P = interpolate(Vdh, Udh) : lignes Vdh (destination), colonnes Udh (source).
+  // Toujours reconstruite : un plan de transfert ne vaut que pour des maillages inchanges.
+  template<class MMesh>
+  struct interpolateToMat : public OneOperator {
+    class Op : public E_F0mps {
+     public:
+      Expression a;
+      const DMatrixInterpolation<MMesh>* c;
+      Op(Expression x, const DMatrixInterpolation<MMesh>* y) : a(x), c(y) { ffassert(c); }
+      AnyType operator()(Stack stack) const {
+        typedef upscaled_type<PetscScalar> R;
+        Dmat* P = GetAny<Dmat*>((*a)(stack));
+        v_dfes<MMesh>** ppD = GetAny<v_dfes<MMesh>**>((*c->dst)(stack));
+        v_dfes<MMesh>** ppS = GetAny<v_dfes<MMesh>**>((*c->src)(stack));
+        ffassert(P && ppD && *ppD && ppS && *ppS);
+        const GFESpace<MMesh>* VD = **ppD;
+        const GFESpace<MMesh>* VS = **ppS;
+        ffassert(VD && VS);
+
+        const KN<int> data = c->data(stack, VD->N, VS->N, dist(*VS).DTh().comm);
+
+        // coquilles carrees temporaires : meme numerotation que Mat(Vdh) et Mat(Udh)
+        Dmat Rs, Cs;
+        buildShellFromDfes(Rs, dist(*VD), VD->NbOfDF, false, nullptr);
+        buildShellFromDfes(Cs, dist(*VS), VS->NbOfDF, false, nullptr);
+
+        KN<long> srcNum(VS->NbOfDF), colGlobal;
+        for (long i = 0; i < srcNum.N(); ++i) srcNum[i] = Cs._num[i];
+        MatriceMorse<double>* M = nullptr;
+        buildInterpolationMatrixD(*VD, *VS, srcNum, data, M, colGlobal);
+        std::unique_ptr<MatriceMorse<R>> mA(toScalarMorse(M, R()));
+        KN<PetscScalar> numbering(colGlobal.N());
+        for (long i = 0; i < colGlobal.N(); ++i) numbering[i] = PetscScalar(colGlobal[i]);
+
+        // P n'est modifiee qu'ici : intacte si une etape precedente a echoue.
+        // overlap = 0 : pas d'assembleWithoutOverlapData, une ligne d'interpolation est complete sur chaque rang.
+        rectHeader(P, &Rs, &Cs);
+        rectFillCSR(P, &Rs, &Cs, mA.get(), &numbering);
+        rectExchange(P, &Rs, &Cs);
+        return SetAny<Dmat*>(P);
+      }
+      operator aType () const { return atype<Dmat*>(); }
+    };
+    E_F0* code(const basicAC_F0& args) const {
+      return new Op(to<Dmat*>(args[0]), dynamic_cast<const DMatrixInterpolation<MMesh>*>((Expression)args[1]));
+    }
+    interpolateToMat() : OneOperator(atype<Dmat*>(), atype<Dmat*>(), atype<const DMatrixInterpolation<MMesh>*>()) {}
+  };
+
   template<class K, class MMesh, class fes1, class fes2>
   AnyType varfToMat<K, MMesh, fes1, fes2>::Op::operator()(Stack stack) const {
     typedef typename fes1::pfes pfes1;
@@ -1640,6 +1715,8 @@ namespace PETSc {
     ptB->_D = nullptr;
     ptA->_dmesh = ptB->_dmesh;
     ptB->_dmesh = nullptr;
+    ptA->_cdmesh = ptB->_cdmesh;
+    ptB->_cdmesh = nullptr;
   }
   template< class Type >
   AnyType changeOperator< Type >::changeOperator_Op::operator( )(Stack stack) const {
@@ -6236,6 +6313,7 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
     ProdPETSc(T v, U w) : t(v), u(w) {}
     void prod(U out) const {
       if ((*t)._petsc) {
+        checkRectProduct(*t, N, u->n, out->n);
         PetscBool assembled;
         MatAssembled((*t)._petsc, &assembled);
         if (assembled) {
@@ -6423,7 +6501,16 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
         if (A.t->_A)
           Ax->init(A.u->n);
         else {
-          if (A.t->_exchange) {
+          PetscBool isNest = PETSC_FALSE;
+          if (A.t->_petsc) PetscObjectTypeCompare((PetscObject)A.t->_petsc, MATNEST, &isNest);
+          if (isNest) {
+            // _exchange d'un Nest est un Dmat** : pas de getDof()
+            PetscInt nr, nc;
+            MatGetSize(A.t->_petsc, &nr, &nc);
+            if (nr != nc) ExecError("real[int] y = N * x with a rectangular block Mat: declare y with its size first");
+            Ax->init(A.u->n);
+          }
+          else if (A.t->_exchange) {
             if (N == 'T')
               Ax->init(A.t->_exchange[1]->getDof());
             else
@@ -7708,6 +7795,14 @@ static void Init_PETSc( ) {
   TheOperators->Add("<-", new PETSc::initCSRfromDfes<Mesh3>,
                           new PETSc::initCSRfromDfes<MeshS>,
                           new PETSc::initCSRfromDfes<MeshL>);
+
+  // Mat P = interpolate(Vdh, Udh)
+  TheOperators->Add("<-", new PETSc::interpolateToMat<Mesh3>,
+                          new PETSc::interpolateToMat<MeshS>,
+                          new PETSc::interpolateToMat<MeshL>);
+  TheOperators->Add("=",  new PETSc::interpolateToMat<Mesh3>,
+                          new PETSc::interpolateToMat<MeshS>,
+                          new PETSc::interpolateToMat<MeshL>);
 
   TheOperators->Add(
     "=", new OneOperatorCode< PETSc::assignBlockMatrix< HpSchwarz< PetscScalar > > >( ),

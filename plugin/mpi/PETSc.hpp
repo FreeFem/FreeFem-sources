@@ -23,8 +23,9 @@ class DistributedCSR {
         PetscInt                          _cfirst;
         PetscInt                           _clast;
         const RefCounter*                  _dmesh; // distributed mesh of the Mat (needed for the communication)
+        const RefCounter*                  _cdmesh; // distributed mesh of the columns, rectangular Mat only
         PetscBool                  _vector_global; // In case of the rhs and solution of freefem are not distributed
-        DistributedCSR() : _A(), _D(), _petsc(), _vS(), _ksp(), _exchange(), _num(), _first(), _last(), _cnum(), _cfirst(), _clast(), _dmesh(), _vector_global() { }
+        DistributedCSR() : _A(), _D(), _petsc(), _vS(), _ksp(), _exchange(), _num(), _first(), _last(), _cnum(), _cfirst(), _clast(), _dmesh(), _cdmesh(), _vector_global() { }
         ~DistributedCSR() {
             dtor();
         }
@@ -79,6 +80,8 @@ class DistributedCSR {
             }
             if (_dmesh) _dmesh->destroy();
             _dmesh = nullptr;
+            if (_cdmesh) _cdmesh->destroy();
+            _cdmesh = nullptr;
         }
 };
 

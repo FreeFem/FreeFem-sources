@@ -778,6 +778,24 @@ template<> bool v_dfes<MeshS>::buildperiodic(Stack, KN<int>&);
 template<> bool v_dfes<Mesh3>::buildperiodic(Stack, KN<int>&);
 template<> bool v_dfes<MeshL>::buildperiodic(Stack, KN<int>&);
 
+template<class Mesh>
+class DMatrixInterpolation : public E_F0info {
+ public:
+  Expression dst, src;                       // v_dfes<Mesh>** : lignes, colonnes
+  static const int n_name_param = 5;         // memes noms que lgmat.cpp:496-501
+  static basicAC_F0::name_and_type name_param[];
+  Expression nargs[n_name_param];
+  DMatrixInterpolation(const basicAC_F0& args, Expression d, Expression s) : dst(d), src(s) {
+    args.SetNameParam(n_name_param, name_param, nargs);
+  }
+  // remplit data[] (layout de dataInterpolate) et applique la politique d'options ; collectif
+  KN<int> data(Stack stack, int Ndst, int Nsrc, pcommworld comm) const;
+};
+
+template<class Mesh>
+int buildInterpolationMatrixD(const GFESpace<Mesh>&, const GFESpace<Mesh>&, const KN<long>&,
+                              const KN<int>&, MatriceMorse<double>*&, KN<long>&);
+
 // 3D curve
 class pfesL_tef : public v_fesL {
  public:

@@ -1,0 +1,38 @@
+// NBPROC 4
+// Mat rectangulaire entre deux Dmesh (lignes A, colonnes B), reaffectee par une varf sur A :
+// la structure doit etre reconstruite, meme si les tailles locales sont egales.
+load "msh3"
+load "PETSc"
+
+mesh3 T = cube(6, 6, 6);
+int[int] part(T.nt);
+for (int k = 0; k < T.nt; k++) part[k] = min(mpisize - 1, int(k*mpisize/T.nt));
+Dmesh3 A = distribute(T, overlap = 1, partition = part);
+Dmesh3 B = distribute(T, overlap = 1, partition = part);
+fespace Va(A, P1);
+fespace Qa(A, P1);
+fespace Vb(B, P1);
+
+// P : interpolation Vb -> Va
+Mat MA(Va), MB(Vb), P;
+Dtransfer3 Pl = transferPlan(Vb, Va);
+int[int] num;
+GlobalNumbering(MB, num);
+matrix loc;
+real[int] col;
+interpolateMat(Pl, num, loc, col);
+constructor(P, MA, MB, loc, numbering = col);
+
+varf vM(u, v) = int3d(A)(u*v);
+P = vM(Qa, Va);
+Mat Q = vM(Qa, Va);
+
+real[int] x(Va.ndof);
+x = 1.;
+real[int] y = P*x;
+real[int] z = Q*x;
+y -= z;
+real e = y.linfty, eG;
+mpiAllReduce(e, eG, mpiCommWorld, mpiMAX);
+if (mpirank == 0) cout << "Mat a deux Dmesh reaffectee par une varf : ecart " << eG << endl;
+assert(eG < 1e-12);

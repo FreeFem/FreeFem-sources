@@ -17,13 +17,16 @@ TESTS_MPI_METIS_PARMETIS = test_distribute_scatter.edp \
 
 TESTS_PETSC_METIS = test_assignDistributed.edp \
 	test_dfespace_update.edp \
+	test_interpolateMat.edp \
 	test_rectangular.edp \
+	test_rectangularTwoMeshes.edp \
 	test_vectorFE.edp
 
 TESTS_PETSC_METIS_SCOTCH = test_evalDistributed.edp \
 	test_intDist.edp
 
-TESTS_PETSC_METIS_MUMPS = test_interpolationDMeshes.edp \
+TESTS_PETSC_METIS_MUMPS = multigrid-interpolate.edp \
+	test_interpolationDMeshes.edp \
 	test_rhs.edp \
 	test_stokes_block.edp
 
