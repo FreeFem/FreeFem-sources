@@ -129,6 +129,7 @@ Vhi pii;
     /* a good trick : int#mesh =  */
   func  intmesh= int2d;
   func  intmesh3=int3d;
+  func  intmesh2= int2d; /* macro meshN()mesh2: alias kept for scripts written during the migration */
   /* end trick */ 
 int dplot1 =0;
 int vdebug1 = vdebug;

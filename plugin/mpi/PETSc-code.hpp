@@ -103,7 +103,7 @@ void Assembly(Matrix* A, Gen<P, MeshBemtool>* generator, string compressor,vecto
     MatAssemblyEnd(A->_petsc, MAT_FINAL_ASSEMBLY);
 }
 
-template<class fes1, class fes2, typename std::enable_if< (fes1::FESpace::Mesh::RdHat::d >= 3) || std::is_same<typename fes1::FESpace::Mesh, Mesh>::value >::type* = nullptr >
+template<class fes1, class fes2, typename std::enable_if< (fes1::FESpace::Mesh::RdHat::d >= 3) || std::is_same<typename fes1::FESpace::Mesh, Fem2D::Mesh2>::value >::type* = nullptr >
 void varfBem(const typename fes1::FESpace*&, const typename fes2::FESpace*&, bool, int VFBEM, Stack, const list<C_F0>&, const Data_Sparse_Solver&, Dmat*) {
     ffassert(VFBEM == -1);
 }
@@ -224,7 +224,7 @@ void dispatch(MeshBemtool *mesh, bemtool::Geometry *node, int VFBEM, Stack stack
     }
 }
 
-template<class fes1, class fes2, typename std::enable_if< (fes1::FESpace::Mesh::RdHat::d < 3) && !std::is_same<typename fes1::FESpace::Mesh, Mesh>::value >::type* = nullptr >
+template<class fes1, class fes2, typename std::enable_if< (fes1::FESpace::Mesh::RdHat::d < 3) && !std::is_same<typename fes1::FESpace::Mesh, Fem2D::Mesh2>::value >::type* = nullptr >
 void varfBem(const typename fes1::FESpace*& PUh, const typename fes2::FESpace*& PVh, bool same, int VFBEM, Stack stack, const list<C_F0>& bargs, const Data_Sparse_Solver& ds, Dmat* B) {
     if (VFBEM == 1)
         ffassert(same);
@@ -5891,7 +5891,7 @@ namespace PETSc {
       std::swap(pivt[1], pivt[2]);
     }
   }
-  static void findPerm(int *ivt, int *pivt, Vertex *v) {
+  static void findPerm(int *ivt, int *pivt, Fem2D::Mesh2::Vertex *v) {
     std::copy(ivt, ivt + 3, pivt);
     R2 A(v[ivt[0]]);
     R2 B(v[ivt[1]]);
@@ -5910,18 +5910,19 @@ namespace PETSc {
       DMPlexToFF_Op(const basicAC_F0& args, int d) : A(nullptr), B(nullptr), c(d) {
         B = to<DMPlex*>(args[1]);
         if(c == 0)
-            A = to< Mesh const** >(args[0]);
+            A = to< Fem2D::Mesh2 const** >(args[0]);
         else
             A = to< Mesh3 const** >(args[0]);
       }
+      AnyType build2d(Stack stack, DMPlex* p, PetscInt dim, PetscInt pStart, PetscInt pEnd, PetscInt cStart, PetscInt cEnd, PetscInt vStart, PetscInt vEnd, PetscSection coordSection, Vec coordinates, const PetscScalar *a) const;
 
       AnyType operator( )(Stack stack) const;
-      operator aType( ) const { return c == 0 ? atype< Mesh const** >( ) : atype < Mesh3 const** >( ); }
+      operator aType( ) const { return c == 0 ? atype< Fem2D::Mesh2 const** >( ) : atype < Mesh3 const** >( ); }
     };
     E_F0* code(const basicAC_F0& args) const { return new DMPlexToFF_Op(args, c); }
-    DMPlexToFF( )
-      : OneOperator(atype< Mesh const** >( ), atype< Mesh const** >( ), atype< DMPlex* >( )), c(0) {}
-    DMPlexToFF(int)
+    DMPlexToFF( )   // 2D mesh
+      : OneOperator(atype< Fem2D::Mesh2 const** >( ), atype< Fem2D::Mesh2 const** >( ), atype< DMPlex* >( )), c(0) {}
+    DMPlexToFF(int) // 3D mesh
       : OneOperator(atype< Mesh3 const** >( ), atype< Mesh3 const** >( ), atype< DMPlex* >( )), c(1) {}
   };
   AnyType DMPlexToFF::DMPlexToFF_Op::operator( )(Stack stack) const {
@@ -6068,14 +6069,28 @@ namespace PETSc {
           (*pA)->BuildGTree();
           return pA;
       }
-      else {
-          Mesh const** pA = GetAny<Mesh const**>((*A)(stack));
+      else
+          return build2d(stack, p, dim, pStart, pEnd, cStart, cEnd, vStart, vEnd, coordSection, coordinates, a);
+  }
+  // the 2D mesh built from a DMPlex
+  AnyType DMPlexToFF::DMPlexToFF_Op::build2d(Stack stack, DMPlex* p, PetscInt dim, PetscInt pStart, PetscInt pEnd, PetscInt cStart, PetscInt cEnd, PetscInt vStart, PetscInt vEnd, PetscSection coordSection, Vec coordinates, const PetscScalar *a) const
+  {
+      {
+          typedef Fem2D::Mesh2 MeshT;
+          typedef MeshT::Vertex V;
+          typedef MeshT::Element T;
+          typedef MeshT::BorderElement B;
+          DMLabel           label;
+          PetscInt          numValues;
+          IS                valueIS;
+          const PetscInt    *values;
+          MeshT const** pA = GetAny<MeshT const**>((*A)(stack));
           (*pA)->destroy();
           if(!p->_dm) return pA;
           ffassert(dim == 2);
-          Vertex *v = new Vertex[vEnd - vStart];
-          Triangle *t = new Triangle[cEnd - cStart];
-          Triangle *tt = t;
+          V *v = new V[vEnd - vStart];
+          T *t = new T[cEnd - cStart];
+          T *tt = t;
           for (PetscInt i = 0; i < vEnd - vStart; ++i) {
               v[i].x = PetscRealPart(a[2 * i + 0]);
               v[i].y = PetscRealPart(a[2 * i + 1]);
@@ -6121,8 +6136,8 @@ namespace PETSc {
               ISRestoreIndices(face, &indices);
               ISDestroy(&face);
           }
-          BoundaryEdge *b = new BoundaryEdge[size];
-          BoundaryEdge *bb = b;
+          B *b = new B[size];
+          B *bb = b;
           for (PetscInt j = 0; j < numValues; ++j) {
               IS face;
               PetscInt size;
@@ -6143,7 +6158,7 @@ namespace PETSc {
                   for (PetscInt j = 0; j < size; ++j)
                       iv[j] = points[j] - vStart;
                   int lab = values[j] == 111111 ? -111111 : values[j];
-                  *bb++ = BoundaryEdge(v, iv[0], iv[1], lab);
+                  (bb++)->set(v, iv, lab);
               }
               ISRestoreIndices(face, &indices);
               ISDestroy(&face);
@@ -6178,14 +6193,10 @@ namespace PETSc {
               ffassert(ivv - iv == 3);
               int pivt[3];
               findPerm(iv, pivt, v);
-              tt++->set(v, pivt[0], pivt[1], pivt[2], lab);
+              (tt++)->set(v, pivt, lab);
               DMPlexRestoreTransitiveClosure(p->_dm, c, PETSC_TRUE, &closureSize, &closure);
           }
-          Mesh* m = new Mesh(vEnd - vStart, cEnd - cStart, size, v, t, b);
-          R2 Pn, Px;
-          m->BoundingBox(Pn, Px);
-          m->quadtree = new Fem2D::FQuadTree(m, Pn, Px, m->nv);
-          *pA = m;
+          *pA = new MeshT(vEnd - vStart, cEnd - cStart, size, v, t, b);
           return pA;
       }
   }
@@ -6567,7 +6578,7 @@ namespace PETSc {
             //
             if( i==j ){
 
-              bool samemesh = (void*) (*pUh)->vect[i]->getppTh() == (void*) (*pVh)->vect[j]->getppTh();  // same Fem2D::Mesh     +++ pot or kernel
+              bool samemesh = (void*) (*pUh)->vect[i]->getppTh() == (void*) (*pVh)->vect[j]->getppTh();  // same mesh     +++ pot or kernel
               if (VFBEM==1)
                 ffassert (samemesh);
 
@@ -6625,7 +6636,7 @@ namespace PETSc {
             }
             else{
 
-              bool samemesh = (void*) (*pUh)->vect[i]->getppTh() == (void*) (*pVh)->vect[j]->getppTh();  // same Fem2D::Mesh     +++ pot or kernel
+              bool samemesh = (void*) (*pUh)->vect[i]->getppTh() == (void*) (*pVh)->vect[j]->getppTh();  // same mesh     +++ pot or kernel
 
               PETSc::DistributedCSR< HpddmType > *Abemblocki = nullptr, *Abemblock = nullptr;
 
@@ -6683,12 +6694,11 @@ namespace PETSc {
               if( (*pUh)->typeFE[i] == 5 && (*pVh)->typeFE[j] == 2 ){
                 // case Uh[i] == MeshL et Vh[j] = Mesh2
                 const FESpaceL * PUh = (FESpaceL *) (*pUh)->vect[i]->getpVh();
-                const FESpace * PVh = (FESpace *) (*pVh)->vect[j]->getpVh();
                 // construction of the matrix of interpolation
 
                 // The transpose is in the build matrix now
                 bool transpose_MI = false;
-                Matrice_Creuse<double> *  MI_BBB = PETSC_buildMatrixInterpolationForCompositeFESpace<double,FESpaceL,FESpace>( PUh, PVh, transpose_MI );
+                Matrice_Creuse<double> *  MI_BBB = PETSC_buildMatrixInterpolationForCompositeFESpace<double,FESpaceL,Fem2D::FESpace2>( PUh, (const Fem2D::FESpace2 *) (*pVh)->vect[j]->getpVh(), transpose_MI );
                 MatriceMorse<double> * mr =MI_BBB->pHM();
 
                 // Transform Real Matrix in Complex Matrix
@@ -6724,12 +6734,11 @@ namespace PETSc {
               }
               else if( (*pUh)->typeFE[i] == 2 && (*pVh)->typeFE[j] == 5 ){
                 // case Uh[i] == Mesh2 et Vh[j] = MeshL
-                const FESpace * PUh = (FESpace *) (*pUh)->vect[i]->getpVh();
                 const FESpaceL * PVh = (FESpaceL *) (*pVh)->vect[j]->getpVh();
                 // construction of the matrix of interpolation
 
                 bool transpose_MI = false;
-                Matrice_Creuse<double> *  MI_BBB = PETSC_buildMatrixInterpolationForCompositeFESpace<double,FESpaceL,FESpace>( PVh, PUh, transpose_MI );
+                Matrice_Creuse<double> *  MI_BBB = PETSC_buildMatrixInterpolationForCompositeFESpace<double,FESpaceL,Fem2D::FESpace2>( PVh, (const Fem2D::FESpace2 *) (*pUh)->vect[i]->getpVh(), transpose_MI );
                 MatriceMorse<double> * mr =MI_BBB->pHM();
 
                 // Transform Real Matrix in Complex Matrix
@@ -6892,13 +6901,13 @@ static void Init_PETSc( ) {
   TheOperators->Add("<-", new PETSc::OpMatrixtoBilinearFormVGPETSc< HpSchwarz< PetscScalar> >(1));
   TheOperators->Add(
     "=", new OneOperatorCode< PETSc::assignBlockMatrix< HpSchwarz< PetscScalar > > >( ),
-         new PETSc::varfToMat< PetscScalar, Mesh , v_fes , v_fes  >,
+         new PETSc::varfToMat< PetscScalar, Fem2D::Mesh2, v_fes2d, v_fes2d >,
          new PETSc::varfToMat< PetscScalar, Mesh3, v_fes3, v_fes3 >,
          new PETSc::varfToMat< PetscScalar, MeshS, v_fesS, v_fesS >,
          new PETSc::varfToMat< PetscScalar, MeshL, v_fesL, v_fesL >,
-         new PETSc::varfToMat< PetscScalar, MeshL, v_fesL, v_fes  >,
          new PETSc::varfToMat< PetscScalar, MeshL, v_fesL, v_fesS >,
-         new PETSc::varfToMat< PetscScalar, MeshL, v_fes , v_fesL >
+         new PETSc::varfToMat< PetscScalar, MeshL, v_fesL, v_fes2d >,
+         new PETSc::varfToMat< PetscScalar, MeshL, v_fes2d, v_fesL >
                                                                    );
 #if defined(WITH_bemtool) && defined(WITH_htool) && defined(PETSC_HAVE_HTOOL)
   typedef const BemKernel fkernel;

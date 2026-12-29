@@ -17,7 +17,7 @@ allow the exact integration of polynomials of degree up to (2s+1)
 #include "error.hpp"
 #include "RNM.hpp"
 #include "rgraph.hpp"
-#include "fem.hpp"
+#include "ufunction.hpp"
 #include "QuadratureFormular.hpp"
 
 using namespace Fem2D;

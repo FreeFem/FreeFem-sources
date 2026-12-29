@@ -1,0 +1,11 @@
+// vtkload of a file with triangles only (no line cells): the boundary edges are built
+load "iovtk"
+include "test.idp"
+
+cout << functionDEFINITION << "vtkload without line cells" << endl;
+
+mesh Th = square(2, 2);
+savevtk("vtkloadTriangles.vtk", Th, withsurfacemesh=false, bin=false);
+mesh Tv = vtkload("vtkloadTriangles.vtk");
+test(Tv.nt == 8);
+test(Tv.nbe == 8);

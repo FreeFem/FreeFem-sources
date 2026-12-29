@@ -36,7 +36,7 @@ class MatrixUpWind0 : public E_F0 {
   MatrixUpWind0(const basicAC_F0 &args) {
     args.SetNameParam( );
     emat = args[0];
-    expTh = to< pmesh >(args[1]);
+    expTh = to< const Mesh2 * >(args[1]);
     expc = CastTo< double >(args[2]);
     const E_Array *a = dynamic_cast< const E_Array * >((Expression)args[3]);
     if (!a || a->size( ) != 2) {
@@ -51,7 +51,7 @@ class MatrixUpWind0 : public E_F0 {
   ~MatrixUpWind0( ) {}
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< Matrice_Creuse< R > * >( ), atype< pmesh >( ), atype< double >( ),
+    return ArrayOfaType(atype< Matrice_Creuse< R > * >( ), atype< const Mesh2 * >( ), atype< double >( ),
                         atype< E_Array >( ));
   }
 
@@ -174,9 +174,9 @@ AnyType MatrixUpWind0::operator( )(Stack stack) const {
   Matrice_Creuse< R > *sparce_mat = GetAny< Matrice_Creuse< R > * >((*emat)(stack));
   MatriceMorse< R > *amorse = 0;
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  const Mesh *pTh = GetAny< pmesh >((*expTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*expTh)(stack));
   ffassert(pTh);
-  const Mesh &Th(*pTh);
+  const Mesh2 &Th(*pTh);
   {
     MatriceMorse< R > *pAij = new MatriceMorse< R >(Th.nv,-1,0,0), &Aij = *pAij;
 
@@ -195,8 +195,8 @@ AnyType MatrixUpWind0::operator( )(Stack stack) const {
     }
 
     for (int k = 0; k < Th.nt; k++) {
-      const Triangle &K(Th[k]);
-      const Vertex &A(K[0]), &B(K[1]), &C(K[2]);
+      const Mesh2::Element &K(Th[k]);
+      const Mesh2::Vertex &A(K[0]), &B(K[1]), &C(K[2]);
       R2 Pt(1. / 3., 1. / 3.);
       R u[2];
       MeshPointStack(stack)->set(Th, K(Pt), Pt, K, K.lab);

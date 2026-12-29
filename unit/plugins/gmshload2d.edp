@@ -1,0 +1,23 @@
+// gmshload of a 2D mesh: a boundary-only file is triangulated
+load "gmsh"
+include "test.idp"
+
+cout << functionDEFINITION << "gmshload 2D" << endl;
+
+{
+  ofstream f("gmshload2d_bnd.msh");
+  f << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n$EndNodes\n";
+  f << "$Elements\n4\n1 1 2 1 1 1 2\n2 1 2 2 2 2 3\n3 1 2 3 3 3 4\n4 1 2 4 4 4 1\n$EndElements\n";
+}
+mesh Th = gmshload("gmshload2d_bnd.msh");
+test(Th.nt == 2);
+test(abs(Th.area - 1) < HWERROR);
+// points only (Gmsh type-15 elements): the convex hull is triangulated
+{
+  ofstream f("gmshload2d_points.msh");
+  f << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n$EndNodes\n$Elements\n4\n";
+  f << "1 15 2 1 1 1\n2 15 2 2 2 2\n3 15 2 3 3 3\n4 15 2 4 4 4\n$EndElements\n";
+}
+mesh Tp = gmshload("gmshload2d_points.msh");
+test(Tp.nv == 4 && Tp.nt == 2 && Tp.nbe == 4);
+test(abs(Tp.area - 1) < HWERROR);

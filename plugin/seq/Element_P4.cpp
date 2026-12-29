@@ -35,201 +35,6 @@
 //
 /// ---------------------------------------------------------------
 namespace Fem2D {
-// ------ P4  Hierarchical (just remove P1 node of the P2 finite element)  --------
-class TypeOfFE_P4Lagrange : public TypeOfFE {
-public:
-    static const int k = 4;
-    static const int ndf = (k + 2) * (k + 1) / 2;
-    static int Data[];
-    static double Pi_h_coef[];
-    static const int nn[15][4];
-    static const int aa[15][4];
-    static const int ff[15];
-    static const int il[15];
-    static const int jl[15];
-    static const int kl[15];
-    
-    TypeOfFE_P4Lagrange( ) : TypeOfFE(3 + 3 * 3 + 3, 1, Data, 4, 1, 15 + 6, 15, 0) {
-        static const R2 Pt[15] = {R2(0 / 4., 0 / 4.), R2(4 / 4., 0 / 4.), R2(0 / 4., 4 / 4.),
-            R2(3 / 4., 1 / 4.), R2(2 / 4., 2 / 4.), R2(1 / 4., 3 / 4.),
-            R2(0 / 4., 3 / 4.), R2(0 / 4., 2 / 4.), R2(0 / 4., 1 / 4.),
-            R2(1 / 4., 0 / 4.), R2(2 / 4., 0 / 4.), R2(3 / 4., 0 / 4.),
-            R2(1 / 4., 2 / 4.), R2(2 / 4., 1 / 4.), R2(1 / 4., 1 / 4.)};
-        
-        // 3,4,5, 6,7,8, 9,10,11,
-        int other[15] = {0, 1, 2, 5, 4, 3, 8, 7, 6, 11, 10, 9, 12, 13, 14};
-        int kk = 0;
-        
-        for (int i = 0; i < NbDoF; i++) {
-            pij_alpha[kk++] = IPJ(i, i, 0);
-            if (other[i] != i) {
-                pij_alpha[kk++] = IPJ(i, other[i], 0);
-            }
-            
-            P_Pi_h[i] = Pt[i];
-        }
-        
-        assert(P_Pi_h.N( ) == NbDoF);
-        assert(pij_alpha.N( ) == kk);
-    }
-    
-    void FB(const bool *whatd, const Mesh &Th, const Triangle &K, const RdHat &PHat,
-            RNMK_ &val) const;
-    void Pi_h_alpha(const baseFElement &K, KN_< double > &v) const {
-        for (int i = 0; i < 15 + 6; ++i) {
-            v[i] = 1;
-        }
-        
-        int e0 = K.EdgeOrientation(0);
-        int e1 = K.EdgeOrientation(1);
-        int e2 = K.EdgeOrientation(2);
-        int ooo[6] = {e0, e0, e1, e1, e2, e2};
-        /*   3,4
-         *   5,
-         *   6,7
-         *   8,9,
-         *   10,
-         *   11,12,
-         *   13,14,
-         *   15
-         *   16,17
-         */
-        int iii[6] = {3, 6, 8, 11, 13, 16};
-        int jjj[6] = {};
-        
-        for (int i = 0; i < 6; ++i) {
-            jjj[i] = iii[i] + 1;    // si orient = -1
-        }
-        
-        for (int i = 0; i < 6; ++i) {
-            if (ooo[i] == 1) {
-                v[jjj[i]] = 0;
-            } else {
-                v[iii[i]] = 0;
-            }
-        }
-    }
-};
-
-// on what     nu df on node node of df
-int TypeOfFE_P4Lagrange::Data[] = {
-    0, 1, 2, 3, 3, 3, 4, 4, 4, 5, 5,  5,  6,  6,  6,    // the support number  of the node of the df
-    0, 0, 0, 0, 1, 2, 0, 1, 2, 0, 1,  2,  0,  1,  2,    // the number of the df on  the node
-    0, 1, 2, 3, 3, 3, 4, 4, 4, 5, 5,  5,  6,  6,  6,    // the node of the df
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  0,  0,  0,  0,    // the df come from which FE (generaly 0)
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,    // which are de df on sub FE
-    0,    // for each compontant $j=0,N-1$ it give the sub FE associated
-    0, 15};
-void TypeOfFE_P4Lagrange::FB(const bool *whatd, const Mesh &, const Triangle &K,
-                             const RdHat &PHat, RNMK_ &val) const {
-    R2 A(K[0]), B(K[1]), C(K[2]);
-    R l0 = 1. - PHat.x - PHat.y, l1 = PHat.x, l2 = PHat.y;
-    R L[3] = {l0 * k, l1 * k, l2 * k};
-    
-    throwassert(val.N( ) >= 10);
-    throwassert(val.M( ) == 1);
-    // Attention il faut renumeroter les fonction de bases
-    // car dans freefem++, il y a un node par sommet, arete or element
-    // et la numerotation naturelle  mais 2 noud pas arete
-    // donc p est la perumation
-    // echange de numerotation si les arete sont dans le mauvais sens
-    int p[15] = {};
-    
-    for (int i = 0; i < 15; ++i) {
-        p[i] = i;
-    }
-    
-    if (K.EdgeOrientation(0) < 0) {
-        Exchange(p[3], p[5]);    // 3,4
-    }
-    
-    if (K.EdgeOrientation(1) < 0) {
-        Exchange(p[6], p[8]);    // 5,6
-    }
-    
-    if (K.EdgeOrientation(2) < 0) {
-        Exchange(p[9], p[11]);    // 7,8
-    }
-    
-    val = 0;
-    /*
-     * //  les fonction de base du Pk Lagrange sont
-     */
-    
-    if (whatd[op_id]) {
-        RN_ f0(val('.', 0, op_id));
-        
-        for (int df = 0; df < ndf; df++) {
-            int pdf = p[df];
-            R f = 1. / ff[df];
-            
-            for (int i = 0; i < k; ++i) {
-                f *= L[nn[df][i]] - aa[df][i];
-            }
-            
-            f0[pdf] = f;
-        }
-    }
-    
-    if (whatd[op_dx] || whatd[op_dy] || whatd[op_dxx] || whatd[op_dyy] || whatd[op_dxy]) {
-        R2 D[] = {K.H(0) * k, K.H(1) * k, K.H(2) * k};
-        if (whatd[op_dx] || whatd[op_dy]) {
-            for (int df = 0; df < ndf; df++) {
-                int pdf = p[df];
-                R fx = 0., fy = 0., f = 1. / ff[df];
-                
-                for (int i = 0; i < k; ++i) {
-                    int n = nn[df][i];
-                    R Ln = L[n] - aa[df][i];
-                    fx = fx * Ln + f * D[n].x;
-                    fy = fy * Ln + f * D[n].y;
-                    f = f * Ln;
-                }
-                
-                if (whatd[op_dx]) {
-                    val(pdf, 0, op_dx) = fx;
-                }
-                
-                if (whatd[op_dy]) {
-                    val(pdf, 0, op_dy) = fy;
-                }
-            }
-        }
-        
-        if (whatd[op_dyy] || whatd[op_dxy] || whatd[op_dxx]) {
-            for (int df = 0; df < ndf; df++) {
-                int pdf = p[df];
-                R fx = 0., fy = 0., f = 1. / ff[df];
-                R fxx = 0., fyy = 0., fxy = 0.;
-                
-                for (int i = 0; i < k; ++i) {
-                    int n = nn[df][i];
-                    R Ln = L[n] - aa[df][i];
-                    fxx = fxx * Ln + 2. * fx * D[n].x;
-                    fyy = fyy * Ln + 2. * fy * D[n].y;
-                    fxy = fxy * Ln + fx * D[n].y + fy * D[n].x;
-                    fx = fx * Ln + f * D[n].x;
-                    fy = fy * Ln + f * D[n].y;
-                    f = f * Ln;
-                }
-                
-                if (whatd[op_dxx]) {
-                    val(pdf, 0, op_dxx) = fxx;
-                }
-                
-                if (whatd[op_dyy]) {
-                    val(pdf, 0, op_dyy) = fyy;
-                }
-                
-                if (whatd[op_dxy]) {
-                    val(pdf, 0, op_dxy) = fxy;
-                }
-            }
-        }
-    }
-}
-
-
 #include "Element_PkL.hpp" // for Pk_L
 static TypeOfFE_Pk_L P4_L(4);
 GTypeOfFE< MeshL > &Elm_P4_L(P4_L);
@@ -841,13 +646,11 @@ void TypeOfFE_P4_S::FB(const What_d whatd, const TypeOfFE_P4_S::Mesh &Th, const 
         }
     }
 }
-#include "Element_P4.hpp"
+#include "Element_P4.hpp"    // the tables of the surface element
 
 
 // link with FreeFem++
-static TypeOfFE_P4Lagrange P4LagrangeP4;
 // a static variable to add the finite element to freefem++
-//  static AddNewFE P4Lagrange("P4", &P4LagrangeP4);
 static TypeOfFE_P4_3d P4_3d;
 static TypeOfFE_P4_S P4_S;
 
@@ -856,15 +659,169 @@ GTypeOfFE< MeshS > &Elm_P4_S(P4_S);
 
 
 
+// P4 Lagrange finite element on a 2D mesh (triangles)
+// local numbering: 3 vertices, 3 dof per edge (edge i opposite to vertex i), 3 interior dof;
+// the first and the last dof of an edge are exchanged when EdgeOrientation < 0
+  class TypeOfFE_P4_Mesh2 : public GTypeOfFE< Mesh2 > {
+   public:
+    typedef Mesh2 Mesh;
+    typedef Mesh2::Element Element;
+    typedef GFElement< Mesh2 > FElement;
+    typedef Mesh::RdHat RdHat;
+    typedef Mesh::Rd Rd;
+
+    static const int kp = 4;                             // degree
+    static const int ndf = (kp + 2) * (kp + 1) / 2;      // 15
+    static const int nn[ndf][kp];
+    static const int aa[ndf][kp];
+    static const int ff[ndf];
+    static const int pp[3][ndf];
+
+    static const int *dfon( ) {
+      static const int d[4] = {1, 3, 3, 0};    // 1 dof per vertex, 3 per edge, 3 in the triangle
+      return d;
+    }
+
+    TypeOfFE_P4_Mesh2( ) : GTypeOfFE< Mesh2 >(dfon( ), 1, 4, false, false) {
+      int n = this->NbDoF;
+      ffassert(n == ndf);
+      const double cc = 1. / kp;
+      RdHat *Pt = this->PtInterpolation;
+      for (int i = 0; i < ndf; ++i) {
+        Pt[i] = RdHat(cc * pp[1][i], cc * pp[2][i]);
+      }
+      for (int i = 0; i < n; i++) {
+        this->pInterpolation[i] = i;
+        this->cInterpolation[i] = 0;
+        this->dofInterpolation[i] = i;
+        this->coefInterpolation[i] = 1.;
+      }
+    }
+
+    // the interpolation point of the first and last dof of an edge depends on the orientation of the edge
+    void set(const Mesh &Th, const Element &K, InterpolationMatrix< RdHat > &M, int ocoef, int odf,
+             int *nump) const {
+      int *p = M.p;
+      for (int e = 0; e < 3; ++e) {
+        int i1 = 3 + 3 * e, i2 = i1 + 2;
+        int q1 = i1, q2 = i2;
+        if (K.EdgeOrientation(e) < 0) {
+          swap(q1, q2);
+        }
+        p[ocoef + i1] = nump ? nump[q1] : q1;
+        p[ocoef + i2] = nump ? nump[q2] : q2;
+      }
+    }
+
+    void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
+            RNMK_ &val) const;
+  };
+
+#define ELEMENT_P4_TABLES_2D
+#include "Element_P4.hpp"    // the tables nn, aa, ff, pp of the 2D element
+
+  void TypeOfFE_P4_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K, const RdHat &PHat,
+                             RNMK_ &val) const {
+    R L[3] = {(1. - PHat.x - PHat.y) * kp, PHat.x * kp, PHat.y * kp};
+
+    throwassert(val.N( ) >= ndf);
+    throwassert(val.M( ) == 1);
+    // numbering of the basis functions: the first and last dof of an edge are exchanged when the edge
+    // is not in the positive orientation
+    int p[ndf];
+    for (int i = 0; i < ndf; ++i) {
+      p[i] = i;
+    }
+    if (K.EdgeOrientation(0) < 0) {
+      Exchange(p[3], p[5]);
+    }
+    if (K.EdgeOrientation(1) < 0) {
+      Exchange(p[6], p[8]);
+    }
+    if (K.EdgeOrientation(2) < 0) {
+      Exchange(p[9], p[11]);
+    }
+
+    val = 0;
+
+    if (whatd & Fop_D0) {
+      RN_ f0(val('.', 0, op_id));
+      for (int df = 0; df < ndf; df++) {
+        R f = 1. / ff[df];
+        for (int i = 0; i < kp; ++i) {
+          f *= L[nn[df][i]] - aa[df][i];
+        }
+        f0[p[df]] = f;
+      }
+    }
+
+    if (whatd & (Fop_D1 | Fop_D2)) {
+      R2 D[3];
+      K.Gradlambda(D);
+      D[0] *= kp;
+      D[1] *= kp;
+      D[2] *= kp;
+      if (whatd & Fop_D1) {    // dx, dy
+        for (int df = 0; df < ndf; df++) {
+          int pdf = p[df];
+          R fx = 0., fy = 0., f = 1. / ff[df];
+
+          for (int i = 0; i < kp; ++i) {
+            int n = nn[df][i];
+            R Ln = L[n] - aa[df][i];
+            fx = fx * Ln + f * D[n].x;
+            fy = fy * Ln + f * D[n].y;
+            f = f * Ln;
+          }
+
+          if (whatd & Fop_dx) {
+            val(pdf, 0, op_dx) = fx;
+          }
+          if (whatd & Fop_dy) {
+            val(pdf, 0, op_dy) = fy;
+          }
+        }
+      }
+      if (whatd & Fop_D2) {    // dxx, dyy, dxy (a loop of its own, the first derivatives alone are the common case)
+        for (int df = 0; df < ndf; df++) {
+          int pdf = p[df];
+          R fx = 0., fy = 0., f = 1. / ff[df];
+          R fxx = 0., fyy = 0., fxy = 0.;
+
+          for (int i = 0; i < kp; ++i) {
+            int n = nn[df][i];
+            R Ln = L[n] - aa[df][i];
+            fxx = fxx * Ln + 2. * fx * D[n].x;
+            fyy = fyy * Ln + 2. * fy * D[n].y;
+            fxy = fxy * Ln + fx * D[n].y + fy * D[n].x;
+            fx = fx * Ln + f * D[n].x;
+            fy = fy * Ln + f * D[n].y;
+            f = f * Ln;
+          }
+
+          if (whatd & Fop_dxx) {
+            val(pdf, 0, op_dxx) = fxx;
+          }
+          if (whatd & Fop_dyy) {
+            val(pdf, 0, op_dyy) = fyy;
+          }
+          if (whatd & Fop_dxy) {
+            val(pdf, 0, op_dxy) = fxy;
+          }
+        }
+      }
+    }
+  }
+
+  static TypeOfFE_P4_Mesh2 P4_Mesh2;
 static void init( ) {
     if(verbosity && mpirank ==0 )
     cout << " load : P4 ";
-  AddNewFE("P4", &P4LagrangeP4);
-  static ListOfTFE FE_P4("P4", &P4LagrangeP4); // to add P4 in list of Common FE
 
   AddNewFE3("P43d", &Elm_P4_3d,"P4");
   AddNewFES("P4S", &Elm_P4_S,"P4");
   AddNewFEL("P4L", &Elm_P4_L,"P4");
+  AddNewFE("P4", &P4_Mesh2);    // the name P4 and its 2D element
 }
 
 }    // namespace Fem2D

@@ -1,0 +1,19 @@
+// adaptmesh: nbvx is the maximal number of vertices
+include "test.idp"
+
+cout << functionDEFINITION << "adaptmesh nbvx" << endl;
+
+mesh Th = square(5, 5);
+mesh Ta = adaptmesh(Th, 0.04, IsMetric=1, nbvx=200);
+test(Ta.nv <= 200);
+mesh Tb = adaptmesh(Th, 0.04, IsMetric=1);
+test(Tb.nv > 200);
+// splitin2 with a too small nbvx: a script error
+int caught = 0;
+try { mesh Tc = adaptmesh(Th, 0.04, IsMetric=1, splitin2=true, nbvx=300); } catch (...) { caught = 1; }
+test(caught == 1);
+// without nbvx: the capacity is 9000 as before (same meshes as nbvx=9000)
+mesh Tq = square(80, 80);
+mesh Tr = adaptmesh(Tq, 0.0003, IsMetric=1);
+mesh Ts = adaptmesh(Tq, 0.0003, IsMetric=1, nbvx=9000);
+test(Tr.nv == Ts.nv && Tr.nt == Ts.nt);

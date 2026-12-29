@@ -38,8 +38,9 @@ using namespace std;
 #include "rgraph.hpp"
 #include "throwassert.hpp"
 
+#include "ufunction.hpp"
+#include "error.hpp"
 #include "RNM.hpp"
-#include "fem.hpp"
 
 #include "Mesh2dn.hpp"
 #include "Mesh3dn.hpp"
@@ -133,7 +134,11 @@ int   ReadOnePlot(FILE *fp)
             magicxx[i]=c;
         }
         magicxx[lmagic]='\0';
-        if( strcmp(magicxx,magic2)==0)  version=2;
+        if( strcmp(magicxx,magic2)==0)
+        {   //  the format of FreeFem++ 3.0 (2008): another serialization of the 2d meshes, no longer read
+            cerr << " ffglut: the plot streams of version 2 (" << magic2 << ") are no longer read" << endl;
+            err =1;
+        }
         else if( strcmp(magicxx,magic3)==0)  version=3;
         else if( strcmp(magicxx,magic3_1)==0)  version=3;
         else if( strcmp(magicxx,magic3_2)==0)  version=3;
@@ -1250,33 +1255,11 @@ OnePlotFE<Mesh>::OnePlotFE(const Mesh *T,long w,PlotStream & f)
     Th->BoundingBox(P0,P1);
     Pmin=P0;
     Pmax=P1;
-    if(version==2)
-    {
-        long nsub;
-
-        f>> nsub;
-        int nsubT=NbOfSubTriangle(nsub);
-        int nsubV=NbOfSubInternalVertices(nsub);
-
-        Psub.resize(nsubV);
-        Ksub.resize(nsubT*3);
-        for(int i=0,j=0;i<nsubV;++i)
-            Psub[i]=SubInternalVertex(nsub,i);
-
-        for(int sk=0,p=0;sk<nsubT;++sk)
-            for(int i=0;i<3;++i,++p)
-                Ksub[p]=numSubTriangle(nsub,sk,i);
-
-
-    }
-    else
-    {      f >> Psub ;
-        f >> Ksub ;
-        if(debug>2) {
-            cout << " Psub " << Psub << endl;
-            cout << " Ksub " << Ksub << endl;}
-
-    }
+    f >> Psub ;
+    f >> Ksub ;
+    if(debug>2) {
+        cout << " Psub " << Psub << endl;
+        cout << " Ksub " << Ksub << endl;}
     if(what<10)
         f>> v;
     else
@@ -2682,35 +2665,7 @@ case 20+index: {type dummy; fin >= dummy;} break;
         fin >> cas;
         if((debug > 4)) cout << " read cas: " << cas << "  " << PlotStream::dt_endarg << endl;
         if(cas==PlotStream::dt_endarg) break;
-        if(version==2)
-            switch (cas) {
-                case  0: fin >> coeff; break;
-                case 1: fin >> cm; break;
-                case 2: fin >> psfile; break;
-                case 3: fin >> wait; break;
-                case 4: fin >> fill; break;
-                case 5: fin >> value; break;
-                case 6: fin >> clean; break;
-                case 7: fin >> aspectratio;uaspectratio=true; break;
-                case 8: fin >> boundingbox; break;
-                case 9: fin >> Niso; break;
-                case 10: fin >> Narrow; break;
-                case 11: fin >> Viso;Niso=Viso.N();pViso=true; break;
-                case 12: fin >> Varrow;Narrow=Varrow.N();pVarrow=true; break;
-                case 13: fin >> bw; break;
-                case 14: fin >> grey; break;
-                case 15: fin >> colors; break;
-                case 16: fin >> drawborder; break;
-                case 17: fin >> dimpp; break;// ajout fevr 2008  v3.0.6
-                case 18: fin >> add; break;
-                case 19: fin >> keepPV; break;
-                case 20: fin >> echelle;break;
-                default:
-                    cout << "Fatal error: Unknown  case  : " << cas <<endl;
-                    ffassert(0);
-                    break;
-            }
-        else if(version == 3 || version == 4)
+        if(version == 3 || version == 4)
             switch (cas) {
                 case  0: fin >= coeff; break;
                 case 1: fin >= cm; break;
@@ -2796,18 +2751,9 @@ case 20+index: {type dummy; fin >= dummy;} break;
     long nbmeshes;
     fin >> nbmeshes;
     if((debug > 2)) cout << " read nb : mesh " << nbmeshes << endl;
-    if(version==2)
-    {
-        Ths.resize(nbmeshes);
-        for(int i=0;i<nbmeshes;++i)
-            Ths[i]=0;
-    }
-    else
-    {
-        Ths2.resize(nbmeshes);
-        for(int i=0;i<nbmeshes;++i)
-            Ths2[i]=0;
-    }
+    Ths2.resize(nbmeshes);
+    for(int i=0;i<nbmeshes;++i)
+        Ths2[i]=0;
 
     for(int i=0;i<nbmeshes;++i)
     {
@@ -2818,24 +2764,11 @@ case 20+index: {type dummy; fin >= dummy;} break;
             if((debug > 3)) cout << " read mesh " << i  << " -> " << l << "  " <<nbmeshes << endl;
             l--;
             ffassert(l>=0 && l < nbmeshes);
-            if(version==2)
-            {
-                ffassert(Ths[l]==0);
-                fin >>Ths[l] ;
-            }
-            else
-            {
-                ffassert(Ths2[l]==0);
-                fin >>Ths2[l] ;
-            }
+            ffassert(Ths2[l]==0);
+            fin >>Ths2[l] ;
 
             if((debug > 3))
-            {
-                if(version==2)
-                    cout << i << " nt/nv " << l << " "  <<Ths[l]->nt << " " << Ths[l]->nv << endl;
-                else
-                    cout << i << " nt/nv " << l << " "  <<Ths2[l]->nt << " " << Ths2[l]->nv << endl;
-            }
+                cout << i << " nt/nv " << l << " "  <<Ths2[l]->nt << " " << Ths2[l]->nv << endl;
             ffassert(fin.good());
         }
         else // Add FH optimisation FH 11/12/2008 (not use to day)
@@ -2844,16 +2777,8 @@ case 20+index: {type dummy; fin >= dummy;} break;
             long ll;
             fin >> l>> ll; // read l and ll
             ffassert(old);
-            if(version==2)
-            {
-                Ths[l]=old->Ths[ll];
-                Ths[l]->increment();
-            }
-            else
-            {
-                Ths2[l]=old->Ths2[ll];
-                Ths2[l]->increment();
-            }
+            Ths2[l]=old->Ths2[ll];
+            Ths2[l]->increment();
 
         }
 
@@ -2999,10 +2924,7 @@ case 20+index: {type dummy; fin >= dummy;} break;
         {
             fin >> imsh;
              if((debug > 9)) cout << " plot : mesh " << imsh << endl;
-            if(version==2)
-                p=new OnePlotMesh<Mesh>(Ths[imsh-1]);
-            else
-                p=new OnePlotMesh<Mesh2>(Ths2[imsh-1]);
+            p=new OnePlotMesh<Mesh2>(Ths2[imsh-1]);
 
         }
         else if (what==1 || what==2 || what==11 || what==12 )
@@ -3012,10 +2934,7 @@ case 20+index: {type dummy; fin >= dummy;} break;
             else if (what%10==2) witharrow=true;
             if((debug >= 10)) cout << " plot : mesh " << imsh << endl;
             ffassert(imsh>0 && imsh <=nbmeshes);
-            if(version==2)
-                p=new OnePlotFE<Mesh>(Ths[imsh-1],what,fin);
-            else
-                p=new OnePlotFE<Mesh2>(Ths2[imsh-1],what,fin);
+            p=new OnePlotFE<Mesh2>(Ths2[imsh-1],what,fin);
         }
         else if(what==3)
             p=new OnePlotCurve(fin);

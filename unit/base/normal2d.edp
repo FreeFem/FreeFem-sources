@@ -1,0 +1,13 @@
+// Ns on a 2D mesh is (0, 0, -1); derivatives of the piecewise constant elements are 0
+include "test.idp"
+
+cout << functionDEFINITION << "Ns, P0edge, P0VF" << endl;
+
+mesh Th = square(3, 3);
+test(abs(int2d(Th)(Ns.z) + 1) < HWERROR);
+test(abs(int1d(Th)(Ns.z) + 4) < HWERROR);
+fespace Eh(Th, P0edge);
+Eh u = x + y;
+fespace Fh(Th, P0VF);
+Fh w = x;
+test(int2d(Th)(abs(dx(u)) + abs(dy(u)) + abs(dx(w)) + abs(dy(w))) < HWERROR);

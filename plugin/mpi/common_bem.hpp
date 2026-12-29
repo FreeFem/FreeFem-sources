@@ -59,8 +59,9 @@ void Mesh2Bemtool(const Fem2D::Mesh3 &, bemtool::Geometry &, bemtoolmesh & ) {
     assert(0);
 }
 
+// 2D mesh: only an output mesh of a potential, never a BEM mesh
 template<class bemtoolmesh>
-void Mesh2Bemtool(const Fem2D::Mesh &, bemtool::Geometry &, bemtoolmesh & ) {
+void Mesh2Bemtool(const Fem2D::Mesh2 &, bemtool::Geometry &, bemtoolmesh & ) {
     assert(0);
 }
 
@@ -167,7 +168,6 @@ public:
             }
         
     }
-    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh>(), true);} // all type
     AnyType operator()(Stack ) const  { return SetAny<const CPartBemDI *>(this);}
     
     operator aType () const { return atype<const CPartBemDI *>();}

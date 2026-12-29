@@ -103,8 +103,8 @@ class datasolHDF5Mesh2_Op : public E_F0mps {
       filename = CastTo< string * >(args[0]);
     }
 
-    if (BCastTo< pmesh >(args[1])) {
-      eTh = CastTo< pmesh >(args[1]);
+    if (BCastTo< const Mesh2 * >(args[1])) {
+      eTh = CastTo< const Mesh2 * >(args[1]);
     }
 
     nbofsol = l.size( );
@@ -169,7 +169,7 @@ class datasolHDF5Mesh2_Op : public E_F0mps {
   }
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< string * >( ), atype< pmesh >( ), true);
+    return ArrayOfaType(atype< string * >( ), atype< const Mesh2 * >( ), true);
   }
 
   static E_F0 *f(const basicAC_F0 &args) { return new datasolHDF5Mesh2_Op(args); }
@@ -197,11 +197,11 @@ AnyType datasolHDF5Mesh2_Op::operator( )(Stack stack) const {
   // mp & mps set but not used
   // MeshPoint *mp(MeshPointStack(stack)), mps=*mp;
 
-  const Mesh *pTh = GetAny< const Mesh * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
   string *ffname = GetAny< string * >((*filename)(stack));
 
   ffassert(pTh);
-  const Mesh &Th = *pTh;
+  const Mesh2 &Th = *pTh;
   int nt = Th.nt;
   int nv = Th.nv;
   int nbsol;
@@ -272,7 +272,7 @@ AnyType datasolHDF5Mesh2_Op::operator( )(Stack stack) const {
       // boucle sur les triangles
       for (int it = 0; it < nt; it++) {
         int h = 0;
-        const Mesh::Triangle &K(Th.t(it));
+        const Mesh2::Element &K(Th[it]);
         mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
         // boucle sur chaque champ des triangles
@@ -372,7 +372,7 @@ AnyType datasolHDF5Mesh2_Op::operator( )(Stack stack) const {
   Hdf5SolFile2D->WriteHdf5SolFile2DFinalize( );
   delete Hdf5SolFile2D;
   return longdefault;
-};
+}
 
 // datasolMesh3
 template< class v_fes >
@@ -660,7 +660,6 @@ static void Load_Init( ) {
   cout << " " << endl;
   cout << " ---------------------- " << endl;
 
-  typedef const Mesh *pmesh;
   typedef const Mesh3 *pmesh3;
 
   if (verbosity > 2) {

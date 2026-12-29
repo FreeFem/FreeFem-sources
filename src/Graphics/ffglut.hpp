@@ -378,7 +378,6 @@ public:
     int periodNormalT;
     double echelle;
     double ArrowSize;
-    vector<Mesh *> Ths;
     vector<Mesh2 *> Ths2;
     vector<Mesh3 *> Ths3;
     vector<MeshS *> ThsS;
@@ -403,8 +402,6 @@ public:
     ~ThePlot()
     {
         for (list<OnePlot *>::iterator i= plots.begin();i != plots.end(); ++i)
-            if(*i) delete *i;
-        for (vector<Mesh *>::iterator i= Ths.begin();i != Ths.end(); ++i)
             if(*i) delete *i;
         for (vector<Mesh2 *>::iterator i= Ths2.begin();i != Ths2.end(); ++i)
             if(*i) delete *i;

@@ -44,12 +44,6 @@ extern "C" {
 #include "HashMatrix.hpp"
 
 extern double ff_tgv;
-using  Fem2D::Mesh;
-using  Fem2D::FESpace;
-using Fem2D::FElement;
-using Fem2D::baseFElement;
-using Fem2D::FMortar;
-using Fem2D::TypeOfMortar;
 using Fem2D::QuadratureFormular;
 using Fem2D::QuadratureFormular1d;
 using Fem2D::QuadratureFormular_T_5;

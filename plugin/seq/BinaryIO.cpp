@@ -32,11 +32,7 @@ using namespace std;
 #include "AFunction.hpp"
 #include "rgraph.hpp"
 #include "RNM.hpp"
-#include "fem.hpp"
-#include "FESpace.hpp"
-#include "MeshPoint.hpp"
 #include "AFunction_ext.hpp"    // Extension of "AFunction.hpp" to deal with more than 3 parameters function
-using namespace Fem2D;
 
 /*!
  * \brief Save vector

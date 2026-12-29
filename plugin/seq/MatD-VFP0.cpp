@@ -31,9 +31,9 @@
 #include "ff++.hpp"
 #include "AFunction_ext.hpp"
 
-typedef const Fem2D::Mesh *pMesh;
 namespace  Fem2D {
 // code Georges Sadaka
+// MMesh: the 2D mesh (Fem2D::Mesh2)
 typedef double R;
 
 class LeastSq2 {
@@ -43,8 +43,10 @@ public:
     int order;
 };
 
-void ComputeCoefs (const Mesh &Th,KN<LeastSq2> &geom,long order)
+template< class MMesh >
+void ComputeCoefs (const MMesh &Th,KN<LeastSq2> &geom,long order)
 {
+    typedef typename MMesh::Element Triangle;
     // order : 1 => order 1
     // order : 2 => order 2
     // order : 3= 1|3 => order 1 if one point on boundary, order 2 other
@@ -156,13 +158,14 @@ void ComputeCoefs (const Mesh &Th,KN<LeastSq2> &geom,long order)
         cout <<" on mpirank: " << mpirank << " ComputeCoefs:: WARNING put order 2:  due to 2 edge border !!! number of case: " << no3 << endl;
 }
 
-MatriceMorse<R> *MatVFM01 (const Mesh *pTh )
+template< class MMesh >
+MatriceMorse<R> *MatVFM01 (const MMesh *pTh )
 {
     // U0   entre P0
     // u1 sortie P1
     //  u1 = A *u0
     ffassert(pTh);
-    const Mesh &Th=*pTh;
+    const MMesh &Th=*pTh;
     MatriceMorse<R> &A = *new MatriceMorse<R>(Th.nv,Th.nt,0,0);
     vector<vector<int> > lst(Th.nv);
     vector<vector<double> > w(Th.nv);
@@ -221,10 +224,12 @@ MatriceMorse<R> *MatVFM01 (const Mesh *pTh )
     delete [] sumW;
     return  &A;
 }
-MatriceMorse<R> *Matgrads (const Mesh *pTh,long order )
+template< class MMesh >
+MatriceMorse<R> *Matgrads (const MMesh *pTh,long order )
 {
+    typedef typename MMesh::Element Triangle;
     ffassert(pTh);
-    const Mesh &Th=*pTh;
+    const MMesh &Th=*pTh;
     R2 GH(1./3.,1/3.);
     int nt = Th.nt,nv=Th.nv;
     MatriceMorse<R> &A = *new MatriceMorse<R>(Th.nt*2,Th.nt,0,0);
@@ -351,23 +356,27 @@ MatriceMorse<R> *Matgrads (const Mesh *pTh,long order )
 }
 
 }
-newpMatrice_Creuse<R> Mat_VFD(Stack stack,const Mesh *const &pTh ,const long &order)
+template< class MMesh >
+newpMatrice_Creuse<R> Mat_VFD(Stack stack,const MMesh *const &pTh ,const long &order)
 {
     return newpMatrice_Creuse<R>(stack,Matgrads(pTh,order));
 }
-newpMatrice_Creuse<R> Mat_VFD(Stack stack,const Mesh *const &pTh )
+template< class MMesh >
+newpMatrice_Creuse<R> Mat_VFD(Stack stack,const MMesh *const &pTh )
 {
     return newpMatrice_Creuse<R>(stack,Matgrads(pTh,3));
 }
-newpMatrice_Creuse<R> Mat_VFM01(Stack stack,const Mesh *const &pTh )
+template< class MMesh >
+newpMatrice_Creuse<R> Mat_VFM01(Stack stack,const MMesh *const &pTh )
 {
     return newpMatrice_Creuse<R>(stack,MatVFM01(pTh));
 }
 
-KN<double>*OrderVF(Stack stack,const Mesh *const &pTh, KN<double>*const &pkb , const long &order)
+template< class MMesh >
+KN<double>*OrderVF(Stack stack,const MMesh *const &pTh, KN<double>*const &pkb , const long &order)
 {
     KN<double> &kb = *pkb;
-    const Mesh &Th = *pTh;
+    const MMesh &Th = *pTh;
     //   double *pkb= Add2StackOfPtr2Free(stack, new double(Th.nt));
     //   KN_<double> kb(pkb,Th.nt);
     ffassert(kb.N()==Th.nt);// verif size
@@ -396,14 +405,17 @@ KN<double>*OrderVF(Stack stack,const Mesh *const &pTh, KN<double>*const &pkb , c
     }
     return pkb;
 }
-KN<double> *OrderVF(Stack stack,const Mesh *const &pTh, KN<double>*const &pkb  )
+template< class MMesh >
+KN<double> *OrderVF(Stack stack,const MMesh *const &pTh, KN<double>*const &pkb  )
 { return OrderVF(stack,pTh,pkb, 3L);}
 
-KN<double> *SlopeLimiterVF(Stack stack,const Mesh *const &pTh, KN<double>*const &pw,KN<double>*const &pGw, KN<double>*const &palpha  )
+template< class MMesh >
+KN<double> *SlopeLimiterVF(Stack stack,const MMesh *const &pTh, KN<double>*const &pw,KN<double>*const &pGw, KN<double>*const &palpha  )
 {
+    typedef typename MMesh::Element Triangle;
     KN<double> &w = *pw;
     KN<double> &Gw = *pGw;
-    const Mesh &Th = *pTh;
+    const MMesh &Th = *pTh;
     KN<double> &alpha = *palpha;
     assert( w.N() == Th.nt);
     assert( Gw.N() == Th.nt*2);
@@ -428,7 +440,7 @@ KN<double> *SlopeLimiterVF(Stack stack,const Mesh *const &pTh, KN<double>*const 
         R2 Gk(Gw[2*k],Gw[2*k+1]);
         double nGk2=Gk.norme2();
         double a = 1;
-        if(nGk2 > K.area*1e-10)
+        if(nGk2 > K.mesure()*1e-10)
             for(int e=0;e<3;++e)
             {
                 double ae=1;
@@ -448,14 +460,19 @@ KN<double> *SlopeLimiterVF(Stack stack,const Mesh *const &pTh, KN<double>*const 
     return palpha;
 }
 
+template< class MMesh >
+static void AddVF ( ) {
+    Global.Add("MatVFD", "(", new OneOperator1s_<newpMatrice_Creuse<R> , const MMesh *>  (Mat_VFD< MMesh >));
+    Global.Add("MatVFD", "(", new OneOperator2s_<newpMatrice_Creuse<R> , const MMesh *,long>  (Mat_VFD< MMesh >));
+    Global.Add("MatVFM01", "(", new OneOperator1s_<newpMatrice_Creuse<R> , const MMesh *>  (Mat_VFM01< MMesh >));
+    Global.Add("OrderVF", "(", new OneOperator3s_<KN<double>* , const MMesh *,KN<double> *,long >  (OrderVF< MMesh >));
+    Global.Add("OrderVF", "(", new OneOperator2s_<KN<double>* , const MMesh *,KN<double> *>  (OrderVF< MMesh >));
+    Global.Add("SlopeLimiterVF", "(", new OneOperator4s_<KN<double>* , const MMesh *,KN<double> *,KN<double> *,KN<double> *>  (SlopeLimiterVF< MMesh >));
+}
+
 static void Load_Init () {
     if(!mpirank) cout << " load: init MAT_D of VF (G. Sadaka) " << endl;
-    Global.Add("MatVFD", "(", new OneOperator1s_<newpMatrice_Creuse<R> , const Mesh *>  (Mat_VFD));
-    Global.Add("MatVFD", "(", new OneOperator2s_<newpMatrice_Creuse<R> , const Mesh *,long>  (Mat_VFD));
-    Global.Add("MatVFM01", "(", new OneOperator1s_<newpMatrice_Creuse<R> , const Mesh *>  (Mat_VFM01));
-    Global.Add("OrderVF", "(", new OneOperator3s_<KN<double>* , const Mesh *,KN<double> *,long >  (OrderVF));
-    Global.Add("OrderVF", "(", new OneOperator2s_<KN<double>* , const Mesh *,KN<double> *>  (OrderVF));
-    Global.Add("SlopeLimiterVF", "(", new OneOperator4s_<KN<double>* , const Mesh *,KN<double> *,KN<double> *,KN<double> *>  (SlopeLimiterVF));
+    AddVF< Mesh2 >( );
 }
 
 LOADFUNC(Load_Init)

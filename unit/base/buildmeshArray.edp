@@ -1,0 +1,12 @@
+// buildmesh(nv, nt, nbe, vertices, triangles, edges) without triangle: the boundary is triangulated
+include "test.idp"
+
+cout << functionDEFINITION << "buildmesh from arrays" << endl;
+
+real[int, int] X = [[0., 0., 1.], [1., 0., 1.], [1., 1., 1.], [0., 1., 1.]];
+int[int, int] T(1, 4);
+int[int, int] B = [[0, 1, 1], [1, 2, 2], [2, 3, 3], [3, 0, 4]];
+mesh Th = buildmesh(4, 0, 4, X, T, B);
+test(Th.nt == 2);
+test(abs(Th.area - 1) < HWERROR);
+test(Th.nbe == 4);

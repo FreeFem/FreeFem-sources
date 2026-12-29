@@ -20,13 +20,15 @@
 // AUTHORS : ...
 // E-MAIL  : ...
 
-const int TypeOfFE_P3dcLagrange::nn[10][3] = {{0, 0, 0}, {1, 1, 1}, {2, 2, 2}, {1, 1, 2},
-                                              {1, 2, 2}, {0, 2, 2}, {0, 0, 2}, {0, 0, 1},
-                                              {0, 1, 1}, {0, 1, 2}};
-const int TypeOfFE_P3dcLagrange::aa[10][3] = {{0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {0, 1, 0},
-                                              {0, 0, 1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0},
-                                              {0, 0, 1}, {0, 0, 0}};
-const int TypeOfFE_P3dcLagrange::ff[10] = {6, 6, 6, 2, 2, 2, 2, 2, 2, 1};
-const int TypeOfFE_P3dcLagrange::il[10] = {3, 0, 0, 0, 0, 1, 2, 2, 1, 1};
-const int TypeOfFE_P3dcLagrange::jl[10] = {0, 3, 0, 2, 1, 0, 0, 1, 2, 1};
-const int TypeOfFE_P3dcLagrange::kl[10] = {0, 0, 3, 1, 2, 2, 1, 0, 0, 1};
+// Tables of the P3dc discontinuous Lagrange element on triangles (class TypeOfFE_P3dc_Mesh2 of Element_P3dc.cpp): the basis function i is
+// prod_{j<k} (k*lambda_{nn[i][j]} - aa[i][j]) / ff[i]; pp: barycentric coordinates (times k) of the nodes.
+
+const int TypeOfFE_P3dc_Mesh2::nn[10][3] = {{0, 0, 0}, {1, 1, 1}, {2, 2, 2}, {1, 1, 2}, {1, 2, 2},
+                                          {0, 2, 2}, {0, 0, 2}, {0, 0, 1}, {0, 1, 1}, {0, 1, 2}};
+const int TypeOfFE_P3dc_Mesh2::aa[10][3] = {{0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {0, 1, 0}, {0, 0, 1},
+                                          {0, 0, 1}, {0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}};
+const int TypeOfFE_P3dc_Mesh2::ff[10] = {6, 6, 6, 2, 2, 2, 2, 2, 2, 1};
+// barycentric coordinates (times kp) of the nodes
+const int TypeOfFE_P3dc_Mesh2::pp[3][10] = {{3, 0, 0, 0, 0, 1, 2, 2, 1, 1},
+                                          {0, 3, 0, 2, 1, 0, 0, 1, 2, 1},
+                                          {0, 0, 3, 1, 2, 2, 1, 0, 0, 1}};

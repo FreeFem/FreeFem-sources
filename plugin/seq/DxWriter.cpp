@@ -54,7 +54,7 @@ class DxWriter {
   };
 
  private:
-  std::vector< const Fem2D::Mesh * > _vecmesh;
+  std::vector< const Fem2D::Mesh2 * > _vecmesh;
   std::vector< tsinfo > _vecofts;
   std::string _nameoffile;
   /*! This string contains the name of data file with \\ where there's a \ in the path*/
@@ -107,8 +107,8 @@ class DxWriter {
     }
   }
 
-  void addmesh(const Fem2D::Mesh *mesh) {
-    const Fem2D::Mesh &Th(*mesh);
+  void addmesh(const Fem2D::Mesh2 *mesh) {
+    const Fem2D::Mesh2 &Th(*mesh);
 
     _vecmesh.push_back(mesh);
     _ofdata.flags(std::ios_base::scientific);
@@ -139,11 +139,11 @@ class DxWriter {
   }
 
   /*!Add a new time series, defined on the mesh*/
-  void addtimeseries(const string &nameofts, const Fem2D::Mesh *mesh) {
+  void addtimeseries(const string &nameofts, const Fem2D::Mesh2 *mesh) {
     tsinfo ts;
 
     ts.name = nameofts;
-    std::vector< const Fem2D::Mesh * >::const_iterator first = _vecmesh.begin( ),
+    std::vector< const Fem2D::Mesh2 * >::const_iterator first = _vecmesh.begin( ),
                                                        last = _vecmesh.end( );
 
     if (std::find(first, last, mesh) == last) {
@@ -190,8 +190,8 @@ class DxWriter {
   }
 
   /*!Add a field*/
-  void addfield(const string &nameoffield, const Fem2D::Mesh *mesh, const KN< double > &val) {
-    std::vector< const Fem2D::Mesh * >::const_iterator first = _vecmesh.begin( ),
+  void addfield(const string &nameoffield, const Fem2D::Mesh2 *mesh, const KN< double > &val) {
+    std::vector< const Fem2D::Mesh2 * >::const_iterator first = _vecmesh.begin( ),
                                                        last = _vecmesh.end( );
     int im;
 
@@ -220,7 +220,7 @@ class DxWriter {
   }
 
   /*!Get the mesh associated with the series nameofts*/
-  const Fem2D::Mesh *getmeshts(const string &nameofts) {
+  const Fem2D::Mesh2 *getmeshts(const string &nameofts) {
     for (int i = 0; i < _vecofts.size( ); ++i) {
       if (_vecofts[i].name == nameofts) {
         return _vecmesh[_vecofts[i].imesh];
@@ -279,7 +279,7 @@ class Dxwritesol_Op : public E_F0mps {
       what = 1;
       nbfloat = 1;
       evct = to< double >(args[3]);
-    } else if (BCastTo< pfer >(args[3])) {
+    } else if (BCastTo< pf2r >(args[3])) {
       what = 1;
       nbfloat = 1;
       evct = to< double >(args[3]);
@@ -304,7 +304,7 @@ AnyType Dxwritesol_Op::operator( )(Stack stack) const {
   DxWriter &dx = *(GetAny< DxWriter * >((*edx)(stack)));
   string &name = *(GetAny< string * >((*ename)(stack)));
   double t = GetAny< double >((*et)(stack));
-  const Mesh &Th = *(dx.getmeshts(name));
+  const Mesh2 &Th = *(dx.getmeshts(name));
   int nt = Th.nt;
   int nv = Th.nv;
   int nbsol = nv;
@@ -345,12 +345,12 @@ DxWriter *init_DxWriter(DxWriter *const &a, string *const &s) {
   return a;
 }
 
-void *call_addmesh(DxWriter *const &mt, const Fem2D::Mesh *const &pTh) {
+void *call_addmesh(DxWriter *const &mt, const Fem2D::Mesh2 *const &pTh) {
   mt->addmesh(pTh);
   return NULL;
 }
 
-void *call_addtimeseries(DxWriter *const &mt, string *const &name, const Fem2D::Mesh *const &pTh) {
+void *call_addtimeseries(DxWriter *const &mt, string *const &name, const Fem2D::Mesh2 *const &pTh) {
   mt->addtimeseries(*name, pTh);
   return NULL;
 }
@@ -366,9 +366,9 @@ static void Load_Init( ) {
   TheOperators->Add("<-", new OneOperator2_< DxWriter *, DxWriter *, string * >(&init_DxWriter));
 
   Global.Add("Dxaddmesh", "(",
-             new OneOperator2_< void *, DxWriter *, const Fem2D::Mesh * >(call_addmesh));
+             new OneOperator2_< void *, DxWriter *, const Fem2D::Mesh2 * >(call_addmesh));
   Global.Add("Dxaddtimeseries", "(",
-             new OneOperator3_< void *, DxWriter *, std::string *, const Fem2D::Mesh * >(
+             new OneOperator3_< void *, DxWriter *, std::string *, const Fem2D::Mesh2 * >(
                call_addtimeseries));
 
   Global.Add("Dxaddsol2ts", "(", new OneOperatorCode< Dxwritesol_Op >);

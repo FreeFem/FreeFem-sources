@@ -49,7 +49,7 @@ class MeshGenQA : public E_F0mps {
   static const int n_name_param = 7;
   Expression nargs[n_name_param];    // store named args
 
-  typedef const Mesh *Result;
+  typedef const Mesh2 *Result;
   Expression expTh;
   Expression expM11;
   Expression expM12;
@@ -57,7 +57,7 @@ class MeshGenQA : public E_F0mps {
 
   MeshGenQA(const basicAC_F0 &args) {
     args.SetNameParam(n_name_param, name_param, nargs);    // named args
-    expTh = to< pmesh >(args[0]);                          // a the expression to get the mesh
+    expTh = to< const Mesh2 * >(args[0]);                          // a the expression to get the mesh
     expM11 = to< double >(args[1]);
     expM12 = to< double >(args[2]);
     expM22 = to< double >(args[3]);
@@ -82,7 +82,7 @@ class MeshGenQA : public E_F0mps {
   ~MeshGenQA( ) {}
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< pmesh >( ), atype< double >( ), atype< double >( ),
+    return ArrayOfaType(atype< const Mesh2 * >( ), atype< double >( ), atype< double >( ),
                         atype< double >( ));
     ;
   }
@@ -122,9 +122,9 @@ AnyType MeshGenQA::operator( )(Stack stack) const {
   const bool exportToMathematica = arg(4, stack, false);
   const bool exportMetricToMathematica = arg(5, stack, false);
   const bool noRef = arg(6, stack, false);
-  const Mesh *pTh = GetAny< pmesh >((*expTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*expTh)(stack));
   ffassert(pTh);
-  const Mesh &Th = *pTh;
+  const Mesh2 &Th = *pTh;
 
   class FFMetric2 : public mir::Metric2 {
     const MeshGenQA &MGQA_;
@@ -178,10 +178,7 @@ AnyType MeshGenQA::operator( )(Stack stack) const {
 
   // generation de la class Mesh a partir des 3 tableaux : v,t,b
   {
-    Mesh *m = triQA.export_to_Mesh( );    // new Mesh(nbv+nbt,nbt*3,neb,v,t,b);
-    R2 Pn, Px;
-    m->BoundingBox(Pn, Px);
-    m->quadtree = new Fem2D::FQuadTree(m, Pn, Px, m->nv);
+    Mesh2 *m = triQA.export_to_Mesh2( );
     // m->decrement();
     Add2StackOfPtr2FreeRC(stack, m);
     return m;

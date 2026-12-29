@@ -909,7 +909,7 @@ void addComment( std::stringstream &Content,
     return;
 }
 
-void overlayMesh( std::stringstream &Content, const Fem2D::Mesh &Th,
+void overlayMesh( std::stringstream &Content, const Fem2D::Mesh2 &Th,
 		  const double withmesh,
 		  const double scale, const double ar, const double x0, const double y0,
 		  const double marginl, const double marginb )
@@ -941,13 +941,13 @@ void overlayMesh( std::stringstream &Content, const Fem2D::Mesh &Th,
     return;
 }
 
-void drawBoundary( std::stringstream &Content, const Fem2D::Mesh &Th,
+void drawBoundary( std::stringstream &Content, const Fem2D::Mesh2 &Th,
 		   const double scale, const double ar, const double x0, const double y0,
 		   const double marginl, const double marginb )
 {
     std::stringstream &st = Content;
 
-    const int &nEdges = Th.neb;
+    const int &nEdges = Th.nbe;
 
     st << "q\n";
     st << PLOTPDFVAR::EDGE_WIDTH << " w\n"; // setlinewidth
@@ -956,8 +956,8 @@ void drawBoundary( std::stringstream &Content, const Fem2D::Mesh &Th,
 
     for(int k = 0; k < nEdges; k++){
 
-	const int &v0 = Th( Th.bedges[k][0] );
-	const int &v1 = Th( Th.bedges[k][1] );
+	const int &v0 = Th( Th.be(k)[0] );
+	const int &v1 = Th( Th.be(k)[1] );
 
 	// S : stroke, without closepath, s : closepath and stroke
 	st << scale*ar*(Th(v0).x-x0) << ' ' << scale*(Th(v0).y-y0) << " m "
@@ -1137,7 +1137,7 @@ void drawLegend_fill( std::stringstream &Content, const int nbfill, const double
 
 //----------------------------------------------------------------------
 
-void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
+void plot_mesh( std::stringstream &Content, const Fem2D::Mesh2 &Th,
 		const double scale, const double ar, const double x0, const double y0,
 		const int marginl, const int marginb,
 		const double textfontsize, const bool monochrome,
@@ -1152,7 +1152,7 @@ void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
 
     const int nVertices = Th.nv;
     const int nElements = Th.nt;
-    const int nEdges    = Th.neb;
+    const int nEdges    = Th.nbe;
     const double &r     = scale;
 
     std::stringstream &st = Content;
@@ -1228,8 +1228,8 @@ void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
 
 	for(int n = 0; n < nElements; n++){
 
-	    const Fem2D::Triangle &t = Th[n];
-	    const Fem2D::R2 g = ( t[0] + t[1] + t[2] ) / 3;
+	    const Fem2D::Mesh2::Element &t = Th[n];
+	    const Fem2D::R2 g = ( (Fem2D::R2)t[0] + (Fem2D::R2)t[1] + (Fem2D::R2)t[2] ) / 3;
 	    
 	    st << "1 0 0 1 " << r*ar*(g.x-x0) << ' ' << r*(g.y-y0) << " Tm "
 	       << "(" << id << ") Tj\n"; // show
@@ -1253,8 +1253,8 @@ void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
 
     for(int n = 0; n < nEdges; n++){
 
-	const int &v0 = Th( Th.bedges[n][0] );
-	const int &v1 = Th( Th.bedges[n][1] );
+	const int &v0 = Th( Th.be(n)[0] );
+	const int &v1 = Th( Th.be(n)[1] );
 
 	st << r*ar*(Th(v0).x-x0) << ' ' << r*(Th(v0).y-y0) << " m "
 	   << r*ar*(Th(v1).x-x0) << ' ' << r*(Th(v1).y-y0) << " l S\n";
@@ -1276,8 +1276,8 @@ void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
 
 	for(int n = 0; n < nEdges; n++){
 
-	    const int &v0 = Th( Th.bedges[n][0] );
-	    const int &v1 = Th( Th.bedges[n][1] );
+	    const int &v0 = Th( Th.be(n)[0] );
+	    const int &v1 = Th( Th.be(n)[1] );
 
 	    const double mx = ( Th(v0).x + Th(v1).x ) / 2;
 	    const double my = ( Th(v0).y + Th(v1).y ) / 2;
@@ -1290,7 +1290,7 @@ void plot_mesh( std::stringstream &Content, const Fem2D::Mesh &Th,
 	    } else if(mode == MODE_BELABEL){
 
 		st << "1 0 0 1 " << r*ar*(mx-x0) << " " << r*(my-y0) << " Tm "
-		   << "(" << Th.be(n) << ") Tj\n"; // same as Th.bedges[n]
+		   << "(" << Th.be(n) << ") Tj\n"; // same as Th.be(n)
 	    }
 	    id++;
 	}
@@ -1359,7 +1359,7 @@ void trackP1isoline( std::vector<double> &px, std::vector<double> &py,
     return;
 }
 
-void plot_P1_isoline_body( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P1,
+void plot_P1_isoline_body( std::stringstream &Content, const Fem2D::Mesh2 &Th, const KN<double> &f_P1,
 			   const std::vector<double> &isoline_val, const double cmin, const double cmax,
 			   const KNM<double> &palette, const double scale, const double ar,
 			   const double x0, const double y0,
@@ -1420,7 +1420,7 @@ void plot_P1_isoline_body( std::stringstream &Content, const Fem2D::Mesh &Th, co
     return;
 }
 
-void plot_P1_isoline( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P1,
+void plot_P1_isoline( std::stringstream &Content, const Fem2D::Mesh2 &Th, const KN<double> &f_P1,
 		      const KNM<double> &palette,
 		      const int sizex, const int sizey, const double scale, const double ar,
 		      const double x0, const double y0, const double y1,
@@ -1472,7 +1472,7 @@ void plot_P1_isoline( std::stringstream &Content, const Fem2D::Mesh &Th, const K
 
 //----------------------------------------------------------------------
 
-void plot_P1_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P1_,
+void plot_P1_fill( std::stringstream &Content, const Fem2D::Mesh2 &Th, const KN<double> &f_P1_,
 		   const KNM<double> &palette,
 		   const int sizex, const int sizey, const double scale, const double ar,
 		   const double x0, const double y0, const double y1,
@@ -1484,7 +1484,7 @@ void plot_P1_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<d
 {
     const int &nVertices  = Th.nv;
     const int &nTriangles = Th.nt;
-    const int &nEdges     = Th.neb;
+    const int &nEdges     = Th.nbe;
     const double &r       = scale;
 
     const double fmax = (frange)? (*frange)[1]: f_P1_.max();
@@ -1668,7 +1668,7 @@ void plot_P1_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<d
 // P0 Finite Element
 //----------------------------------------------------------------------
 
-void plot_P0_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P0,
+void plot_P0_fill( std::stringstream &Content, const Fem2D::Mesh2 &Th, const KN<double> &f_P0,
 		   const KNM<double> &palette,
 		   const int sizex, const int sizey, const double scale, const double ar,
 		   const double x0, const double y0, const double y1,
@@ -1680,7 +1680,7 @@ void plot_P0_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<d
 {
     const int &nVertices  = Th.nv;
     const int &nTriangles = Th.nt;
-    const int &nEdges     = Th.neb;
+    const int &nEdges     = Th.nbe;
     const double &r       = scale;
 
     const double fmax = (frange)? (*frange)[1]: f_P0.max();
@@ -2526,7 +2526,7 @@ void trackHyperbola( std::vector< std::vector<double> > &Cx, std::vector< std::v
     return;
 }
 
-void plot_P2_isoline_body( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P2_,
+void plot_P2_isoline_body( std::stringstream &Content, const Fem2D::Mesh2 &Th, const KN<double> &f_P2_,
 			   const std::vector<double> &isoline_val, const double cmin, const double cmax,
 			   const KNM<double> &palette, const double scale, const double ar,
 			   const double x0, const double y0,
@@ -2699,7 +2699,7 @@ void plot_P2_isoline_body( std::stringstream &Content, const Fem2D::Mesh &Th, co
     return;
 }
 
-void plot_P2_isoline( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P2_,
+void plot_P2_isoline( std::stringstream &Content, const Fem2D::Mesh2 &Th, const KN<double> &f_P2_,
 		      const KNM<double> &palette,
 		      const int sizex, const int sizey, const double scale, const double ar,
 		      const double x0, const double y0, const double y1,
@@ -2941,7 +2941,7 @@ double findFillValue( const std::vector<double> &cx, const std::vector<double> &
 }
 
 void P2_fill_linear( std::stringstream &Content,
-		     const Fem2D::Mesh &Th, const int triangle_id,
+		     const Fem2D::Mesh2 &Th, const int triangle_id,
 		     const double *const vf,
 		     const KNM<double> &palette,
 		     const double fmax, const double fmin, const double df,
@@ -3101,7 +3101,7 @@ void P2_fill_linear( std::stringstream &Content,
     return;
 }
 
-void plot_P2_fill( std::stringstream &Content, const Fem2D::Mesh &Th, const KN<double> &f_P2_,
+void plot_P2_fill( std::stringstream &Content, const Fem2D::Mesh2 &Th, const KN<double> &f_P2_,
 		   const KNM<double> &palette,
 		   const int sizex, const int sizey, const double scale, const double ar,
 		   const double x0, const double y0, const double y1,
@@ -3428,7 +3428,7 @@ void plot_vector( std::stringstream &Content,
     return;
 }
 
-void plot_vector2flow( std::stringstream &Content, const Fem2D::Mesh &Th,
+void plot_vector2flow( std::stringstream &Content, const Fem2D::Mesh2 &Th,
 		       const KN<double> &fx, const KN<double> &fy,
 		       const KN<double> &f2, const KN<double> &f2m, const bool isolineP2,
 		       const bool fromVertex, const KNM<double> &palette,
@@ -3448,7 +3448,7 @@ void plot_vector2flow( std::stringstream &Content, const Fem2D::Mesh &Th,
 
     const int &nVertices  = Th.nv;
     const int &nTriangles = Th.nt;
-    const int &nEdges     = Th.neb;
+    const int &nEdges     = Th.nbe;
     const double &r       = scale;
 
     const double fmax = (frange)? (*frange)[1]: f2.max();
@@ -3860,9 +3860,9 @@ AnyType PLOTPDF_Op::operator()(Stack stack) const
     //----------------------------------------
     // Lower & Upper Bound of Domain
     //----------------------------------------
-    const Mesh *const pTh = GetAny<const Mesh *const>((*eTh)(stack));
+    const Fem2D::Mesh2 *const pTh = GetAny<const Fem2D::Mesh2 *>((*eTh)(stack));
     ffassert(pTh);
-    const Fem2D::Mesh & Th(*pTh);
+    const Fem2D::Mesh2 & Th(*pTh);
     const int nVertices  = Th.nv;
     const int nTriangles = Th.nt;
 
@@ -4552,14 +4552,14 @@ class PLOTPDF: public OneOperator
 {
     const int argc;
 public:
-    PLOTPDF()     : OneOperator( atype<long>(), atype<std::string*>(), atype<const Mesh*>() ), argc(2) {}
-    PLOTPDF(int)  : OneOperator( atype<long>(), atype<std::string*>(), atype<const Mesh*>(), atype<double>() ), argc(3) {}
-    //PLOTPDF(int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const Mesh*>(), atype<E_Array>() ), argc(4) {}
+    PLOTPDF()     : OneOperator( atype<long>(), atype<std::string*>(), atype<const Fem2D::Mesh2*>() ), argc(2) {}
+    PLOTPDF(int)  : OneOperator( atype<long>(), atype<std::string*>(), atype<const Fem2D::Mesh2*>(), atype<double>() ), argc(3) {}
+    //PLOTPDF(int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const Fem2D::Mesh2*>(), atype<E_Array>() ), argc(4) {}
     // vector field
-    PLOTPDF(int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const Mesh*>(), atype<E_Array>() ), argc(3) {}
+    PLOTPDF(int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const Fem2D::Mesh2*>(), atype<E_Array>() ), argc(3) {}
 
     // complex-valued function
-    PLOTPDF(int,int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const Mesh*>(), atype<Complex>() ), argc(5) {}
+    PLOTPDF(int,int,int) : OneOperator( atype<long>(), atype<std::string*>(), atype<const Fem2D::Mesh2*>(), atype<Complex>() ), argc(5) {}
     
     E_F0 * code(const basicAC_F0 & args) const
     {

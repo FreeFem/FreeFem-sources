@@ -32,6 +32,7 @@
 
 #include "mode_open.hpp"
 #include "ff++.hpp"
+#include "mesh2d_generic.hpp"    // Mesh2dTools: construction of a 2D mesh
 #define WrdSiz 4
 
 #ifdef _WIN32
@@ -302,8 +303,8 @@ class datasolMesh2_Op : public E_F0mps {
       filename = CastTo< string * >(args[0]);
     }
 
-    if (BCastTo< pmesh >(args[1])) {
-      eTh = CastTo< pmesh >(args[1]);
+    if (BCastTo< const Mesh2 * >(args[1])) {
+      eTh = CastTo< const Mesh2 * >(args[1]);
     }
 
     for (size_t i = 2; i < args.size( ); i++) {
@@ -345,7 +346,7 @@ class datasolMesh2_Op : public E_F0mps {
   }
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< string * >( ), atype< pmesh >( ), true);
+    return ArrayOfaType(atype< string * >( ), atype< const Mesh2 * >( ), true);
   }    // all type
 
   static E_F0 *f(const basicAC_F0 &args) { return new datasolMesh2_Op(args); }
@@ -356,11 +357,11 @@ class datasolMesh2_Op : public E_F0mps {
 basicAC_F0::name_and_type datasolMesh2_Op::name_param[] = {{"order", &typeid(long)}};
 AnyType datasolMesh2_Op::operator( )(Stack stack) const {
   MeshPoint *mp(MeshPointStack(stack));
-  Mesh *pTh = GetAny< Mesh * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
   string *ffname = GetAny< string * >((*filename)(stack));
 
   ffassert(pTh);
-  Mesh &Th = *pTh;
+  const Mesh2 &Th = *pTh;
   int nt = Th.nt;
   int nv = Th.nv;
   int nbtype = l.size( );
@@ -401,7 +402,7 @@ AnyType datasolMesh2_Op::operator( )(Stack stack) const {
 
     for (int it = 0; it < nt; it++) {
       int h = 0;
-      const Mesh::Triangle &K(Th.t(it));
+      const Mesh2::Element &K(Th[it]);
       mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
       for (size_t i = 0; i < l.size( ); i++) {
@@ -1066,9 +1067,9 @@ class PopenMeditMesh_Op : public E_F0mps {
       }
     }
 
-    const Mesh &evalm(int i, Stack stack) const {
+    const Mesh2 &evalm(int i, Stack stack) const {
       throwassert(e[i]);
-      return *GetAny< pmesh >((*e[i])(stack));
+      return *GetAny< const Mesh2 * >((*e[i])(stack));
     }
   };
   vector< Expression2 > l;
@@ -1129,10 +1130,10 @@ class PopenMeditMesh_Op : public E_F0mps {
             l[jj][j] = to< double >((*a0)[j]);
           }
         }
-      } else if (BCastTo< pmesh >(args[i])) {
+      } else if (BCastTo< const Mesh2 * >(args[i])) {
         l[jj].what = 0;
         l[jj].nbfloat = 0;
-        l[jj][0] = CastTo< pmesh >(args[i]);
+        l[jj][0] = CastTo< const Mesh2 * >(args[i]);
       } else {
         CompileError("medit in 2D: Sorry no way to save this kind of data");
       }
@@ -1186,7 +1187,7 @@ class PopenMeditMesh_Op : public E_F0mps {
   }
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< string * >( ), atype< pmesh >( ), true);
+    return ArrayOfaType(atype< string * >( ), atype< const Mesh2 * >( ), true);
   }    // all type
 
   static E_F0 *f(const basicAC_F0 &args) { return new PopenMeditMesh_Op(args); }
@@ -1200,6 +1201,10 @@ basicAC_F0::name_and_type PopenMeditMesh_Op::name_param[] = {{"order", &typeid(l
                                                              {"wait", &typeid(bool)},
                                                              {"bin", &typeid(long)}};
 AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
+  typedef Mesh2dTools Tools;
+  typedef Mesh2::Vertex MVertex;
+  typedef Mesh2::Element MTriangle;
+  typedef Mesh2::BorderElement MBorderElement;
   if (NoGraphicWindow) {
     return Nothing;
   }
@@ -1234,17 +1239,17 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
       cerr << "this element is not a mesh" << i << endl;
     }
 
-    const Mesh &Thtmp = l[i].evalm(0, stack);
+    const Mesh2 &Thtmp = l[i].evalm(0, stack);
     nv += Thtmp.nv;
     nt += Thtmp.nt;
-    nbe += Thtmp.neb;
+    nbe += Thtmp.nbe;
   }
 
-  Mesh::Vertex *v = new Mesh::Vertex[nv];
-  Mesh::Triangle *t = new Mesh::Triangle[nt];
-  Mesh::BorderElement *b = new Mesh::BorderElement[nbe];
-  Mesh::Triangle *tt = t;
-  Mesh::BorderElement *bb = b;
+  MVertex *v = new MVertex[nv];
+  MTriangle *t = new MTriangle[nt];
+  MBorderElement *b = new MBorderElement[nbe];
+  MTriangle *tt = t;
+  MBorderElement *bb = b;
   int iv, it, ibe;
   iv = 0;
   it = 0;
@@ -1255,29 +1260,31 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
 
   for (size_t i = 0; i < l.size( ); i = i + offset) {
     int nvtmp = iv;
-    const Mesh &Thtmp = l[i].evalm(0, stack);
+    const Mesh2 &Thtmp = l[i].evalm(0, stack);
 
     for (int ii = 0; ii < Thtmp.nv; ii++) {
-      const Mesh::Vertex &vi(Thtmp(ii));
-      v[iv] = vi;
+      const MVertex &vi(Thtmp(ii));
+      v[iv].x = vi.x;    // (no copy operator for the vertices of the generic mesh)
+      v[iv].y = vi.y;
+      v[iv].lab = vi.lab;
       iv++;
     }
 
     for (int ii = 0; ii < Thtmp.nt; ii++) {
-      const Mesh::Triangle &vi(Thtmp.t(ii));
+      const MTriangle &vi(Thtmp[ii]);
       int i0 = nvtmp + Thtmp(ii, 0);
       int i1 = nvtmp + Thtmp(ii, 1);
       int i2 = nvtmp + Thtmp(ii, 2);
-      (*tt++).set(v, i0, i1, i2, vi.lab);
+      Tools::setT(*tt++, v, i0, i1, i2, vi.lab);
       numTht[it] = jt;
       it++;
     }
 
-    for (int ii = 0; ii < Thtmp.neb; ii++) {
-      const Mesh::BorderElement &vi(Thtmp.be(ii));    // const BoundaryEdge &vi(Thtmp(ii));
+    for (int ii = 0; ii < Thtmp.nbe; ii++) {
+      const MBorderElement &vi(Thtmp.be(ii));    // const BoundaryEdge &vi(Thtmp(ii));
       int i0 = nvtmp + Thtmp.operator( )(vi[0]);
       int i1 = nvtmp + Thtmp.operator( )(vi[1]);
-      (*bb++).set(v, i0, i1, vi.lab);
+      Tools::setB(*bb++, v, i0, i1, vi.lab);
       ibe++;
     }
 
@@ -1291,8 +1298,8 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
     cout << "Popen medit : vertex " << nv << " triangle " << nt << " edge " << nbe << endl;
   }
 
-  Mesh *pTh = new Mesh(nv, nt, nbe, v, t, b);
-  Mesh &Th = *pTh;
+  Mesh2 *pTh = new Mesh2(nv, nt, nbe, v, t, b);
+  Mesh2 &Th = *pTh;
 
   // determination of the number of elements to represent the solution
   int datasize;
@@ -1361,7 +1368,7 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
       fwrite((unsigned char *)&nv, WrdSiz, 1, popenstream);
 
       for (int k = 0; k < nv; k++) {
-        const Mesh::Vertex &P = Th.vertices[k];
+        const MVertex &P = Th.vertices[k];
         fx = P.x;
         fy = P.y;
         fwrite((unsigned char *)&fx, WrdSiz, 1, popenstream);
@@ -1376,7 +1383,7 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
       fwrite((unsigned char *)&nt, WrdSiz, 1, popenstream);
 
       for (int k = 0; k < nt; k++) {
-        const Mesh::Triangle &K(Th.t(k));
+        const MTriangle &K(Th[k]);
         int i0 = Th.operator( )(K[0]) + 1;
         int i1 = Th.operator( )(K[1]) + 1;
         int i2 = Th.operator( )(K[2]) + 1;
@@ -1394,7 +1401,7 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
       fwrite((unsigned char *)&nbe, WrdSiz, 1, popenstream);
 
       for (int k = 0; k < nbe; k++) {
-        const Mesh::BorderElement &K(Th.be(k));
+        const MBorderElement &K(Th.be(k));
         int i0 = Th.operator( )(K[0]) + 1;
         int i1 = Th.operator( )(K[1]) + 1;
         int lab = K.lab;
@@ -1418,7 +1425,7 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
       fprintf(popenstream, "%i\n", nv);
 
       for (int k = 0; k < nv; k++) {
-        const Mesh::Vertex &P = Th.vertices[k];
+        const MVertex &P = Th.vertices[k];
         fx = P.x;
         fy = P.y;
         fprintf(popenstream, "%f %f %i\n", fx, fy, P.lab);
@@ -1428,7 +1435,7 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
       fprintf(popenstream, "%i\n", nt);
 
       for (int k = 0; k < nt; k++) {
-        const Mesh::Triangle &K(Th.t(k));
+        const MTriangle &K(Th[k]);
         int i0 = Th.operator( )(K[0]) + 1;
         int i1 = Th.operator( )(K[1]) + 1;
         int i2 = Th.operator( )(K[2]) + 1;
@@ -1440,7 +1447,7 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
       fprintf(popenstream, "%i\n", nbe);
 
       for (int k = 0; k < nbe; k++) {
-        const Mesh::BorderElement &K(Th.be(k));
+        const MBorderElement &K(Th.be(k));
         int i0 = Th.operator( )(K[0]) + 1;
         int i1 = Th.operator( )(K[1]) + 1;
         int lab = K.lab;
@@ -1513,7 +1520,7 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
 
           for (int it = 0; it < Th.nt; ++it) {
             jojo1 = jojo + 1 + offset * numTht[it];
-            const Mesh::Triangle &K(Th.t(it));
+            const MTriangle &K(Th[it]);
             mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
             vxx[it] = l[jojo1].eval(0, stack);    // GetAny< double >( (*nargs[1])(stack) );
           }
@@ -1570,7 +1577,7 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
 
           for (int it = 0; it < Th.nt; ++it) {
             jojo1 = jojo + 1 + offset * numTht[it];
-            const Mesh::Triangle &K(Th.t(it));
+            const MTriangle &K(Th[it]);
             mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
             vxx[it] = l[jojo1].eval(0, stack);    // GetAny< double >( (*xx)(stack) );
             vyy[it] = l[jojo1].eval(1, stack);    // GetAny< double >( (*yy)(stack) );
@@ -1633,7 +1640,7 @@ AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
 
           for (int it = 0; it < Th.nt; ++it) {
             jojo1 = jojo + 1 + offset * numTht[it];
-            const Mesh::Triangle &K(Th.t(it));
+            const MTriangle &K(Th[it]);
             mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
             vxx[it] = l[jojo1].eval(0, stack);    // GetAny< double >( (*tsxx)(stack) );
             vyx[it] = l[jojo1].eval(1, stack);    // GetAny< double >( (*tsyx)(stack) );
@@ -3320,7 +3327,6 @@ AnyType PopenMeditMeshT_Op< MMesh, v_fes >::operator( )(Stack stack) const {
 // <<dynamic_loading>>
 
 static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitmesh3"  a freefem++
-  typedef Mesh *pmesh;
   typedef Mesh3 *pmesh3;
   // typedef MeshS *pmeshS;
   // typedef MeshL *pmeshL;

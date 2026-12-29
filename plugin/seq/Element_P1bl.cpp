@@ -31,78 +31,7 @@
 
 // using namespace std;
 namespace Fem2D {
-  class TypeOfFE_P1Bubble2 : public TypeOfFE {
-   public:
-    static int Data[];
-    static double Pi_h_coef[];
-    TypeOfFE_P1Bubble2( ) : TypeOfFE(1, 0, 1, 1, Data, 1, 1, 4, 4, Pi_h_coef) {
-      const R2 Pt[] = {R2(0, 0), R2(1, 0), R2(0, 1), R2(1. / 3., 1. / 3.)};
-
-      for (int i = 0; i < NbDoF; i++) {
-        pij_alpha[i] = IPJ(i, i, 0);
-        P_Pi_h[i] = Pt[i];
-      }
-    }
-
-    void FB(const bool *whatd, const Mesh &Th, const Triangle &K, const RdHat &PHat,
-            RNMK_ &val) const;
-  };
-
-  int TypeOfFE_P1Bubble2::Data[] = {0, 1, 2, 6, 0, 0, 0, 0, 0, 1, 2, 3,
-                                    0, 0, 0, 0, 0, 1, 2, 3, 0, 0, 4};
-  double TypeOfFE_P1Bubble2::Pi_h_coef[] = {1., 1., 1., 1.};
-  void TypeOfFE_P1Bubble2::FB(const bool *whatd, const Mesh &, const Triangle &K, const RdHat &PHat,
-                              RNMK_ &val) const {
-    // const Triangle & K(FE.T);
-    R2 A(K[0]), B(K[1]), C(K[2]);
-    R l[] = {1 - PHat.x - PHat.y, PHat.x, PHat.y};    // lb=l0*l1*l2*9.;
-    int i0 = 0;
-
-    if (l[1] < l[i0]) {
-      i0 = 1;
-    }
-
-    if (l[2] < l[i0]) {
-      i0 = 2;
-    }
-
-    int i1 = (i0 + 1) % 3, i2 = (i0 + 2) % 3;
-    R2 G[3] = {K.H(0), K.H(1), K.H(2)};
-    double l0[3] = {l[i0] * 3, l[i1] - l[i0], l[i2] - l[i0]};
-    R2 G0[3] = {G[i0] * 3, G[i1] - G[i0], G[i2] - G[i0]};
-    if (val.N( ) < 4) {
-      throwassert(val.N( ) >= 4);
-    }
-
-    throwassert(val.M( ) == 1);
-
-    val = 0;
-    RN_ f0(val('.', 0, op_id));
-
-    if (whatd[op_id]) {
-      f0[3] = l0[0];
-      f0[i1] = l0[1];
-      f0[i2] = l0[2];
-    }
-
-    if (whatd[op_dx] || whatd[op_dy] || whatd[op_dxx] || whatd[op_dyy] || whatd[op_dxy]) {
-      if (whatd[op_dx]) {
-        RN_ f0x(val('.', 0, op_dx));
-        f0x[3] = G0[0].x;
-        f0x[i1] = G0[1].x;
-        f0x[i2] = G0[2].x;
-      }
-
-      if (whatd[op_dy]) {
-        RN_ f0y(val('.', 0, op_dy));
-        f0y[3] = G0[0].y;
-        f0y[i1] = G0[1].y;
-        f0y[i2] = G0[2].y;
-      }
-    }
-  }
-
-  // Version 3D
+  // P1bl on a 3D mesh (tetrahedra)
 
   class TypeOfFE_P1blLagrange3d : public TypeOfFE_Lagrange< Mesh3 > {
    public:
@@ -180,8 +109,86 @@ namespace Fem2D {
   GTypeOfFE< Mesh3 > &GP1blLagrange3d(P1blLagrange3d);               //
   static AddNewFE3 TypeOfFE_Edge1_3d("P1bl3d", &GP1blLagrange3d);    //
 
-  // link with FreeFem++
-  static TypeOfFE_P1Bubble2 P1Bulle2;
-  // a static variable to add the finite element to freefem++
-  static AddNewFE stP1Bulle2("P1bl", &P1Bulle2);
+
+  // P1bl finite element (P1 + piecewise linear bubble) on a 2D mesh (triangles)
+  // 4 dof: the 3 vertices and the barycenter; the functions are continuous and linear on each of the
+  // 3 sub-triangles (barycenter, 2 vertices), so the second derivatives are zero.
+  class TypeOfFE_P1bl_Mesh2 : public GTypeOfFE< Mesh2 > {
+   public:
+    typedef Mesh2 Mesh;
+    typedef Mesh2::Element Element;
+    typedef GFElement< Mesh2 > FElement;
+    typedef Mesh::RdHat RdHat;
+    typedef Mesh::Rd Rd;
+
+    static const int *dfon( ) {
+      static const int d[4] = {1, 0, 1, 0};    // 1 dof per vertex, 1 in the triangle
+      return d;
+    }
+
+    // 1 subdivision for the plot; the interpolation does not depend on the triangle
+    TypeOfFE_P1bl_Mesh2( ) : GTypeOfFE< Mesh2 >(dfon( ), 1, 1, true, false) {
+      const R2 Pt[] = {R2(0, 0), R2(1, 0), R2(0, 1), R2(1. / 3., 1. / 3.)};
+      ffassert(this->NbDoF == 4);
+      for (int i = 0; i < 4; i++) {
+        this->PtInterpolation[i] = Pt[i];
+        this->pInterpolation[i] = i;
+        this->cInterpolation[i] = 0;
+        this->dofInterpolation[i] = i;
+        this->coefInterpolation[i] = 1.;
+      }
+    }
+
+    void FB(const What_d whatd, const Mesh &Th, const Element &K, const RdHat &PHat,
+            RNMK_ &val) const;
+  };
+
+  void TypeOfFE_P1bl_Mesh2::FB(const What_d whatd, const Mesh &, const Element &K,
+                               const RdHat &PHat, RNMK_ &val) const {
+    R l[] = {1. - PHat.x - PHat.y, PHat.x, PHat.y};
+    // i0: vertex opposite to the sub-triangle which contains the point (smallest barycentric coordinate)
+    int i0 = 0;
+    if (l[1] < l[i0]) {
+      i0 = 1;
+    }
+    if (l[2] < l[i0]) {
+      i0 = 2;
+    }
+    int i1 = (i0 + 1) % 3, i2 = (i0 + 2) % 3;
+
+    throwassert(val.N( ) >= 4);
+    throwassert(val.M( ) == 1);
+
+    val = 0;
+
+    if (whatd & Fop_D0) {
+      RN_ f0(val('.', 0, op_id));
+      f0[3] = l[i0] * 3;
+      f0[i1] = l[i1] - l[i0];
+      f0[i2] = l[i2] - l[i0];
+    }
+
+    if (whatd & Fop_D1) {
+      R2 G[3];
+      K.Gradlambda(G);
+      R2 G0[3] = {G[i0] * 3, G[i1] - G[i0], G[i2] - G[i0]};
+
+      if (whatd & Fop_dx) {
+        RN_ f0x(val('.', 0, op_dx));
+        f0x[3] = G0[0].x;
+        f0x[i1] = G0[1].x;
+        f0x[i2] = G0[2].x;
+      }
+
+      if (whatd & Fop_dy) {
+        RN_ f0y(val('.', 0, op_dy));
+        f0y[3] = G0[0].y;
+        f0y[i1] = G0[1].y;
+        f0y[i2] = G0[2].y;
+      }
+    }
+  }
+
+  static TypeOfFE_P1bl_Mesh2 P1bl_Mesh2;
+  static AddNewFE Reg_P1bl_Mesh2("P1bl", &P1bl_Mesh2);    // the name P1bl and its 2D element
 }    // namespace Fem2D

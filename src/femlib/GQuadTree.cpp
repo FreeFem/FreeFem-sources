@@ -1247,8 +1247,27 @@ void GenericDataFindBoundary<Mesh>::gnuplot(const string & fn)
     }
 }
 inline double Plambla(int dhat,const Fem2D::R2 *Q,Fem2D::R2 &P,double *l)
-{
-    ffassert(0); //  to do
+{   // barycentric coordinates of P (or of its projection on the line) in the segment or the triangle Q, in 2D
+    using Fem2D::R2 ;
+    double dd=0;
+    if(dhat==1)
+    {
+        R2 AB(Q[0],Q[1]), AP(Q[0],P);
+        double ab2=(AB,AB);
+        l[1] = (AP,AB)/ab2;
+        l[0] = 1- l[1];
+        dd= ab2;
+    }
+    else if(dhat==2)
+    {
+        double d=det(Q[0],Q[1],Q[2]);
+        dd = d*d;
+        l[0]=det(P,Q[1],Q[2])/d;
+        l[1]=det(Q[0],P,Q[2])/d;
+        l[2]= 1- l[0]-l[1];
+    }
+    else assert(0);
+    return dd;
 }
 inline double Plambla(int dhat,const Fem2D::R1 *Q,Fem2D::R1 &P,double *l)
 {
@@ -1290,9 +1309,42 @@ inline double  Plambla(int dhat,const Fem2D::R3 *Q,Fem2D::R3 &P,double *l)
     return dd;
 }
 inline double dist2(int dhat,const Fem2D::R2 *Q,Fem2D::R2 &P,double *l,double *dl)
-{
-    ffassert(0);
-    return  0;
+{   // square of the distance of P to the segment or the triangle Q in 2D, dl: barycentric coordinates of the closest point
+    using Fem2D::R2 ;
+    double d2=0;
+    if(dhat==1)
+    {
+        dl[0]=min(1.,max(l[0],0.));
+        dl[1]=1.-dl[0];
+        R2 Pj = dl[0]*Q[0]+dl[1]*Q[1];
+        d2 = R2(Pj,P).norme2();
+    }
+    else if(dhat==2)
+    {
+        int i=-1;
+        if(l[0]<0) i=0;
+        else if(l[1]<0) i=1;
+        else if(l[2]<0) i=2;
+        if( i>=0)
+        {   // projection on the edge i
+            int i1= (i+1)%3,i2=(i+2)%3;
+            R2 AB(Q[i1],Q[i2]), AP(Q[i1],P);
+            dl[i2] = (AP,AB)/(AB,AB);
+            dl[i2]=min(1.,max(dl[i2],0.));
+            dl[i1] = 1- dl[i2];
+            dl[i]=0;
+        }
+        else
+        {
+            dl[0]=l[0];
+            dl[1]=l[1];
+            dl[2]=l[2];
+        }
+        R2 Pj = dl[0]*Q[0]+dl[1]*Q[1]+dl[2]*Q[2];
+        d2 = R2(Pj,P).norme2();
+    }
+    else assert(0);
+    return d2;
 }
 inline double dist2(int dhat,const Fem2D::R1 *Q,Fem2D::R1 &P,double *l,double *dl)
 {

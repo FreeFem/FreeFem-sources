@@ -18,7 +18,6 @@
 //FFCS visualization stream redirection
 #include "ffapi.hpp"
 
-using  Fem2D::Mesh;
 using  Fem2D::Mesh3;
 namespace Fem2D {
     
@@ -101,15 +100,6 @@ public:
 	return *this;
     }
 
-
-  PlotStream & operator << (const Mesh& Th) {
-      /*
-    Serialize s=Th.serialize();
-    long  n=s.size();
-    write( n );
-    write(s,s.size());*/
-    GSave2(TheStream , Th) ; 
-    return *this;}
 
   PlotStream & operator << (const Fem2D::Mesh2& Th) { Th.GSave(TheStream); return *this;}
   PlotStream & operator << (const Fem2D::Mesh3& Th) { Th.GSave(TheStream); return *this;}
@@ -194,15 +184,6 @@ public:
     // cout << " fread string " << s <<endl;
   }
   
-  PlotStream & operator >> ( Mesh *& Th)
-  {
-    long n;
-    read(n);
-    Serialize s(n,Mesh::magicmesh);
-    read(s,n );
-    Th= new Mesh(s);
-    return *this;
-  }
  
  
   template<class T>  

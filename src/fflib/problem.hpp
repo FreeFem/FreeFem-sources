@@ -54,22 +54,6 @@ namespace  Fem2D {
 
 template<class K> class SolveGCDiag;
 class Plot;
-class v_fes; // [[file:lgfem.hpp::v_fes]]
-
-// real [[file:lgfem.hpp::FEbase]] using [[file:lgfem.hpp::v_fes]]
-typedef FEbase<double,v_fes> * pferbase ;		// <<pferbase>>
-typedef FEbaseArray<double,v_fes> * pferbasearray ;	// <<pferbasearray>>
-typedef pair<pferbase,int> pfer ;			// <<pfer>>
-typedef pair<pferbasearray,int> pferarray ;		// <<pferarray>>
-
-// complex [[file:lgfem.hpp::FEbase]] using [[file:lgfem.hpp::v_fes]]
-typedef FEbase<Complex,v_fes> * pfecbase ;		// <<pfecbase>>
-typedef FEbaseArray<Complex,v_fes> * pfecbasearray ;	// <<pfecbasearray>>
-typedef pair<pfecbase,int> pfec ;			// <<pfec>>
-typedef pair<pfecbasearray,int> pfecarray ;		// <<pfecarray>>
-
-
-//typedef pair<pmesh *,int> pmesharray ;
 
 typedef   LinearComb<MGauche,C_F0> Finconnue;
 typedef   LinearComb<MDroit,C_F0> Ftest;
@@ -101,7 +85,6 @@ typedef  const Finconnue  finconnue;
 typedef  const Ftest ftest;
 typedef  const Foperator foperator;
 
-Expression IsFebaseArray(Expression f);
 
 void SetArgsFormLinear(const ListOfId *lid,int ordre);
 /*
@@ -337,8 +320,8 @@ public:
     mapt[0]=mapt[1]=mapt[2]=nullptr; // no map of intergration points for test function
     mapu[0]=mapu[1]=mapu[2]=nullptr; // no map of intergration points for unknows function
     args.SetNameParam(n_name_param,name_param,nargs);
-    if(d==2) // 2d
-      Th=CastTo<pmesh>(args[0]);
+    if(d==2) { // 2D mesh
+      Th=CastTo<pmesh2>(args[0]);}
     else if(d==3 && dHat==3){
         Th=CastTo<pmesh3>(args[0]);}
     else if(d==3 && dHat==2){
@@ -376,7 +359,7 @@ public:
       }
     // cout << " CDomainOfIntegration " << this << endl;
   }
-  static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh>(), true);} // all type
+  static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
   AnyType operator()(Stack ) const  { return SetAny<const CDomainOfIntegration *>(this);}
   operator aType () const { return atype<const CDomainOfIntegration *>();}
 
@@ -392,24 +375,6 @@ public:
   bool withmap() const {return mapu[0] || mapt[0]; }
 };
 
-
-class CDomainOfIntegrationBorder: public CDomainOfIntegration {
-public:
-  CDomainOfIntegrationBorder( const basicAC_F0 & args) :CDomainOfIntegration(args,int1d) {}
-  static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,int1d);}
-};
-
-class CDomainOfIntegrationAllEdges: public CDomainOfIntegration {
-public:
-  CDomainOfIntegrationAllEdges( const basicAC_F0 & args) :CDomainOfIntegration(args,intalledges) {}
-  static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intalledges);}
-};
-
-class CDomainOfIntegrationVFEdges: public CDomainOfIntegration {
-public:
-  CDomainOfIntegrationVFEdges( const basicAC_F0 & args) :CDomainOfIntegration(args,intallVFedges) {}
-  static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intallVFedges);}
-};
 
 // 3D Volume
 class CDomainOfIntegration3d: public CDomainOfIntegration {
@@ -438,6 +403,36 @@ public:
     CDomainOfIntegrationAll0d( const basicAC_F0 & args) :CDomainOfIntegration(args,intall0d,3) {}
   static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intall0d,3,1);}
   static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmeshL>(), true);} // all type
+};
+
+// 2D mesh: int2d(Th), int1d(Th), intalledges(Th)
+class CDomainOfIntegration2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegration2d( const basicAC_F0 & args) :CDomainOfIntegration(args,int2d,2) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,int2d,2);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
+};
+
+class CDomainOfIntegrationBorder2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegrationBorder2d( const basicAC_F0 & args) :CDomainOfIntegration(args,int1d,2) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,int1d,2);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
+};
+
+class CDomainOfIntegrationAllEdges2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegrationAllEdges2d( const basicAC_F0 & args) :CDomainOfIntegration(args,intalledges,2) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intalledges,2);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
+};
+
+// intallVFedges(Th): the assembly functions refuse it ("a faire")
+class CDomainOfIntegrationVFEdges2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegrationVFEdges2d( const basicAC_F0 & args) :CDomainOfIntegration(args,intallVFedges,2) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intallVFedges,2);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
 };
 
 // 3D surface
@@ -578,29 +573,28 @@ public:
   Problem(const C_args * ca,const ListOfId &l,size_t & top) ;
   static ArrayOfaType  typeargs() { return ArrayOfaType(true);}// all type
 
-  Data<FESpace> * dataptr (Stack stack) const   {return   (Data<FESpace> *) (void *) (((char *) stack)+offset);}
   Data<FESpace3> * dataptr3 (Stack stack) const {return   (Data<FESpace3> *) (void *) (((char *) stack)+offset);}
   Data<FESpaceS> * dataptrS (Stack stack) const {return   (Data<FESpaceS> *) (void *) (((char *) stack)+offset);}
   Data<FESpaceL> * dataptrL (Stack stack) const {return   (Data<FESpaceL> *) (void *) (((char *) stack)+offset);}
+  Data<FESpace2> * dataptr2d (Stack stack) const {return   (Data<FESpace2> *) (void *) (((char *) stack)+offset);}
 
   DataComposite *dataptrCompo(Stack stack) const {return  (DataComposite *) (void *) (((char *) stack)+offset);}
     
   void init(Stack stack) const  {
-      if(dim==2)
-      dataptr(stack)->init();
-      else if(dim==3)
+      if(dim==3)
       dataptr3(stack)->init();
       else if(dim==4)
       dataptrS(stack)->init();
       else if(dim==5)
       dataptrL(stack)->init();
+      else if(dim==2) dataptr2d(stack)->init();
       else if(dim==6) dataptrCompo(stack)->init(); // allocation pour que les offset soit correct
   }
   void destroy(Stack stack)  const  {
-      if(dim==2) dataptr(stack)->destroy();
-      else if(dim==3) dataptr3(stack)->destroy();
+      if(dim==3) dataptr3(stack)->destroy();
       else if(dim==4) dataptrS(stack)->destroy();
       else if(dim==5) dataptrL(stack)->destroy();
+      else if(dim==2) dataptr2d(stack)->destroy();
       else if(dim==6) dataptrCompo(stack)->destroy(); // allocation pour que les offset soit correct
   }
 
@@ -1282,26 +1276,6 @@ template<class K> class Matrice_Creuse_inv_trans  { public:// add aug 2018 FH.
 
 namespace Fem2D {
 
-  inline void F_Pi_h(R* v, const R2 & P,const baseFElement & K,int,const R2 & Phat,void * arg)
-  {
-    TabFuncArg &tabe(*(TabFuncArg*)arg);
-    //MeshPoint & mp = *MeshPointStack(tabe.s);
-    MeshPointStack(tabe.s)->set(P,Phat,K);
-    tabe.eval(v);
-    // if (Norme2_2(P-mp.P) > 1e-10)
-    //  cout << " bug?? F_Pi_h " << endl;
-
-  }
-
-  inline void FoX_1_Pi_h(R* v, const R2 & P,const baseFElement & K,int,const R2 & Phat,void * arg)
-  {
-    TabFuncArg &tabe(*(TabFuncArg*)arg);
-    MeshPointStack(tabe.s)->set(P,Phat,K);
-    R2 X=tabe.eval_X();
-    MeshPointStack(tabe.s)->set(X.x,X.y);
-    tabe.eval_2(v);
-  }
-
 //general templates for 2d and 3d volume // for Surf version ...
 template<class R,typename MC,class MMesh,class FESpace1,class FESpace2>  bool AssembleVarForm(Stack stack,const MMesh & Th,
                                                                    const FESpace1 & Uh,const FESpace2 & Vh,bool sym,
@@ -1311,18 +1285,6 @@ template<class R,class MMesh,class FESpace1,class FESpace2>   void AssembleBC(St
                                                   const FESpace1 & Uh,const FESpace2 & Vh,bool sym,
                                                   MatriceCreuse<R>  * A,KN_<R> * B,KN_<R> * X,
                                                   const list<C_F0> &largs , double tgv , int * mpirankandsize = nullptr);
-
-// 2d case
-template<class R>   void AssembleLinearForm(Stack stack,const Mesh & Th,const FESpace & Vh,KN_<R> * B,const  FormLinear * const l, int * mpirankandsize = nullptr);
-template<class R>   void  Element_rhs(const FElement & Kv,int ie,int label,const LOperaD &Op,double * p,void * stack,KN_<R> & B,bool all,int optim);
-template<class R>   void  Element_rhs(const FElement & Kv,const LOperaD &Op,double * p,void * stack,KN_<R> & B,int optim);
-template<class R>   void  Element_Op(MatriceElementairePleine<R,FESpace> & mat,const FElement & Ku,const FElement & Kv,double * p,
-                                     int ie,int label, void *stack,R2 *B);
-template<class R>   void  Element_Op(MatriceElementaireSymetrique<R,FESpace> & mat,const FElement & Ku,double * p,int ie,int label,
-                                     void * stack,R2 *B);
-template<class R>   void AssembleBC(Stack stack,const Mesh & Th3,const FESpace & Uh3,const FESpace & Vh3,bool sym,
-                                    MatriceCreuse<R>  * A,KN_<R> * B,KN_<R> * X, const  BC_set * bc , double tgv, int * mpirankandsize = nullptr);
-
 
 // 3d volume case
 template<class R>   void AssembleLinearForm(Stack stack,const Mesh3 & Th,const FESpace3 & Vh,KN_<R> * B,const  FormLinear * const l, int * mpirankandsize = nullptr);
@@ -1341,6 +1303,14 @@ template<class R>   void  Element_Op(MatriceElementairePleine<R,FESpaceS> & mat,
                                      int ie,int label, void *stack,R3 *B);
 template<class R>   void  Element_Op(MatriceElementaireSymetrique<R,FESpaceS> & mat,const FElementS & Ku,double * p,int ie,int label,
                                     void * stack,R3 *B);
+// 2D mesh
+template<class R>   void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> * B,const  FormLinear * const l, int * mpirankandsize = nullptr);
+template<class R>   void  Element_rhs(const FElement2 & Kv,int ie,int label,const LOperaD &Op,double * p,void * stack,KN_<R> & B,bool all,int optim);
+template<class R>   void  Element_rhs(const FElement2 & Kv,const LOperaD &Op,double * p,void * stack,KN_<R> & B,int optim);
+template<class R>   void  Element_Op(MatriceElementairePleine<R,FESpace2> & mat,const FElement2 & Ku,const FElement2 & Kv,double * p,
+                                     int ie,int label, void *stack,R2 *B);
+template<class R>   void  Element_Op(MatriceElementaireSymetrique<R,FESpace2> & mat,const FElement2 & Ku,double * p,int ie,int label,
+                                    void * stack,R2 *B);
 
 // 3d curve case
 template<class R>   void AssembleLinearForm(Stack stack,const MeshL & Th,const FESpaceL & Vh,KN_<R> * B,const  FormLinear * const l, int * mpirankandsize = nullptr);
@@ -1537,15 +1507,7 @@ AnyType OpArraytoLinearFormVG<R>::Op::operator()(Stack stack)  const
         KN<R> xxblock2(M_block);
         xxblock2=R();   // initiallise the block to zero ??? (get previous value of xxblock2).
 
-        if( (*pCompoVh)->typeFE[j] == 2 ){
-          // 2d Mesh 
-          FESpace * pVh = (FESpace*) (*pCompoVh)->vect[j]->getpVh();
-          FESpace & Vh = *pVh;
-
-          if (  pVh && AssembleVarForm<R,MatriceCreuse<R>,Mesh,FESpace,FESpace>(stack,Vh.Th,Vh,Vh,false,0,&xxblock2,b_largs) )
-            AssembleBC<R,Mesh,FESpace,FESpace>(stack,Vh.Th,Vh,Vh,false,0,&xxblock2,0,b_largs,tgv);
-
-        }else if( (*pCompoVh)->typeFE[j] == 3 ){
+        if( (*pCompoVh)->typeFE[j] == 3 ){
           // 3d Mesh
           FESpace3 * pVh = (FESpace3*) (*pCompoVh)->vect[j]->getpVh();
           FESpace3 & Vh = *pVh;

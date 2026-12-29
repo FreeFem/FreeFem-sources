@@ -9,7 +9,6 @@ template<class I,class R> class LinearComb;
 class MGauche ;
 class MDroit;
 class C_F0 ;
-using FESpace=EF23::FESpace;
 
 
 template <class R> 
@@ -181,7 +180,7 @@ public:
     return *this;}
 };
 
-template <class R,class FES=FESpace> 
+template <class R,class FES> 
 class MatriceElementairePleine:public MatriceElementaireFES<R,FES> {
 
   /* --- stockage --
@@ -247,7 +246,7 @@ public:
 
 }; 
 
-template <class R,class FES=FESpace> 
+template <class R,class FES> 
 class MatriceElementaireSymetrique:public MatriceElementaireFES<R,FES> {
 
 
@@ -261,7 +260,6 @@ class MatriceElementaireSymetrique:public MatriceElementaireFES<R,FES> {
   //
 
 public:
-    typedef void * FMortar ;
   typedef FES FESpace;
   typedef typename  FESpace::Mesh Mesh;
   typedef typename  FESpace::QFElement QFElement;
@@ -271,7 +269,6 @@ public:
   R & operator()(int i,int j) 
   {return j < i ? this->a[(i*(i+1))/2 + j] : this->a[(j*(j+1))/2 + i] ;}
   void (* element)(MatriceElementaireSymetrique &,const FElement &, double*,int ie,int label,void *,Rd *) ;
-  void (* mortar)(MatriceElementaireSymetrique &,const FMortar &,void *) ;
   void call(int k,int ie,int label,void * stack,void *B);
   MatriceElementaireSymetrique(const FESpace & VVh,
                                const QFElement & fit=*QFElement::Default,
@@ -281,7 +278,7 @@ public:
 	   int(VVh.MaximalNbOfDF()*(VVh.MaximalNbOfDF()+1)/2),
 	   new int[VVh.MaximalNbOfDF()],this->Symmetric,
        fit,fie,optim),
-       element(0),mortar(0) {}
+       element(0) {}
   MatriceElementaireSymetrique & operator()(int k,int ie,int label,void * stack=nullptr,Rd *B=nullptr)
   {this->call(k,ie,label,stack,B);return *this;}
 };

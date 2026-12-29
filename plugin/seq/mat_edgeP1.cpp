@@ -29,7 +29,7 @@
 
 #include "ff++.hpp"
 
-template< class Mesh >
+template< class MMesh >
 class MatrixEdgeP1 : public E_F0 {
  public:
   typedef Matrice_Creuse< R > *Result;
@@ -37,13 +37,13 @@ class MatrixEdgeP1 : public E_F0 {
   MatrixEdgeP1(const basicAC_F0 &args) {
     args.SetNameParam( );
     emat = args[0];
-    expTh = to< const Mesh * >(args[1]);
+    expTh = to< const MMesh * >(args[1]);
   }
 
   MatrixEdgeP1( ) {}
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< Matrice_Creuse< R > * >( ), atype< const Mesh * >( ));
+    return ArrayOfaType(atype< Matrice_Creuse< R > * >( ), atype< const MMesh * >( ));
   }
 
   static E_F0 *f(const basicAC_F0 &args) { return new MatrixEdgeP1(args); }
@@ -52,24 +52,20 @@ class MatrixEdgeP1 : public E_F0 {
 };
 
 // petit Pb de compatibitile
-template< class Mesh >
-int fnvedge(const Mesh *th, int i, int j) {
+template< class MMesh >
+int fnvedge(const MMesh *th, int i, int j) {
   ffassert(0);
   return 0;
-}
-template<>
-int fnvedge< Mesh >(const Mesh *th, int i, int j) {
-  return (i + 1 + j) % 3;
 }
 template<>
 int fnvedge< Mesh3 >(const Mesh3 *th, int i, int j) {
   return Mesh3::Element::nvedge[i][j];
 }
-template< class Mesh >
-AnyType MatrixEdgeP1< Mesh >::operator( )(Stack stack) const {
+template< class MMesh >
+AnyType MatrixEdgeP1< MMesh >::operator( )(Stack stack) const {
 
-  typedef typename Mesh::Element Element;
-  typedef typename Mesh::RdHat RdHat;
+  typedef typename MMesh::Element Element;
+  typedef typename MMesh::RdHat RdHat;
   static const int nvedgeTet[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
   static const int nvedgeTria[3][2] = {{1, 2}, {2, 0}, {0, 1}};
   static const int nvedgeSeg[1][2] = {{0, 1}};
@@ -81,10 +77,9 @@ AnyType MatrixEdgeP1< Mesh >::operator( )(Stack stack) const {
   Matrice_Creuse< R > *sparce_mat = GetAny< Matrice_Creuse< R > * >((*emat)(stack));
   MatriceMorse< R > *amorse = 0;
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  typedef const Mesh *pmesh;
-  const Mesh *pTh = GetAny< pmesh >((*expTh)(stack));
+  const MMesh *pTh = GetAny< const MMesh * >((*expTh)(stack));
   ffassert(pTh);
-  const Mesh &Th(*pTh);
+  const MMesh &Th(*pTh);
   {
 
     // const edge ...
@@ -127,7 +122,7 @@ AnyType MatrixEdgeP1< Mesh >::operator( )(Stack stack) const {
 
 static void Load_Init( ) {
   if (verbosity > 4) cout << " load: init Mat Edge 1 " << endl;
-  Global.Add("MatrixEdgeP1", "(", new OneOperatorCode< MatrixEdgeP1< Mesh > >( ));
+  Global.Add("MatrixEdgeP1", "(", new OneOperatorCode< MatrixEdgeP1< Mesh2 > >( ));
   Global.Add("MatrixEdgeP1", "(", new OneOperatorCode< MatrixEdgeP1< Mesh3 > >( ));
 }
 

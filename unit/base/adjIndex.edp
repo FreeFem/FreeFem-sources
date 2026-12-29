@@ -1,0 +1,14 @@
+// K.adj(e): e is the edge in the adjacent triangle in 2D, and is not changed in 3D
+load "msh3"
+include "test.idp"
+
+cout << functionDEFINITION << "adj" << endl;
+
+mesh Th = square(2, 2);
+int e = 0;
+Th[0].adj(e);
+test(e == 1);
+mesh3 Th3 = cube(2, 2, 2);
+int f = 0;
+Th3[0].adj(f);
+test(f == 0);
