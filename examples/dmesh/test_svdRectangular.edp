@@ -1,0 +1,83 @@
+// NBPROC 4
+// PARAM -ns
+// SVDSolve sur une Mat rectangulaire distribuee : lignes Vdh (vecteurs gauches), colonnes Udh (vecteurs droits).
+// Les tableaux lvectors= / rvectors= remplis par un appel servent de vecteurs initiaux a l'appel suivant :
+// chacun doit etre lu avec la taille et la numerotation de son propre espace.
+//   V1 B * v == s * u et B' * u == s * v, 1er appel et rappels avec les memes tableaux
+//      (Mat haute, large, carree ; overlap 0, 1 ; quatre methodes)
+//   V2 memes valeurs singulieres a chaque appel
+//   V3 tableau perime apres un distribute : refuse
+load "msh3"
+load "PETSc"
+load "SLEPc"
+
+int nFail = 0;
+func int CHECK(string name, real e, real tol) {
+  real l = e, g;
+  mpiAllReduce(l, g, mpiCommWorld, mpiMAX);
+  bool ok = g <= tol;
+  if (!ok) nFail++;
+  if (mpirank == 0) cout << "  " << name << " " << g << (ok ? "  PASS" : "  FAIL") << endl;
+  return 0;
+}
+
+string[int] types = ["trlanczos", "cross", "cyclic", "lanczos"];
+
+// Vdh : lignes de B, Udh : colonnes (pas de commentaire dans le corps : il terminerait la macro)
+macro V(Vdh, Udh, B, name) {
+  for (int t = 0; t < types.n; t++) {
+    string par = "-svd_type " + types[t] + " -svd_nsv 3 -svd_ncv 24 -svd_tol 1e-9 -svd_max_it 2000";
+    Vdh[int] L(3);
+    Udh[int] R(3);
+    real[int] s(3), s0(3);
+    for (int k = 0; k < 3; k++) {
+      int nc = SVDSolve(B, lvectors = L, rvectors = R, values = s, sparams = par);
+      CHECK("V1 " + name + " " + types[t] + ", appel " + k + " : valeurs manquantes", max(0, 3 - nc), 0);
+      if (nc >= 3) {
+        real e = 0, d = 0;
+        for (int i = 0; i < 3; i++) {
+          real[int] y = B*R[i][], z = B'*L[i][];
+          for (int j = 0; j < y.n; j++) y[j] -= s[i]*L[i][][j];
+          for (int j = 0; j < z.n; j++) z[j] -= s[i]*R[i][][j];
+          e = max(e, y.linfty, z.linfty);
+          if (k == 0) s0[i] = s[i];
+          d = max(d, abs(s[i] - s0[i])/s0[0]);
+        }
+        CHECK("V1 " + name + " " + types[t] + ", appel " + k + " : residu", e, 1e-7);
+        CHECK("V2 " + name + " " + types[t] + ", appel " + k + " : ecart ", d, 1e-7);
+      }
+    }
+  }
+}//
+
+for (int ov = 0; ov < 2; ov++) {
+  Dmesh3 Th = distribute(cube(4, 5, 3), overlap = ov);
+  fespace Vh(Th, P2);
+  fespace Qh(Th, P1);
+  varf vb(u, v) = int3d(Th)(u*v + dx(u)*v);
+  Mat Bh = vb(Qh, Vh), Bl = vb(Vh, Qh), Bc = vb(Vh, Vh);
+  V(Vh, Qh, Bh, "haute  ov " + ov)
+  V(Qh, Vh, Bl, "large  ov " + ov)
+  V(Vh, Vh, Bc, "carree ov " + ov)
+}
+
+// V3
+{
+  Dmesh3 Th = distribute(cube(4, 4, 4), overlap = 1);
+  fespace Vh(Th, P2);
+  fespace Qh(Th, P1);
+  varf vb(u, v) = int3d(Th)(u*v);
+  Mat B = vb(Qh, Vh);
+  Vh[int] L(3);
+  Qh[int] R(3);
+  real[int] s(3);
+  SVDSolve(B, lvectors = L, rvectors = R, values = s, sparams = "-svd_type trlanczos -svd_nsv 3");
+  Th = distribute(cube(6, 5, 4), overlap = 1);
+  B = vb(Qh, Vh);
+  int ref = 0;
+  try { SVDSolve(B, lvectors = L, values = s); } catch (...) { ref++; }
+  try { SVDSolve(B, rvectors = R, values = s); } catch (...) { ref++; }
+  CHECK("V3 tableau perime refuse", 2 - ref, 0);
+}
+if (mpirank == 0) cout << "test_svdRectangular : " << (nFail > 0 ? "FAIL" : "OK") << endl;
+assert(nFail == 0);
