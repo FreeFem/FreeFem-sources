@@ -1,5 +1,5 @@
 // NBPROC 4
-// PARAM -wg -ns -ffddm_overlap 1
+// PARAM -ns -ffddm_overlap 1
 
 // Test for distributed integration (int3d/int2d/int1d(DTh)(expr) as a bare
 // scalar expression, auto-weighted by the partition of unity and

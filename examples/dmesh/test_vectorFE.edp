@@ -1,5 +1,5 @@
 // NBPROC 4
-// PARAM -wg -ns
+// PARAM -ns
 
 // Test : support des espaces vectoriels FE composes heterogenes (type [P2,P2,P1])
 // pour les fespaces distribuees construites via distribute().

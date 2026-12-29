@@ -1,5 +1,5 @@
 // NBPROC 4
-// PARAM -wg -ns
+// PARAM -ns
 
 // =====================================================================
 //  Test multi-configurations de distribute(..., partmethod=...)

@@ -1,5 +1,5 @@
 // NBPROC 4
-// PARAM -wg -ns -ffddm_overlap 1
+// PARAM -ns -ffddm_overlap 1
 // Test de distribute(..., partition = part) : partition fournie par l'utilisateur
 load "Element_P3"
 macro Pk()P3//EOM
