@@ -782,7 +782,7 @@ template<class Mesh>
 class DMatrixInterpolation : public E_F0info {
  public:
   Expression dst, src;                       // v_dfes<Mesh>** : lignes, colonnes
-  static const int n_name_param = 5;         // memes noms que lgmat.cpp:496-501
+  static const int n_name_param = 5;
   static basicAC_F0::name_and_type name_param[];
   Expression nargs[n_name_param];
   DMatrixInterpolation(const basicAC_F0& args, Expression d, Expression s) : dst(d), src(s) {

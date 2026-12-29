@@ -2024,9 +2024,6 @@ else
   AC_SUBST(SCOTCH_CORE_CPPFLAGS, "")
 fi
 
-
-
-
 AC_SUBST(UMFPACKLIBS,$ff_umfpack_libs)
 
 # If times() and sysconf() are not here, UMFPACK should know
@@ -2545,7 +2542,6 @@ test "$ff_mshmet_ok" = yes -o -n "$TOOL_COMPILE_mshmet" && ff_mshmet_=yes || ff_
 test "$ff_mumps_ok" = yes -o -n "$TOOL_COMPILE_mumps" && ff_mumps_=yes || ff_mumps_=no
 test "$ff_mumps_seq_ok" = yes -o -n "$TOOL_COMPILE_mumps_seq" && ff_mumps_seq_=yes || ff_mumps_seq_=no
 test "$ff_parmetis_ok" = yes -o -n "$TOOL_COMPILE_parmetis" && ff_parmetis_=yes || ff_parmetis_=no
-test "$ff_scotch_ok" = yes -o -n "$TOOL_COMPILE_scotch" && ff_scotch_=yes || ff_scotch_=no
 test "$ff_scotch_ok" = yes -o -n "$TOOL_COMPILE_scotch" && ff_scotch_=yes || ff_scotch_=no
 test "$ff_scotch_ok" = yes -a "$ff_scotch_h_ok" = yes && ff_scotch_core_=yes || ff_scotch_core_=no
 test "$ff_tetgen_ok" = yes -o -n "$TOOL_COMPILE_tetgen" && ff_tetgen_=yes || ff_tetgen_=no

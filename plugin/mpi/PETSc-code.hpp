@@ -662,7 +662,7 @@ namespace PETSc {
     }
   }
 
-  // near null space a partir d'un tableau de fonctions EF (corps repris de set(), lignes 3203-3238)
+  // near null space a partir d'un tableau de fonctions EF (corps repris de set())
   template<class Type>
   void setNearNullSpaceFE(Type* ptA, FEbaseArrayKn< upscaled_type<PetscScalar> >* ptNS) {
     const int dim = ptNS ? ptNS->N : 0;
@@ -2600,66 +2600,7 @@ namespace PETSc {
               dA.HPDDM_ja[i] -= cbegin;
         }
       }
-      else {/*
-        ptA->_A = new HpddmType;
-        if ((ptR || c == 2 || c == 3) && (mA || (c != 0 && c != 2))) {
-          HPDDM::MatrixCSR< PetscScalar >* dA;
-          if (mA)
-            dA = new_HPDDM_MatrixCSR< PetscScalar >(mA);
-          else
-            dA = new HPDDM::MatrixCSR< PetscScalar >(dof, dof, 0, nullptr, nullptr, nullptr, false);
-          Matrice_Creuse< double >* pList =
-            nargs[4] ? GetAny< Matrice_Creuse< double >* >((*nargs[4])(stack)) : nullptr;
-          HPDDM::MatrixCSR< void >* dL = nullptr;
-          int level = nargs[5] ? std::abs(GetAny< long >((*nargs[5])(stack))) : 0;
-          KN_< KN< long > > sub((c == 0 || c == 1) && ptR->n > 0 && ptR->operator[](0).n > 0
-                                  ? (*ptR)(FromTo(1 + level * ptR->operator[](0).n,
-                                                  1 + (level + 1) * ptR->operator[](0).n - 1))
-                                  : KN< KN< long > >( ));
-          if (std::is_same< HpddmType, HpSchwarz< PetscScalar > >::value && pList &&
-              (mA || (c != 0 && c != 2))) {
-            int n = 0;
-            ptA->_exchange = new HPDDM::template Subdomain< PetscScalar >*[2]( );
-            ptA->_exchange[0] = new HPDDM::template Subdomain< PetscScalar >( );
-            ptA->_exchange[0]->initialize(
-              dA, STL< long >((c == 0 || c == 1) && ptR->n > 0 ? ptR->operator[](0) : KN< long >( )),
-              sub, comm);
-            ptA->_exchange[0]->setBuffer( );
-            if (pList->A) {
-              MatriceMorse< double >* mList = static_cast< MatriceMorse< double >* >(&*(pList->A));
-              mList->CSR( );
-              ffassert(mList->n == mList->nnz);
-              ffassert(mList->m == (mA ? mA->n : dof));
-              n = mList->n;
-              dL = new HPDDM::MatrixCSR< void >(n, mA ? mA->n : dof, n, mList->p, mList->j, false);
-              ptA->_D = new KN<PetscReal>(n);
-              for (int i = 0; i < n; ++i) ptA->_D->operator[](i) = ptD->operator[](mList->j[i]);
-            } else {
-              dL = new HPDDM::MatrixCSR< void >(0, mA ? mA->n : dof, 0, nullptr, nullptr, false);
-              empty = new KN< typename std::conditional< std::is_same< HpddmType, HpSchwarz< PetscScalar > >::value,
-                                       double, long >::type >(0);
-            }
-          }
-          ptA->_A->HPDDM::template Subdomain< PetscScalar >::initialize(
-            dA, STL< long >((c == 0 || c == 1) && ptR->n > 0 ? ptR->operator[](0) : KN< long >( )), sub,
-            comm, dL);
-          delete dL;
-          ptA->_num = new PetscInt[ptA->_A->getMatrix( )->HPDDM_n];
-          if (!C && (c == 2 || c == 3)) {
-              long long global;
-              ptA->_A->distributedNumbering(ptA->_num, ptA->_first, ptA->_last, global);
-          }
-          initPETScStructure<C>(ptA, bs,
-            nargs[3] && GetAny< bool >((*nargs[3])(stack)) ? PETSC_TRUE : PETSC_FALSE, empty ? empty : ptD);
-          delete empty;
-          if (!std::is_same< HpddmType, HpSchwarz< PetscScalar > >::value) {
-            mA->p = ptA->_A->getMatrix( )->HPDDM_ia;
-          }
-          if (nargs[2] && GetAny< bool >((*nargs[2])(stack))) {
-            if (ptR) ptR->resize(0);
-            if (c == 0 || c == 2) GetAny< Matrice_Creuse< PetscScalar >* >((*K)(stack))->destroy( );
-          }
-        }*/
+      else {
         buildDistributedShell<C, HpddmType>(
         ptA, c, ptR, ptD, mA, dof, bs, comm,
         nargs[4] ? GetAny< Matrice_Creuse< double >* >((*nargs[4])(stack)) : nullptr,       

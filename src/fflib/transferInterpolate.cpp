@@ -748,8 +748,8 @@ static void collectFragments(const DistributedMesh<Mesh1>& Dsrc,
         for (size_t r = 0; r < allSrc.size(); ++r) if (!allSrc[r].empty)
             for (int d = 0; d < 3; ++d) { lo[d] = std::min(lo[d], allSrc[r].pmin[d]); hi[d] = std::max(hi[d], allSrc[r].pmax[d]); }
         double L2 = 0.0; for (int d = 0; d < 3; ++d) if (hi[d] > lo[d]) L2 += (hi[d]-lo[d])*(hi[d]-lo[d]);
-        occEpsT = std::max(occOpt->epsT, 1e-10);                 // = FragLocator::build:238
-        occEpsN = std::max(occOpt->epsN, 1e-12*std::sqrt(L2));   // >= FragLocator::build:237
+        occEpsT = std::max(occOpt->epsT, 1e-10);
+        occEpsN = std::max(occOpt->epsN, 1e-12*std::sqrt(L2));
     }
     if (injOut) injOut->resize(sendToRanks.n);
     if (recvCounts) { recvCounts->resize(recvFromRanks.n); *recvCounts = 0L; }
@@ -904,7 +904,7 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
     std::vector< Stage > stage, sorted;
     std::vector<int> cnt, fillAt;
 
-    // parametres d'interpolation : cf. lgmat.cpp:891-896
+    // parametres d'interpolation
     int op = data[1];
     const int* iU2V = data + 4;
     op = (op == 3) ? op_dz : op;
@@ -1571,7 +1571,7 @@ int buildInterpolationMatrixD(const GFESpace<Mesh>& dstVh, const GFESpace<Mesh>&
   if (agreeOnStatus(bad, Ds.comm))
     distributedError(Ds.comm, "interpolate: the source numbering does not have the local size of the source FE space");
   TransferPlan<Mesh>* P = buildTransferPlan(Ds, srcVh, Dd, dstVh, &data, "interpolate");
-  try { M = assembleTransferMatrix(*P, srcNumbering, colGlobal); }          // l.1295
+  try { M = assembleTransferMatrix(*P, srcNumbering, colGlobal); }
   catch (...) { P->destroy(); throw; }
   const int path = P->path;
   P->destroy();
@@ -1735,11 +1735,11 @@ template<class Mesh>
 void registerTransferInterpolateOps() {
     registerTransferGlobals();
     typedef const DistributedMesh<Mesh>** DMP;
-    Global.Add("overlapRankPairs", "(",
+    Global.Add("dbgOverlapRankPairs", "(",
         new OneOperator4_<long, DMP, DMP, KN<long>*, KN<long>*>(overlapRankPairs<Mesh>));
-    Global.Add("transferFragmentCounts", "(",
+    Global.Add("dbgTransferFragmentCounts", "(",
         new OneOperator4_<long, DMP, DMP, KN<long>*, KN<long>*>(transferFragmentCounts<Mesh>));
-    Global.Add("transferP1", "(",
+    Global.Add("dbgTransferP1", "(",
         new OneOperator4_<long, DMP, KN<double>*, DMP, KN<double>*>(transferP1<Mesh>));
     Global.Add("interpolateD", "(",
         new OneOperator4_<long, v_dfes<Mesh>**, KN<double>*, v_dfes<Mesh>**, KN<double>*>(
@@ -1764,7 +1764,7 @@ void registerTransferInterpolateOps() {
     Global.Add("interpolateD", "(",
         new OneOperator3_<long, TPP, KN<Complex>*, KN<Complex>*>(interpolateDPlan<Mesh,Complex>));
 
-    Global.Add("probeRawTransfer", "(",
+    Global.Add("dbgProbeRawTransfer", "(",
         new OneOperator3_<long, TPP, KN<long>*, KN<long>*>(probeRawTransfer<Mesh>));
 
     Global.Add("transferCoverage", "(",

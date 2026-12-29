@@ -3,7 +3,7 @@
 
 // ---------------------------------------------------------------------
 //  Jalon 1 : appariement de rangs entre deux maillages distribues
-//            independants (overlapRankPairs / computeOverlapRankPairs).
+//            independants (dbgOverlapRankPairs / computeOverlapRankPairs).
 //
 //  Th1 = [0,1]^3 et Th2 = [0.5,1.5]^3 se recouvrent sur un huitieme de
 //  leur volume ; Th3 = [10,11]^3 est franchement disjoint.
@@ -52,7 +52,7 @@
 //       remplissage est affiche sans etre asserte -- il depend du
 //       partitionneur, pas du code teste.
 //
-//  JALON 2 -- echange des fragments. transferFragmentCounts(DA, DB, nE, nR)
+//  JALON 2 -- echange des fragments. dbgTransferFragmentCounts(DA, DB, nE, nR)
 //  remplit nE aligne sur sendToRanks et nR aligne sur recvFromRanks, chaque
 //  entree valant le nombre d'elements du fragment correspondant (0 si vide).
 //   F.  Conservation globale : la somme des elements emis sur tous les rangs
@@ -70,7 +70,7 @@
 //       en interblocage, pas en FAIL : lancer sous timeout.
 //         timeout 300 ff-mpirun -np 4 test_interpolationDMeshes.edp -ns
 //
-//  JALON 3 -- interpolation et accumulation. transferP1(DA, uA, DB, uB)
+//  JALON 3 -- interpolation et accumulation. dbgTransferP1(DA, uA, DB, uB)
 //  transfere un champ P1 du maillage distribue A vers B.
 //   J.  Couverture exacte. Th4 = [0.25,0.75]^3 est STRICTEMENT inclus dans
 //       Th1 = [0,1]^3, donc tous ses DDL sont couverts. Transferer u = 1
@@ -192,7 +192,7 @@ if (mpirank == 0)
 macro PAIRMATRIX(DA, DB, sAll, rAll)
 {
   int[int] sndP(0), rcvP(0);
-  overlapRankPairs(DA, DB, sndP, rcvP);
+  dbgOverlapRankPairs(DA, DB, sndP, rcvP);
   int[int] sLocP(n*n), rLocP(n*n);
   sLocP = 0;
   rLocP = 0;
@@ -278,7 +278,7 @@ else if (mpirank == 0)
 
 // --- C : cas disjoint ----------------------------------------------------
 int[int] snd3(0), rcv3(0);
-overlapRankPairs(DTh1, DTh3, snd3, rcv3);
+dbgOverlapRankPairs(DTh1, DTh3, snd3, rcv3);
 
 int loc3 = snd3.n + rcv3.n;
 int tot3 = 0;
@@ -291,7 +291,7 @@ assert(tot3 == 0);
 
 // --- D : auto-appariement ------------------------------------------------
 int[int] sndSelf(0), rcvSelf(0);
-overlapRankPairs(DTh1, DTh1, sndSelf, rcvSelf);
+dbgOverlapRankPairs(DTh1, DTh1, sndSelf, rcvSelf);
 
 int badSelf = 0;
 if (sndSelf.n != rcvSelf.n) badSelf = 1;
@@ -323,10 +323,10 @@ assert(gHasSelf == 1);
 // dans le macro PAIRMATRIX, dont la portee est locale : on les redemande ici
 // pour indexer nEnv / nRec, qui suivent exactement le meme ordre.
 int[int] snd(0), rcv(0);
-overlapRankPairs(DTh1, DTh2, snd, rcv);
+dbgOverlapRankPairs(DTh1, DTh2, snd, rcv);
 
 int[int] nEnv(0), nRec(0);
-transferFragmentCounts(DTh1, DTh2, nEnv, nRec);
+dbgTransferFragmentCounts(DTh1, DTh2, nEnv, nRec);
 
 // Contrat d'alignement, verifie AVANT toute lecture de valeur.
 assert(nEnv.n == snd.n);
@@ -406,8 +406,8 @@ assert(badPair == 0);
 //     maillage global, donc leur total vaut EXACTEMENT Th1.nt -- une egalite,
 //     la ou l'ancien test n'avait qu'un intervalle.
 int[int] sndS(0), rcvS(0), nEnvS(0), nRecS(0);
-overlapRankPairs(DTh1, DTh1, sndS, rcvS);
-transferFragmentCounts(DTh1, DTh1, nEnvS, nRecS);
+dbgOverlapRankPairs(DTh1, DTh1, sndS, rcvS);
+dbgTransferFragmentCounts(DTh1, DTh1, nEnvS, nRecS);
 
 int selfSent = -1, selfRecv = -1;
 for (int i = 0; i < sndS.n; i++) if (sndS[i] == mpirank) selfSent = nEnvS[i];
@@ -433,7 +433,7 @@ assert(gBadSelfFrag == 0);
 
 // --- I : cas disjoint, sans blocage ----------------------------------------
 int[int] nEnv3(0), nRec3(0);
-transferFragmentCounts(DTh1, DTh3, nEnv3, nRec3);
+dbgTransferFragmentCounts(DTh1, DTh3, nEnv3, nRec3);
 
 int loc3b = 0;
 for (int i = 0; i < nEnv3.n; i++) loc3b += nEnv3[i];
@@ -457,13 +457,13 @@ fespace V2(Loc2, P1);
 fespace V4(Loc4, P1);
 
 // La numerotation de V1 coincide avec celle du GFESpace(P1) construit dans
-// transferP1 : meme objet maillage (DTh1.local), meme EF, BuildDFNumbering
+// dbgTransferP1 : meme objet maillage (DTh1.local), meme EF, BuildDFNumbering
 // deterministe.
 V1 uOne = 1.0;
 
 // --- J : couverture exacte -------------------------------------------------
 V4 cover = 0;
-transferP1(DTh1, uOne[], DTh4, cover[]);
+dbgTransferP1(DTh1, uOne[], DTh4, cover[]);
 
 real errCov = 0;
 for (int i = 0; i < cover[].n; i++)
@@ -479,7 +479,7 @@ assert(gErrCov < 1e-10);
 // --- K : fonction affine ---------------------------------------------------
 V1 uAff = 1 + x + 2*y + 3*z;
 V4 got = 0;
-transferP1(DTh1, uAff[], DTh4, got[]);
+dbgTransferP1(DTh1, uAff[], DTh4, got[]);
 
 V4 want = 1 + x + 2*y + 3*z;
 real errAff = 0;
@@ -495,7 +495,7 @@ assert(gErrAff < 1e-10);
 
 // --- L : couverture partielle ----------------------------------------------
 V2 part = 0;
-transferP1(DTh1, uOne[], DTh2, part[]);
+dbgTransferP1(DTh1, uOne[], DTh2, part[]);
 
 V2 px = x, py = y, pz = z;
 real band = 2.0 * Loc1.hmax;
@@ -1282,7 +1282,7 @@ mesh3 L5 = DTh5.local, L6 = DTh6.local;
 //  "DDL global n0" rattacherait des coefficients a la mauvaise colonne,
 //  silencieusement. D'ou -1.
 //
-//  probeRawTransfer rend, pour l'ensemble des fragments recus :
+//  dbgProbeRawTransfer rend, pour l'ensemble des fragments recus :
 //    [0] nombre total de DDL de fragment
 //    [1] nombre de trous (valeur -1)
 //    [3] min des indices non-trous     [4] max des indices non-trous
@@ -1315,7 +1315,7 @@ mesh3 L5 = DTh5.local, L6 = DTh6.local;
   int ndofG = WxS.ndofglobal;
 
   int[int] rA(5), rB(5), rC(5);
-  int pathA = probeRawTransfer(Px, numSrc, rA);
+  int pathA = dbgProbeRawTransfer(Px, numSrc, rA);
 
   if (pathA != 0) {
     if (mpirank == 0)
@@ -1326,12 +1326,12 @@ mesh3 L5 = DTh5.local, L6 = DTh6.local;
     /* X2 : une constante, pour prouver la fidelite du gather/scatter */
     int[int] konst(numSrc.n);
     konst = 42;
-    probeRawTransfer(Px, konst, rB);
+    dbgProbeRawTransfer(Px, konst, rB);
 
     /* X3 : le rang emetteur */
     int[int] whoami(numSrc.n);
     whoami = mpirank;
-    probeRawTransfer(Px, whoami, rC);
+    dbgProbeRawTransfer(Px, whoami, rC);
 
     /* reductions : les comptes se somment, les extrema se reduisent */
     int totG = 0, holG = 0, holBG = 0, holCG = 0, totBG = 0, totCG = 0;
@@ -1669,7 +1669,7 @@ if (mpirank == 0)
 // =======================================================================
 //  transferCoverage(P, out) renseigne out = [nEmpty, nPartial, vmin, nRows]
 //  et renvoie le chemin. Les quatre valeurs sont LOCALES au rang -- comme
-//  probeRawTransfer, la reduction est a la charge du script.
+//  dbgProbeRawTransfer, la reduction est a la charge du script.
 //
 //  INVARIANT TESTE
 //  ---------------
