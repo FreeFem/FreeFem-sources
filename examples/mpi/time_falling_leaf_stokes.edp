@@ -1,0 +1,189 @@
+// NBPROC 4
+// PARAMS -ns
+
+// ---------------------------------------------------------------------
+//  Mesure des temps : feuille qui tombe (Stokes instationnaire 2D avec
+//  remaillage a chaque pas), sequentiel contre distribue.
+//
+//  Meme probleme que examples/mpi/falling-Leafstokes.edp, sans graphique,
+//  avec un nombre de pas fixe pour des mesures reproductibles. Chaque pas :
+//    1. coefficients nu, rho et integrales sur la feuille ;
+//    2. resolution du Stokes (assemblage + factorisation + resolution) ;
+//    3. mouvement rigide de la feuille ;
+//    4. nouveau maillage : buildmesh puis adaptmesh (sequentiels, sur tous
+//       les rangs), chronometres separement ;
+//    5. distribution du nouveau maillage (mode dist seulement) ;
+//    6. transfert de l'ancienne solution : [u1old, ...] = [u1old, ...].
+//
+//  Une execution = un mode, une finesse, un nombre de processus :
+//    ff-mpirun -np 1 time_falling_leaf_stokes.edp -v 0 -ns -mode seq  -m 40
+//    ff-mpirun -np 4 time_falling_leaf_stokes.edp -v 0 -ns -mode dist -m 40
+//
+//  Parametres :
+//    -mode    seq  : maillage 2D, solveur creux direct par defaut (np = 1)
+//             dist : meshS distribue, solver = LU (MUMPS par PETSc)
+//                                                         (defaut dist)
+//    -m       finesse du maillage pres de la feuille (1/h)  (defaut 20)
+//    -nsteps  nombre de pas de temps                         (defaut 40)
+//    -ov      recouvrement de distribute                     (defaut 1)
+//
+//  Rester a m <= 40 : au-dela, adaptmesh (bamg, sequentiel) plante par
+//  intermittence (SEGV dans bamg::Vertex::Smoothing), avec ou sans MPI.
+//
+//  Sortie (rang 0, separateur ';') :
+//    RES;mode;m;np;pas;ntInit;ntFin;tTotal;tSolve;tCoef;tMesh;tDist;
+//        tTransfer;tAdapt;xc;yc;omega
+//    temps en secondes, cumules sur les pas, maximum sur les rangs ;
+//    tMesh : buildmesh (+ movemesh23 et localisation de la feuille) ;
+//    tAdapt : adaptmesh seul ;
+//    ntInit/ntFin : triangles du maillage global au premier et au dernier
+//    pas ; xc, yc, omega (degres) : position finale de la feuille, pour
+//    verifier que les modes et les np calculent la meme chose (a ~1 %
+//    pres : le remaillage amplifie les ecarts d'arrondi).
+//
+//  L'etape 4 est sequentielle (repliquee sur chaque rang) : elle borne
+//  l'acceleration (loi d'Amdahl), d'ou le detail par phase et tAdapt a part.
+// ---------------------------------------------------------------------
+
+load "PETSc"
+include "getARGV.idp"
+
+verbosity = 0;
+
+string mode = getARGV("-mode", "dist");
+int m       = getARGV("-m", 20);
+int nsteps  = getARGV("-nsteps", 40);
+int ov      = getARGV("-ov", 1);
+assert(mode == "seq" || mode == "dist");
+if (mode == "seq") assert(mpisize == 1);
+
+real g = -9.81, nuf = 1./100., nus = 10000, rhof = 0.1, rhos = 10, dt = 0.025;
+real L = 6, XM = 2, r1 = 0.3, r2 = 0.05, xc = 0.5, yc = L - 0.3, omega = 30.*pi/180.;
+real Ladp = 0.5, dhhh = 0.1/Ladp, hmax = 1./4;
+int lrec = 1, lellipse = 2;
+
+border a1(t=0, XM){x=t;  y=0; label=lrec;}
+border a2(t=0, L) {x=XM; y=t; label=lrec;}
+border a3(t=XM, 0){x=t;  y=L; label=lrec;}
+border a4(t=L, 0) {x=0;  y=t; label=lrec;}
+border disk(t=0, 2*pi){
+  x = xc + r1*cos(t)*cos(omega) + r2*sin(t)*sin(omega);
+  y = yc - r1*cos(t)*sin(omega) + r2*sin(t)*cos(omega);
+  label = lellipse;
+}
+func Boundary = a1(m*XM) + a2(m*L) + a3(m*XM) + a4(m*L) + disk(8*(r1 + r2)*m);
+func hellipse = min(1./m + (max(abs(y - yc), Ladp) - Ladp)*dhhh, hmax);
+
+macro div(u1, u2) (dx(u1) + dy(u2)) // EOM
+macro D(u1, u2) [dx(u1), (dx(u2) + dy(u1))*0.5, (dx(u2) + dy(u1))*0.5, dy(u2)] // EOM
+
+/* Temps par phase : 0 solve, 1 coefficients, 2 buildmesh (+ movemesh23), 3 distribute,
+   4 transfert, 5 adaptmesh. */
+real[int] tph(6); tph = 0;
+real t0;
+macro TIC() mpiBarrier(mpiCommWorld); t0 = mpiWtime(); // EOM
+macro TOC(k) tph[k] += mpiWtime() - t0; // EOM
+
+int ntInit = 0, ntFin = 0, done = 0;
+real tLoop = 0;
+
+/* Formulation commune ; TH = maillage (2D ou distribue), SOLVER = parametres du solveur. */
+macro STOKES(TH)
+  int2d(TH)( rho*(u1*v1 + u2*v2)/dt
+           + 2.*nu*(D(u1, u2)'*D(v1, v2))
+           - p*q*1e-8 - p*div(v1, v2) - q*div(u1, u2) )
+  - int2d(TH)( rho*g*v2 + rho*u1old*v1/dt + rho*u2old*v2/dt )
+  + on(lrec, u1=0, u2=0) // EOM
+
+/* Coefficients et integrales sur la feuille (globales en distribue). */
+macro COEFS(TH)
+  aellipse = int2d(TH, regionellipse)(1.);
+  rellipse = int2d(TH, regionellipse)(sqr(y - yc) + sqr(x - xc));
+  phi = (regionellipse == region);
+  nu  = nus*phi + nuf*(1 - phi);
+  rho = rhos*phi + rhof*(1 - phi); // EOM
+
+/* Mouvement rigide de la feuille ; renvoie faux (stop) si elle touche le fond. */
+macro RIGID(TH)
+  real du1 = int2d(TH, regionellipse)(u1)/aellipse;
+  real du2 = int2d(TH, regionellipse)(u2)/aellipse;
+  real domega = int2d(TH, regionellipse)((u1 - du1)*(y - yc) - (u2 - du2)*(x - xc))/rellipse;
+  xc += dt*du1;  yc += dt*du2;  omega += dt*domega;
+  xc = min(xc, XM - 0.9*(abs(cos(omega))*r1 + abs(sin(omega)*r2)));
+  xc = max(xc, 0  + 0.9*(abs(cos(omega))*r1 + abs(sin(omega)*r2)));
+  bool bottom = (yc < abs(sin(omega))*r1 + abs(cos(omega)*r2)); // EOM
+
+if (mode == "seq") {
+  mesh Th = buildmesh(Boundary);
+  Th = adaptmesh(Th, hellipse, IsMetric=1);
+  ntInit = Th.nt;
+  int regionellipse = Th(xc, yc).region;
+  fespace Wh(Th, [P1b, P1b, P1]);
+  fespace Qh(Th, P0);
+  Qh nu, rho, phi;
+  Wh [u1, u2, p], [v1, v2, q], [u1old, u2old, pold] = [0, 0, 0];
+  real aellipse, rellipse;
+  problem NStokes([u1, u2, p], [v1, v2, q]) = STOKES(Th);
+
+  mpiBarrier(mpiCommWorld);
+  real tl = mpiWtime();
+  for (int it = 0; it < nsteps; ++it) {
+    TIC COEFS(Th) TOC(1)
+    TIC NStokes; TOC(0)
+    RIGID(Th)
+    done = it + 1;
+    if (bottom) break;
+    [u1old, u2old, pold] = [u1, u2, p];
+    TIC Th = buildmesh(Boundary); TOC(2)
+    TIC Th = adaptmesh(Th, hellipse, IsMetric=1); TOC(5)
+    TIC regionellipse = Th(xc, yc).region; TOC(2)
+    TIC [u1old, u2old, pold] = [u1old, u2old, pold]; TOC(4)
+    ntFin = Th.nt;
+  }
+  tLoop = mpiWtime() - tl;
+}
+else {
+  mesh Th2 = buildmesh(Boundary);
+  Th2 = adaptmesh(Th2, hellipse, IsMetric=1);
+  ntInit = Th2.nt;
+  meshS ThS = movemesh23(Th2, transfo=[x, y, 0]);
+  int regionellipse = ThS(xc, yc, 0).region;
+  DmeshS Th = distribute(ThS, overlap=ov, partmethod="metis");
+  fespace Wh(Th, [P1b, P1b, P1]);
+  fespace Qh(Th, P0);
+  Qh nu, rho, phi;
+  Wh [u1, u2, p], [v1, v2, q], [u1old, u2old, pold] = [0, 0, 0];
+  real aellipse, rellipse;
+  problem NStokes([u1, u2, p], [v1, v2, q], solver=LU) = STOKES(Th);
+
+  mpiBarrier(mpiCommWorld);
+  real tl = mpiWtime();
+  for (int it = 0; it < nsteps; ++it) {
+    TIC COEFS(Th) TOC(1)
+    TIC NStokes; TOC(0)
+    RIGID(Th)
+    done = it + 1;
+    if (bottom) break;
+    [u1old, u2old, pold] = [u1, u2, p];
+    TIC mesh Th3 = buildmesh(Boundary); TOC(2)
+    TIC Th3 = adaptmesh(Th3, hellipse, IsMetric=1); TOC(5)
+    TIC
+    meshS Th3S = movemesh23(Th3, transfo=[x, y, 0]);
+    regionellipse = Th3S(xc, yc, 0).region;
+    ntFin = Th3.nt;
+    TOC(2)
+    TIC Th = distribute(Th3S, overlap=ov, partmethod="metis"); TOC(3)
+    TIC [u1old, u2old, pold] = [u1old, u2old, pold]; TOC(4)
+  }
+  mpiBarrier(mpiCommWorld);
+  tLoop = mpiWtime() - tl;
+}
+
+real[int] tg(6);
+mpiAllReduce(tph, tg, mpiCommWorld, mpiMAX);
+real tLoopG;
+mpiAllReduce(tLoop, tLoopG, mpiCommWorld, mpiMAX);
+if (mpirank == 0)
+  cout << "RES;" << mode << ";" << m << ";" << mpisize << ";" << done << ";" << ntInit << ";" << ntFin << ";"
+       << tLoopG << ";" << tg[0] << ";" << tg[1] << ";" << tg[2] << ";" << tg[3] << ";" << tg[4] << ";"
+       << tg[5] << ";" << xc << ";" << yc << ";" << omega*180/pi << endl;

@@ -38,7 +38,11 @@
 // Th3_t->BuildjElementConteningVertex();
 // is now in the constructor of Mesh3 to be consistante.
 //
-
+#include "AFunction.hpp"
+#include "RNM.hpp"
+#include "error.hpp"
+#include "lg.tab.hpp"
+#include "throwassert.hpp"
 #ifndef WITH_NO_INIT    // cf [[WITH_NO_INIT]]
 #include "ff++.hpp"
 #endif
@@ -5617,8 +5621,6 @@ MeshS *truncmesh(const MeshS &Th, const long &kksplit, int *split, bool WithMort
     
     return Tht;
 }
-
-      
       
       
 AnyType Op_trunc_meshS::Op::operator( )(Stack stack) const {
@@ -9816,6 +9818,627 @@ class OrientNormal : public OneOperator {
   }
 };
 
+template <class Mesh>
+class DistributeMesh_Op : public E_F0mps {
+public:
+	Expression eTh;
+	static const int n_name_param = 15;
+	static basicAC_F0::name_and_type name_param[];
+	Expression nargs[n_name_param], xx, yy, zz;
+
+	KN_< long > arg(int i, int ii, Stack stack, KN_< long > a) const {
+		ffassert(!(nargs[i] && nargs[ii]));
+		i = nargs[i] ? i : ii;
+		return nargs[i] ? GetAny< KN_< long > >((*nargs[i])(stack)) : a;
+	}
+	double arg(int i, Stack stack, double a) const { return nargs[i] ? GetAny< double >((*nargs[i])(stack)) : a; }
+
+	long arg(int i, Stack stack, long a) const { return nargs[i] ? GetAny< long >((*nargs[i])(stack)) : a; }
+
+	bool arg(int i, Stack stack, bool a) const { return nargs[i] ? GetAny< bool >((*nargs[i])(stack)) : a; }
+
+public:
+	DistributeMesh_Op(const basicAC_F0 &args, Expression tth, Expression xxx = 0, Expression yyy = 0, Expression zzz = 0)
+	: eTh(tth),xx(xxx), yy(yyy), zz(zzz)  {
+
+		args.SetNameParam(n_name_param, name_param, nargs);
+		const E_Array *a1 = 0;
+		if (nargs[0])
+			a1 = dynamic_cast< const E_Array * >(nargs[0]);
+
+		if (a1) {
+		xx = to< double >((*a1)[0]);
+		if(a1->size()>1) yy = to< double >((*a1)[1]);
+		if(a1->size()>2) zz = to< double >((*a1)[2]);
+	}
+}
+
+AnyType operator( )(Stack stack) const;
+};
+
+template <class Mesh>
+basicAC_F0::name_and_type DistributeMesh_Op<Mesh>::name_param[] = {
+{"transfo", &typeid(E_Array)},       // 0
+{"refedge", &typeid(KN_< long >)},
+{"label", &typeid(KN_< long >)},
+{"cleanmesh", &typeid(bool)},
+{"removeduplicate", &typeid(bool)},
+{"precismesh", &typeid(double)},
+{"orientation", &typeid(long)},
+{"ridgeangle", &typeid(double)},
+{"overlap", &typeid(long)},
+{"partition", &typeid(KN_< long >)},
+{"partmethod", &typeid(string*)},
+{"comm", &typeid(pcommworld)},
+{"scatter", &typeid(bool)},
+{"keepGlobal", &typeid(bool)},
+{"partworkers", &typeid(long)}
+};
+
+inline long overlapLayers(long s) {
+  return (s == 0 ? 1L : 0L) + 2L*s;
+}
+
+template<class Mesh>
+inline bool keepElt(const KN<double>& suppSmooth, const Mesh& Th, int k, long s, const KN<int>& gpart, int rank){
+  if (s == 0) return gpart[k] == rank;
+  const int nve = Mesh::Element::nv;
+  double avg = 0;
+  for (int i = 0; i < nve; ++i) avg += suppSmooth[Th(k,i)];
+  return avg/nve > 0.501;
+}
+
+template<class Mesh>
+KN<int> keptElements(const Mesh& Th, const KN<int>& coverPartition, long sizeoverlaps, int rank){
+  const int nbt = Th.nt, nbv = Th.nv;
+  KN<double> supp(nbt, 0.0), suppSmooth(nbv, 0.0);
+  for (int k = 0; k<nbt; ++k) supp[k] = (coverPartition[k] == rank) ? 1.0 : 0.0;
+  AddLayers(&Th, &supp, overlapLayers(sizeoverlaps), &suppSmooth);
+  KN<int> keep(nbt, 0);
+  for (int k = 0; k<nbt; ++k) {
+    keep[k] = keepElt(suppSmooth, Th, k, sizeoverlaps, coverPartition, rank);
+  }
+  return keep;
+}
+
+template<class Mesh>
+KN<int> n2oFromSplit(const Mesh& parent, const Mesh& sub, const KN<int>& splitMask) {
+  KN<int> n2o(sub.nt);
+  int c = 0;
+  for (int k = 0; k < parent.nt; ++k) if (splitMask[k]) n2o[c++] = k;
+  ffassert(c == sub.nt);
+  for (int kc = 0; kc < sub.nt; ++kc) {
+    typename Mesh::Rd gc, gp;
+    const int nv = Mesh::Element::nv;
+    for (int i = 0; i < nv; ++i) { gc += sub[kc][i]; gp +=  parent[n2o[kc]][i]; }
+    gc /= nv; gp /= nv;
+    ffassert((gc-gp).norme() < 1e-8);
+  }
+  return n2o;
+}
+
+// Helper for the cover mask: used in scatterGlobalMesh and DistributeMesh_Op
+template<class Mesh>
+static int overlapCoverMask(const Mesh& Th, const KN<int>& part, int rank, long sizeoverlaps, KN<int>& mask){
+  const int nbt = Th.nt, nbv = Th.nv;
+  const int nve = Mesh::Element::nv;
+  KN<double> supp(nbt, 0.0), phi(nbv, 0.0);
+  for (int k = 0; k < nbt; ++k) supp[k] = (part[k] == rank) ? 1.0 : 0.0;
+  AddLayers(&Th, &supp, overlapLayers(sizeoverlaps), &phi);
+
+  mask.resize(nbt);
+  int nKept = 0;
+  for (int k = 0; k < nbt; ++k){
+    double m = 0.0;
+    for (int j = 0; j < nve; ++j) m = max(m, phi[Th(k,j)]);
+    mask[k] = (m > 0.001) ? 1 : 0;
+    nKept += mask[k];
+  }
+  return nKept;
+}
+
+template<class Mesh>
+static Mesh* buildOverlapCover(const Mesh& src, const KN<int>& mask, double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate, KN<int>& n2oCover) {
+  Mesh* cover = truncmesh(src, 1, (int*)mask, false, 9999, precis_mesh, orientation, cleanmesh, removeduplicate);
+  ffassert(cover->nt > 0);
+  cover->BuildGTree();
+  n2oCover = n2oFromSplit(src, *cover, mask);
+  return cover;
+}
+
+template<class Mesh>
+static void scatterGlobalMesh(const Mesh& Th, const KN<int>& globalPartition, long sizeoverlaps, double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate, pcommworld comm){
+  int nbt = Th.nt;
+  const int csize = commSize(comm);
+  for (int i = 1; i < csize; i++){
+    KN<int> mask;
+    overlapCoverMask(Th, globalPartition, i, sizeoverlaps, mask);
+    KN<int> n2o;
+    Mesh* Sub = buildOverlapCover(Th, mask, precis_mesh, orientation, cleanmesh, removeduplicate, n2o);
+
+    KN<int> parti(Sub->nt);
+    for (int kc = 0; kc < Sub->nt; kc++){
+      parti[kc] = globalPartition[n2o[kc]];
+    }
+
+    if (verbosity > 4) {
+      int nOwn = 0; for (int kc = 0; kc < Sub->nt; ++kc) if (parti[kc] == i) nOwn++;
+      int nRef = 0; for (int k = 0; k < nbt; ++k)        if (globalPartition[k] == i) nRef++;
+      cout << "--scatter -> rang " << i << " : nt=" << Sub->nt << " nv=" << Sub->nv
+          << "  partition i : " << nOwn << " / " << nRef << endl;
+    }
+
+    sendMesh(*Sub, i, comm);
+    sendPartition(parti, i, comm);
+    Sub->destroy();
+  }
+}
+
+template<class Mesh>
+Mesh* buildIntersectionSubmesh(const DistributedMesh<Mesh>& D, int j, KN<int>& n2o){
+  KN<int> keptByJ = keptElements(*D.CoverMesh, D.coverPartition, (long)D.overlap, D.neighborRanks[j]);
+  KN<int> splitInter(D.LocalMesh->nt,0);
+  for (int k = 0; k < D.LocalMesh->nt; ++k){
+    splitInter[k] = keptByJ[D.localToCoverElement[k]];
+  }
+  Mesh* Wh = truncmesh(*D.LocalMesh, 1, (int*)splitInter, false, 9999, 1e-7, 1L, true, false);
+  Wh->BuildGTree();
+  n2o = n2oFromSplit(*D.LocalMesh, *Wh, splitInter);
+  return Wh;
+}
+
+template<class Mesh>
+Mesh* buildInterfaceSubmesh(const DistributedMesh<Mesh>& D, int j, KN<int>& n2o) {
+  const Mesh& Th = *D.CoverMesh;
+  const int nbt = Th.nt, nbv = Th.nv;
+  const int nve = Mesh::Element::nv;
+  const int me = D.rank;
+  const int nb = D.neighborRanks[j];
+
+  KN<int> vtxI(nbv, 0), vtxJ(nbv, 0);
+  for (int k = 0; k < nbt; ++k){
+    const int p = D.coverPartition[k];
+    if (p != me && p != nb) continue;
+    KN<int>& tag = (p == me) ? vtxI : vtxJ;
+    for (int a = 0; a < nve; ++a) tag[Th(k,a)] = 1;
+  }
+
+  KN<int> mask(nbt, 0);
+  int nKept = 0;
+  for (int k = 0; k < nbt; ++k){
+    const int p = D.coverPartition[k];
+    if (p != me && p != nb) continue;
+    for (int a = 0; a < nve; ++a){
+      const int v = Th(k,a);
+      if (vtxI[v] && vtxJ[v]) { mask[k] = 1; ++nKept; break; }
+    }
+  }
+  ffassert(nKept > 0);
+
+  Mesh* S =truncmesh(Th, 1, (int*)mask, false, 9999, 1e-7, 1L, true, false);
+  S->BuildGTree();
+  n2o = n2oFromSplit(Th, *S, mask);
+  return S;
+}
+
+template MeshS* buildIntersectionSubmesh<MeshS>(const DistributedMesh<MeshS>&, int, KN<int>&);
+template Mesh3* buildIntersectionSubmesh<Mesh3>(const DistributedMesh<Mesh3>&, int, KN<int>&);
+template MeshL* buildIntersectionSubmesh<MeshL>(const DistributedMesh<MeshL>&, int, KN<int>&);
+
+template MeshS* buildInterfaceSubmesh<MeshS>(const DistributedMesh<MeshS>&, int, KN<int>&);
+template Mesh3* buildInterfaceSubmesh<Mesh3>(const DistributedMesh<Mesh3>&, int, KN<int>&);
+template MeshL* buildInterfaceSubmesh<MeshL>(const DistributedMesh<MeshL>&, int, KN<int>&);
+
+template KN<int> n2oFromSplit<Mesh3>(const Mesh3&, const Mesh3&, const KN<int>&);
+template KN<int> n2oFromSplit<MeshS>(const MeshS&, const MeshS&, const KN<int>&);
+template KN<int> n2oFromSplit<MeshL>(const MeshL&, const MeshL&, const KN<int>&);
+
+template <class Mesh>
+class DistributeMesh : public OneOperator {
+public:
+	int cas;
+
+	DistributeMesh( ) : OneOperator(atype< const DistributedMesh<Mesh>* >( ), atype< const Mesh* >( )) , cas(0) {}
+
+	DistributeMesh(int) : OneOperator(atype< const DistributedMesh<Mesh>* >( ), atype< const Mesh* >( ) , atype< E_Array >( )), cas(1) {}
+
+	E_F0 *code(const basicAC_F0 &args) const {
+		if (cas == 0) {
+			return new DistributeMesh_Op<Mesh>(args, t[0]->CastTo(args[0]));
+		} else if (cas == 1) {
+			const E_Array *a = dynamic_cast< const E_Array * >(args[1].LeftValue( ));
+			ffassert(a);
+			Expression X = to< double >((*a)[0]);
+			Expression Y=0 ; if(a->size( )>1) Y=to< double >((*a)[1]);
+			Expression Z=0 ; if(a->size( )>2) Z= to< double >((*a)[2]);
+			return new DistributeMesh_Op<Mesh>(args, t[0]->CastTo(args[0]), X, Y, Z);
+		}
+		CompileError("DistributeMesh case unknown  ");
+		return 0;
+	}
+};
+
+static int methodCode(std::string& method) {
+  if (method == "metis") return 0;
+  else if (method == "scotch") return 1;
+  else if (method == "parmetis") return 2;
+  else return 3;
+}
+
+template <class Mesh>
+AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
+  Mesh *pTh = GetAny< Mesh * >((*eTh)(stack));
+  pcommworld userComm = nargs[11] ? GetAny<pcommworld>((*nargs[11])(stack)) : nullptr;
+  OwnedComm owned(duplicateComm(userComm));
+  pcommworld comm = owned.c;
+  const int crank = commRank(comm), csize = commSize(comm);
+  double precis_mesh(arg(5, stack, 1e-7));
+  long orientation(arg(6, stack, 1L));
+  bool cleanmesh(arg(3, stack, true));
+  bool removeduplicate(arg(4, stack, false));
+  long sizeoverlaps(arg(8, stack, 1L));
+  bool keepGlobal(arg(13, stack, false));
+  long nWorkers(arg(14, stack, 0L));
+
+  string* ppart = nargs[10] ? GetAny<string*>((*nargs[10])(stack)) : 0;
+  std::string method = ppart ? *ppart : "metis";
+  
+  int localNt = (pTh) ? pTh->nt : 0;
+  int mode = detectDistributionMode(localNt, comm);
+
+  int status = DIST_OK;
+
+  {
+    const int m = methodCode(method);
+    if (agreeOnStatus(m, comm) != -agreeOnStatus(-m, comm)) status = DIST_ARG_METHOD;
+
+    const int s = (int)sizeoverlaps;
+    if (!status && agreeOnStatus(s, comm) != -agreeOnStatus(-s, comm)){
+      status = DIST_ARG_OVERLAP;
+    }
+
+    const int kg = keepGlobal ? 1 : 0;
+    if (!status && agreeOnStatus(kg, comm) && agreeOnStatus(1-kg, comm)){
+      status = DIST_ARG_KEEPGLOBAL;
+    }
+
+    if (!status && nargs[12]){
+      const bool wanted = GetAny<bool>((*nargs[12])(stack));
+      if (wanted != (mode ==DM_SCATTER)) status = DIST_ARG_SCATTER;
+    }
+    if (!status) status = checkPartitionMethod(method);
+    if (!status && mode == DM_SCATTER && method == "parmetis") status = DIST_PARMETIS_SCAT;
+
+    const int w = (int)nWorkers;
+    if (!status && agreeOnStatus(w, comm) != -agreeOnStatus(-w, comm)){
+      status = DIST_ARG_PARTWORKERS;
+    }
+  }
+  status = agreeOnStatus(status, comm);
+  if (status) distributedError(comm, distributeStatusMessage(status));
+
+  if (nargs[12]){
+    bool wanted = GetAny<bool>((*nargs[12])(stack));
+    if (wanted && mode != DM_SCATTER){
+      distributedError(comm, "distribute: user asked scatter = true but all ranks share the global mesh.");
+    }
+    if (!wanted && mode == DM_SCATTER){
+      distributedError(comm, "distribute: user asked scatter=false, but the mesh is present only on rank 0.");
+    }
+  }
+
+  {
+    const int kg = keepGlobal ? 1 : 0;
+    const int anyTrue = agreeOnStatus(kg, comm);
+    const int anyFalse = agreeOnStatus(1 - kg, comm);
+    if (anyTrue && anyFalse){
+      distributedError(comm, "distribute: keepGlobal must be the same on all ranks");
+    }
+  }
+
+  if (mode == DM_SCATTER && method == "parmetis"){
+  distributedError(comm, "distribute: partmethod= \"parmetis\" not supported with scatter mode");
+  }
+
+  const Mesh* pWork = nullptr;
+  const Mesh* trueGlobal = nullptr;
+  KN<int> globalPartition;
+  int bad = 0;
+
+  if (mode == DM_REPLICATED || crank == 0){
+    ffassert(pTh);
+    pWork = pTh;
+    if (mode == DM_REPLICATED && keepGlobal) {trueGlobal = pTh;}
+    globalPartition.resize(pTh->nt);
+    if (nargs[9]){
+      KN_<long> userpart = GetAny<KN_<long>>((*nargs[9])(stack));
+      if (userpart.N() != pTh->nt){
+        status = DIST_PART_SIZE;
+      }
+      else {
+        for (int k = 0; k< globalPartition.n; k++){
+          globalPartition[k] = (int)userpart[k];
+        }
+      }
+    }
+    else {
+      status = computeGlobalPartition(*pTh, globalPartition, method, comm, mode == DM_REPLICATED, nWorkers);
+    }
+    if (!status) status = checkPartitionUsable(globalPartition, pTh->nt, csize);
+  }
+
+  status = agreeOnStatus(status, comm);
+  if (status) distributedError(comm, distributeStatusMessage(status));
+  
+  if (mode == DM_REPLICATED && checkPartitionConsistency(comm, globalPartition)){
+    distributedError(comm, "distribute: global partition differs between the ranks");
+  }
+
+  if (mode == DM_SCATTER){
+    if (crank == 0){
+      scatterGlobalMesh(*pTh, globalPartition, sizeoverlaps, precis_mesh, orientation, cleanmesh, removeduplicate, comm);
+    }
+    else {
+      Mesh* recvd = recvMesh<Mesh>(0, comm);
+      Add2StackOfPtr2FreeRC(stack, recvd);
+      globalPartition = recvPartition(recvd->nt, 0, comm);
+      pWork = recvd;
+    }
+  }
+
+  const Mesh* pCover = nullptr;
+  KN<int> n2oCover, coverPartition;
+  {
+    const Mesh& Tw = *pWork;
+    KN<int> mask;
+    const int nKept = overlapCoverMask(Tw, globalPartition, crank, sizeoverlaps, mask);
+
+    const bool workIsScriptMesh = (pWork == pTh);
+    if (nKept == 0 || (nKept == Tw.nt && !workIsScriptMesh)) {
+      pCover = pWork;
+      n2oCover.resize(Tw.nt);
+      for (int k = 0; k < Tw.nt; ++k) n2oCover[k] = k;
+    }
+    else {
+      pCover = buildOverlapCover(Tw, mask, precis_mesh, orientation, cleanmesh, removeduplicate, n2oCover);
+    }
+
+    coverPartition.resize(pCover->nt);
+    for (int kc = 0; kc < pCover->nt; ++kc){
+      coverPartition[kc] = globalPartition[n2oCover[kc]];
+    }
+  }
+
+  const Mesh &Th = *pCover;
+  int nbv = Th.nv, nbt = Th.nt;
+  const int nve = Mesh::Element::nv;
+
+  KN<double> supp(nbt, 0.0);
+  for (int k = 0; k < nbt; ++k){
+    supp[k] = (coverPartition[k] == crank) ? 1.0 : 0.0;
+  }
+  KN<double> suppSmooth(nbv, 0.0);
+  AddLayers(&Th, &supp, overlapLayers(sizeoverlaps), &suppSmooth);
+
+
+  KN<int> neighborRanks;
+
+  if (csize > 1){
+    KN<int> isNeighbor(csize, 0);
+    for (int k = 0; k < nbt; ++k){
+      const int pk = coverPartition[k];
+      if (pk == crank) continue;
+      for (int i = 0; i < nve; ++i){
+        if (suppSmooth[Th(k,i)] > 0.001) {
+          isNeighbor[pk] = 1;
+          break;
+        }
+      }
+    }
+    isNeighbor[crank] = 0;
+
+    int numNeighbors = 0;
+    for (int r = 0; r < csize; ++r){
+      if (isNeighbor[r]) numNeighbors++;
+    }
+
+    neighborRanks.resize(numNeighbors);
+    int j = 0;
+    for (int r = 0; r < csize; ++r){
+      if (isNeighbor[r]) neighborRanks[j++] = r;
+    }
+  }
+
+  // Truncation including the neighbours
+  int interfaceLabel = -111111;
+  int borderLabel = (abs(interfaceLabel) + 1)*(100);
+
+  KN<int> splitCore(nbt, 0);
+  KN<int> vertexTag(nbv, 0);
+
+  // Barycentric average by lambda
+  auto baryAvg = [&](int k) -> double {
+    double s = 0;
+    for (int i = 0; i < Mesh::Element::nv; ++i){
+      s += suppSmooth[Th(k,i)];
+    }
+    return s/Mesh::Element::nv;
+  };
+
+  KN<int> localToCoverElement(nbt);
+  int numLocalElt = 0;
+  for (int k = 0; k < nbt; ++k){
+    bool keep = keepElt(suppSmooth, Th, k, sizeoverlaps, coverPartition, crank);
+    if (keep) {
+      splitCore[k] = 1;
+      localToCoverElement[numLocalElt++] = k;
+      for (int i = 0; i < Mesh::Element::nv; ++i){
+        vertexTag[Th(k,i)] = 1;
+      }
+    }
+  }
+  localToCoverElement.resize(numLocalElt);
+
+  // Map local to global vertex number
+  int numLocalVtx = 0;
+  KN<int> localToCoverVertex(nbv);
+  for (int v = 0; v < nbv; ++v){
+    if (vertexTag[v]) localToCoverVertex[numLocalVtx++] = v;
+  }
+  localToCoverVertex.resize(numLocalVtx);
+  
+  // Appel à truncmesh
+  Mesh* LocalMesh = truncmesh(Th, 1, (int*)splitCore, false, interfaceLabel, precis_mesh, orientation, cleanmesh, removeduplicate);
+  LocalMesh->BuildGTree();
+  ffassert(localToCoverVertex.n == LocalMesh->nv);
+
+  // Building splitBorder and BorderMesh
+  KN<int> splitBorder(nbt, 0);
+
+  if (sizeoverlaps > 0){
+    double threshold = (sizeoverlaps - 0.999)/(2.0*sizeoverlaps);
+    for (int k = 0; k < nbt; ++k){
+      double avg = baryAvg(k);
+      if (avg > threshold && avg < 0.501) splitBorder[k] = 1;
+    }
+  }
+  else {
+    for (int k = 0; k < nbt; ++k){
+      splitBorder[k] = (coverPartition[k] != crank) ? 1 : 0;
+    }
+  }
+
+  int nBorder = 0;
+  for (int k = 0; k < nbt; ++k) nBorder += splitBorder[k];
+
+  Mesh* BorderMesh = nullptr;
+  if (nBorder > 0){
+    BorderMesh = truncmesh(Th, 1, (int*)splitBorder, false, borderLabel, precis_mesh, orientation, cleanmesh, removeduplicate);
+  }
+  if (BorderMesh)  BorderMesh->BuildGTree();
+
+  // Partition of Unity (PoU)
+
+  KN<double> khi(nbv, 0.0);
+
+  if (sizeoverlaps == 0) {
+    KN<int> mult(nbv, 0), touched(nbv, 0);
+
+    auto accumulate = [&](int r){
+      touched = 0;
+      for (int k = 0; k < nbt; ++k){
+        if (coverPartition[k] == r){
+          for (int i = 0; i < nve; ++i) touched[Th(k,i)] = 1;
+        }
+      }
+      for (int v = 0; v < nbv; ++v) if (touched[v]) mult[v]++;
+    };
+
+    accumulate(crank);
+    for (int j = 0; j < neighborRanks.n; ++j) accumulate(neighborRanks[j]);
+
+    for (int v = 0; v < nbv; ++v){
+      khi[v] = (mult[v] > 0) ? 1.0/mult[v] : 0.0;
+    }
+  }
+  else {
+    for (int v = 0; v < nbv; ++v){
+      khi[v] = std::max(2.0*suppSmooth[v] -1.0, 0.0);
+    }
+
+    // Normalisation PoU
+    KN<double> sumPou = khi;
+    for (int j = 0; j <neighborRanks.n; ++j){
+      KN<double> supp_j(nbt, 0.0);
+      for (int k = 0; k < nbt; ++k){
+        supp_j[k] = (coverPartition[k] ==neighborRanks[j]) ? 1.0 : 0.0;
+      }
+
+      KN<double> phi_j(nbv, 0.0);
+      AddLayers(&Th, &supp_j, sizeoverlaps, &phi_j);
+
+      for (int v = 0; v < nbv; ++v) sumPou[v] += phi_j[v];
+    }
+    for (int v = 0; v < nbv; ++v){
+      if (sumPou[v] > 1e-15) khi[v]/=sumPou[v];
+    }
+  }
+
+  KN<double> pouLocal(LocalMesh->nv);
+  for (int lv = 0; lv < LocalMesh->nv; ++lv){
+    pouLocal[lv] = khi[localToCoverVertex[lv]];
+  }
+
+  ffassert(localToCoverElement.n == LocalMesh->nt);
+  // DistributedMesh assembly
+  DistributedMesh<Mesh>* DTh = new DistributedMesh<Mesh>();
+
+  DTh->LocalMesh = LocalMesh;
+  DTh->BorderMesh = BorderMesh;
+  DTh->setReferenceMeshes(pCover, trueGlobal);
+  if (pCover != pWork) pCover->destroy();
+  DTh->localToCoverElement = localToCoverElement;
+  if (trueGlobal) {
+    DTh->localToGlobalElement.resize(localToCoverElement.n);
+    for (int k = 0; k < localToCoverElement.n; ++k){
+      DTh->localToGlobalElement[k] = n2oCover[localToCoverElement[k]];
+    }
+  }
+  DTh->overlap = (int)sizeoverlaps;
+  DTh->interfaceLabel = interfaceLabel;
+  DTh->neighborRanks = neighborRanks;
+  DTh->partitionOfUnity = pouLocal;
+  DTh->adoptComm(owned.release());
+  DTh->coverPartition = coverPartition;
+
+  Add2StackOfPtr2FreeRC(stack, DTh);
+  return DTh;
+}
+
+template<class Mesh>
+const Mesh* get_localmesh(Stack stack, const DistributedMesh<Mesh>** const & DTh)
+{ throwassert(DTh && *DTh) ;
+    const Mesh *Th = (**DTh).LocalMesh;
+    throwassert(Th);
+    return Th;
+}
+
+template<class Mesh>
+long get_interfacelabel(const DistributedMesh<Mesh>** const & DTh){
+if (!DTh || !*DTh) ExecError("Dmesh.interfacelabel: distributed mesh not initialized");
+return (**DTh).interfaceLabel;
+}
+
+template<class Mesh>
+const Mesh* get_bordermesh(Stack stack, const DistributedMesh<Mesh>** const & DTh) {
+  throwassert(DTh && *DTh);
+  return (**DTh).BorderMesh;
+}
+
+template<class Mesh>
+const Mesh* get_covermesh(Stack stack, const DistributedMesh<Mesh>** const & DTh) {
+  throwassert(DTh && *DTh);
+  const Mesh *Th = (**DTh).CoverMesh;
+  throwassert(Th);
+  return Th;
+}
+
+// Enregistre <- / = / local / distributed pour Distributed Meshh
+template<class Mesh>
+static void registerDistributedMeshOps() {
+  typedef const DistributedMesh<Mesh>* DM;
+  TheOperators->Add("<-", new OneOperator2_<DM*, DM*, DM>(&set_copy_incr));
+  TheOperators->Add("=", new OneOperator2<DM*, DM*, DM>(&set_eqdestroy_incr));
+  Add<DM*>("local", ".", new OneOperator1s_<const Mesh*, DM*>(get_localmesh<Mesh>));
+  atype<const Mesh*>()->AddCast(new OneOperator1s_<const Mesh*, DM*>(get_localmesh<Mesh>));
+  Add<DM*>("interfacelabel", ".", new OneOperator1_<long, DM*>(get_interfacelabel<Mesh>));
+  Add<DM*>("bordermesh", ".", new OneOperator1s_<const Mesh*, DM*>(get_bordermesh<Mesh>));
+  Add<DM*>("cover", ".", new OneOperator1s_<const Mesh*, DM*>(get_covermesh<Mesh>));
+  Global.Add("distribute", "(", new DistributeMesh<Mesh>);
+  Global.Add("distribute", "(", new DistributeMesh<Mesh>(1));
+}
+
+
 #ifndef WITH_NO_INIT
 
 // <<dynamic_loading>>
@@ -9936,7 +10559,14 @@ static void Load_Init_msh3( ) {
    
   Global.Add("rebuildBorder", "(", new RebuildBorder<MeshS>);
   Global.Add("rebuildBorder", "(", new RebuildBorder<MeshL>);
-      
+
+  registerDistributedMeshOps<MeshS>();
+  registerDistributedMeshOps<Mesh3>();
+  registerDistributedMeshOps<MeshL>();
+
+  registerTransferInterpolateOps<MeshS>();
+  registerTransferInterpolateOps<Mesh3>();
+  registerTransferInterpolateOps<MeshL>();
 }
 
 // <<msh3_load_init>> static loading: calling Load_Init() from a function which is accessible from

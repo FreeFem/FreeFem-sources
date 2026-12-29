@@ -1,0 +1,277 @@
+// NBPROC 4
+// PARAMS -ns
+
+// ---------------------------------------------------------------------
+//  Comparaison temps et memoire : interpolation native (interpolateD,
+//  transferPlan, interpolateMat) contre macro_ddm (VecInterpolate,
+//  MatInterpolate).
+//
+//  Deux usages sont compares, chacun contre son equivalent macro_ddm :
+//
+//    TRANSFERT PONCTUEL      macro  : VecInterpolate (refait tout)
+//                            direct : interpolateD(Vh, u, Wh, v)
+//
+//    TRANSFERT REUTILISE     construction puis application repetee
+//                            macromat : MatCreate x2 + MatInterpolate,
+//                                       puis P * u (MatMult)
+//                            plan     : transferPlan, puis rejeu
+//                                       interpolateD(Pl, u, v)
+//                            natmat   : transferPlan + interpolateMat +
+//                                       constructor, puis P * u (MatMult)
+//
+//  On ne compare donc jamais un premier appel macro_ddm a un rejeu natif.
+//
+//  Usage de macro_ddm : celui prevu par ses auteurs. VecInterpolate pour un
+//  transfert ponctuel, MatInterpolate pour un transfert reutilise. A
+//  np = 1, transferBase se reduit a une interpolation sequentielle
+//  (macro_ddm.idp, "if(mpiSize(...) == 1)") : c'est pourquoi macro_ddm y
+//  est tres rapide. A np >= 2, seules les boites englobantes sont echangees
+//  globalement, les morceaux de maillage vont aux seuls voisins. Le chemin
+//  "NestedIn" de macro_ddm (maillages emboites par raffinement, meme
+//  decomposition) ne s'applique pas ici : les deux maillages sont
+//  distribues independamment.
+//
+//  Une execution mesure UNE operation, sur UN couple d'elements, UNE
+//  geometrie et UNE taille, au nombre de processus donne par ff-mpirun.
+//  Le pic memoire n'a de sens que dans un processus neuf : pour comparer,
+//  lancer une execution par operation (boucle dans un script shell).
+//
+//    ff-mpirun -np 4 time_comparison_natif_macro_ddm.edp -v 0 -ns \
+//              -impl macromat -pair P3P1 -geom 2 -n 14
+//
+//  Parametres :
+//    -impl   macro | direct | macromat | plan | natmat | all
+//            (all : tout a la suite ; temps fiables, pics memoire faux
+//            apres la premiere operation)                  (defaut all)
+//    -pair   P1P2, P2P1, P1P3 ou P3P1 (source puis destination)
+//                                                          (defaut P1P2)
+//    -geom   1 = cube(n) vers cube(n+1)
+//            2 = L extrude, maillages source et destination non emboites
+//                                                          (defaut 1)
+//    -n      raffinement                                   (defaut 10)
+//    -nrep   nombre d'applications chronometrees           (defaut 5)
+//
+//  Chaque operation ecrit une ligne (separateur ';') sur le rang 0 :
+//    RES;impl;geom;n;np;couple;ddlSrc;ddlDst;t;picMax;picSum;
+//        retenuMax;retenuSum;err;tApply;ndofSrc;ndofDst
+//    ddlSrc/Dst DDL locaux sommes sur les rangs (recouvrement compte
+//               plusieurs fois : croit avec np) ;
+//    ndofSrc/Dst DDL du probleme global (independants de np) ;
+//    t          transfert ponctuel (macro, direct) ou construction
+//               (macromat, plan, natmat), maximum sur les rangs (s) ;
+//    picMax/Sum hausse du pic resident (VmHWM) pendant t, max sur les
+//               rangs / somme sur les rangs (Mo) ;
+//    retenuMax/Sum hausse du resident (VmRSS) apres t (Mo) : ce que
+//               l'operation laisse en memoire (le plan, la matrice) ;
+//    err        erreur relative sur un champ affine, que tous les couples
+//               representent exactement ;
+//    tApply     une application de l'operateur construit (minimum sur
+//               -nrep) : MatMult pour macromat et natmat, rejeu pour
+//               plan ; 0 pour macro et direct.
+//
+//  La mesure memoire lit /proc/self/status et remet le pic a zero par
+//  /proc/self/clear_refs : Linux seulement.
+//
+//  Avertissements :
+//    - les deux chemins partitionnent avec le meme partitionneur mais par
+//      des appels differents (DmeshCreate contre distribute), donc les
+//      sous-domaines ne sont pas identiques ;
+//    - DmeshCreate, distribute et MatCreate des Mat de reference ne sont
+//      pas dans t, sauf pour macromat (MatCreate fait partie de l'usage) ;
+//    - les temps de macro_ddm sont plus disperses quand np approche le
+//      nombre de coeurs ; ne pas depasser le nombre de coeurs physiques ;
+//    - les pics dependent de l'allocateur ; fixer les seuils de glibc
+//      (MALLOC_MMAP_THRESHOLD_, MALLOC_TRIM_THRESHOLD_) les stabilise.
+// ---------------------------------------------------------------------
+
+load "PETSc"
+load "msh3"
+load "Element_P3"
+
+macro dimension()3// EOM
+include "macro_ddm.idp"
+include "getARGV.idp"
+
+verbosity = 0;
+
+string impl = getARGV("-impl", "all");
+string pair = getARGV("-pair", "P1P2");
+int geom    = getARGV("-geom", 1);
+int n       = getARGV("-n", 10);
+int nrep    = getARGV("-nrep", 5);
+
+assert(impl == "all" || impl == "macro" || impl == "direct" || impl == "macromat"
+    || impl == "plan" || impl == "natmat");
+assert(pair == "P1P2" || pair == "P2P1" || pair == "P1P3" || pair == "P3P1");
+assert(geom == 1 || geom == 2);
+bool doMacro    = (impl == "all" || impl == "macro");
+bool doDirect   = (impl == "all" || impl == "direct");
+bool doMacroMat = (impl == "all" || impl == "macromat");
+bool doPlan     = (impl == "all" || impl == "plan");
+bool doNatMat   = (impl == "all" || impl == "natmat");
+string gname    = (geom == 1 ? "cube" : "L");
+
+/* Champ exact : affine, represente par tous les couples testes. */
+macro G1() (1 + 2*x - 3*y + 0.5*z)// EOM
+
+/* Memoire residente (ko) lue dans /proc/self/status ; key = "VmRSS:" ou "VmHWM:". */
+func real procKB(string key) {
+  ifstream f("/proc/self/status");
+  string w; real v = -1;
+  for (int i = 0; i < 400; ++i) {
+    f >> w;
+    if (w == key) { f >> v; break; }
+  }
+  return v;
+}
+/* Remet VmHWM au niveau courant de VmRSS. */
+func int resetPeak() { ofstream g("/proc/self/clear_refs"); g << "5"; return 0; }
+
+/* Maximum sur les rangs d'une duree locale. */
+func real tmax(real d) { real dl = d, g = 0; mpiAllReduce(dl, g, mpiCommWorld, mpiMAX); return g; }
+
+/* Erreur relative max sur les rangs : |a - b|_inf / |b|_inf. */
+func real relerr(real[int] & a, real[int] & b) {
+  real e = 0, r = 0;
+  for (int i = 0; i < a.n; ++i) { e = max(e, abs(a[i] - b[i])); r = max(r, abs(b[i])); }
+  real ge, gr;
+  mpiAllReduce(e, ge, mpiCommWorld, mpiMAX);
+  mpiAllReduce(r, gr, mpiCommWorld, mpiMAX);
+  return ge / max(gr, 1e-300);
+}
+
+/* Maillages globaux, identiques sur tous les rangs. */
+mesh3 TSG, TDG;
+if (geom == 1) { TSG = cube(n, n, n); TDG = cube(n+1, n+1, n+1); }
+else {
+  border a1(t=0,1){x=t; y=0;}         border a2(t=0,0.5){x=1; y=t;}
+  border a3(t=0,0.5){x=1-t; y=0.5;}   border a4(t=0,0.5){x=0.5; y=0.5+t;}
+  border a5(t=0,0.5){x=0.5-t; y=1;}   border a6(t=0,1){x=0; y=1-t;}
+  mesh Ta = buildmesh(a1(2*n)+a2(n)+a3(n)+a4(n)+a5(n)+a6(2*n));
+  mesh Tb = buildmesh(a1(2*n+3)+a2(n+2)+a3(n+2)+a4(n+2)+a5(n+2)+a6(2*n+3));
+  TSG = buildlayers(Ta, n, zbound=[0,1]);
+  TDG = buildlayers(Tb, n+1, zbound=[0,1]);
+}
+
+int nfail = 0;
+real[int] loc(3), gsum(3), gmax(3);
+real tOp, tAp;
+
+/* Mesure le temps (max sur les rangs) et la memoire de OP ; REPORT ecrit la ligne RES. */
+macro MEASURE(tag, OP)
+{
+  mpiBarrier(mpiCommWorld);
+  real r0 = procKB("VmRSS:");
+  resetPeak();
+  real t0 = mpiWtime();
+  OP
+  real dt = mpiWtime() - t0;
+  real hw = procKB("VmHWM:"), r1 = procKB("VmRSS:");
+  loc = [hw - r0, r1 - r0, dt];
+  mpiAllReduce(loc, gsum, mpiCommWorld, mpiSUM);
+  mpiAllReduce(loc, gmax, mpiCommWorld, mpiMAX);
+  tOp = gmax[2];
+}// EOM
+/* Plus petite duree (max sur les rangs) de OP repete nrep fois. */
+macro APPLY(OP)
+{
+  tAp = 1e30;
+  for (int k = 0; k < nrep; ++k) {
+    mpiBarrier(mpiCommWorld);
+    real t1 = mpiWtime();
+    OP
+    tAp = min(tAp, tmax(mpiWtime() - t1));
+  }
+}// EOM
+macro REPORT(tag, ERR, NS, ND, TA)
+{
+  int ls = NS, ld = ND, gs, gd;
+  mpiAllReduce(ls, gs, mpiCommWorld, mpiSUM);
+  mpiAllReduce(ld, gd, mpiCommWorld, mpiSUM);
+  if (ERR > 1e-8) nfail++;
+  if (mpirank == 0)
+    cout << "RES;" << tag << ";" << gname << ";" << n << ";" << mpisize << ";" << pair << ";"
+         << gs << ";" << gd << ";" << tOp << ";"
+         << gmax[0]/1024. << ";" << gsum[0]/1024. << ";" << gmax[1]/1024. << ";" << gsum[1]/1024. << ";"
+         << ERR << ";" << TA << ";" << ngS << ";" << ngD << endl;
+}// EOM
+
+/* ------------------------------------------------------------------ */
+/*  Un couple (element source PS, element destination PD)              */
+/* ------------------------------------------------------------------ */
+macro CASE(PS, PD)
+{
+  /* Taille du probleme global (hors mesures) : espaces sequentiels. */
+  int ngS, ngD;
+  { fespace SgS(TSG, PS); fespace SgD(TDG, PD); ngS = SgS.ndof; ngD = SgD.ndof; }
+  if (doMacro || doMacroMat) {
+    /* VecInterpolate et MatInterpolate modifient les maillages : copies propres. */
+    mesh3 MA = TSG, MB = TDG;
+    DmeshCreate(MA);
+    DmeshCreate(MB);
+    fespace VmS(MA, PS);
+    fespace VmD(MB, PD);
+    VmS um = G1;
+    VmD em = G1;
+    if (doMacro) {
+      VmD vm = 0;
+      MEASURE("macro", VecInterpolate(MA, PS, um, MB, PD, vm);)
+      real e = relerr(vm[], em[]);
+      REPORT("macro", e, VmS.ndof, VmD.ndof, 0)
+    }
+    if (doMacroMat) {
+      Mat AS, AD, P;
+      MEASURE("macromat", MatCreate(MA, AS, PS); MatCreate(MB, AD, PD); MatInterpolate(MA, PS, AS, MB, PD, AD, P);)
+      real[int] w(em[].n);
+      APPLY(w = P * um[];)
+      real e = relerr(w, em[]);
+      REPORT("macromat", e, VmS.ndof, VmD.ndof, tAp)
+    }
+  }
+  if (doDirect || doPlan || doNatMat) {
+    Dmesh3 DS = distribute(TSG);
+    Dmesh3 DD = distribute(TDG);
+    fespace WdS(DS, PS);
+    fespace WdD(DD, PD);
+    WdS u = G1;
+    WdD ex = G1;
+    if (doDirect) {
+      WdD v = 0;
+      MEASURE("direct", interpolateD(WdS, u[], WdD, v[]);)
+      real e = relerr(v[], ex[]);
+      REPORT("direct", e, WdS.ndof, WdD.ndof, 0)
+    }
+    if (doPlan) {
+      MEASURE("plan", Dtransfer3 Pl = transferPlan(WdS, WdD);)
+      /* Le plan mesure vit dans le bloc de MEASURE (retenu = le plan) ;
+         on en reconstruit un, hors mesure, pour chronometrer le rejeu. */
+      Dtransfer3 Pl = transferPlan(WdS, WdD);
+      WdD w = 0;
+      APPLY(interpolateD(Pl, u[], w[]);)
+      real e = relerr(w[], ex[]);
+      REPORT("plan", e, WdS.ndof, WdD.ndof, tAp)
+    }
+    if (doNatMat) {
+      Mat P;
+      /* Mat vides : seule leur repartition sert (pas de varf a assembler). */
+      MEASURE("natmat", Dtransfer3 Pl = transferPlan(WdS, WdD);
+                        Mat MS(WdS); Mat MD(WdD);
+                        int[int] num; GlobalNumbering(MS, num);
+                        matrix lm; real[int] col;
+                        interpolateMat(Pl, num, lm, col);
+                        constructor(P, MD, MS, lm, numbering = col);)
+      real[int] w(ex[].n);
+      APPLY(w = P * u[];)
+      real e = relerr(w, ex[]);
+      REPORT("natmat", e, WdS.ndof, WdD.ndof, tAp)
+    }
+  }
+}// EOM
+
+if      (pair == "P1P2") CASE(P1, P2)
+else if (pair == "P2P1") CASE(P2, P1)
+else if (pair == "P1P3") CASE(P1, P3)
+else if (pair == "P3P1") CASE(P3, P1)
+
+mpiBarrier(mpiCommWorld);
+assert(nfail == 0);

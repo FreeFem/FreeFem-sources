@@ -1996,6 +1996,27 @@ else
     AC_MSG_NOTICE([ -- NO UMFPACK (ff_wget = $ff_wget)])
 fi
 
+if test "$ff_scotch_ok" = yes; then
+  ff_save_CPPFLAGS="$CPPFLAGS"
+  CPPFLAGS="$CPPFLAGS $ff_SCOTCH_INCLUDE"
+  AC_CHECK_HEADER([scotch.h],
+                  [ff_scotch_h_ok=yes],
+                  [ff_scotch_h_ok=no],
+                  [[#include <stdio.h>
+#include <stdint.h>]])
+  CPPFLAGS="$ff_save_CPPFLAGS"
+else
+  ff_scotch_h_ok=no
+fi
+
+if test "$ff_scotch_h_ok" = yes; then
+  AC_SUBST(SCOTCH_CORE_LIBS, "$ff_SCOTCH_LIB")
+  AC_SUBST(SCOTCH_CORE_CPPFLAGS, "-DFF_WITH_SCOTCH $ff_SCOTCH_INCLUDE")
+else
+  AC_SUBST(SCOTCH_CORE_LIBS, "")
+  AC_SUBST(SCOTCH_CORE_CPPFLAGS, "")
+fi
+
 AC_SUBST(UMFPACKLIBS,$ff_umfpack_libs)
 
 # If times() and sysconf() are not here, UMFPACK should know
@@ -2515,9 +2536,39 @@ test "$ff_mumps_ok" = yes -o -n "$TOOL_COMPILE_mumps" && ff_mumps_=yes || ff_mum
 test "$ff_mumps_seq_ok" = yes -o -n "$TOOL_COMPILE_mumps_seq" && ff_mumps_seq_=yes || ff_mumps_seq_=no
 test "$ff_parmetis_ok" = yes -o -n "$TOOL_COMPILE_parmetis" && ff_parmetis_=yes || ff_parmetis_=no
 test "$ff_scotch_ok" = yes -o -n "$TOOL_COMPILE_scotch" && ff_scotch_=yes || ff_scotch_=no
+test "$ff_scotch_ok" = yes -a "$ff_scotch_h_ok" = yes && ff_scotch_core_=yes || ff_scotch_core_=no
 test "$ff_tetgen_ok" = yes -o -n "$TOOL_COMPILE_tetgen" && ff_tetgen_=yes || ff_tetgen_=no
 test "$ff_umfpack_ok" = yes -o -n "$TOOL_COMPILE_umfpack"  && ff_umfpack_=yes || ff_umfpack_=no
 test "$ff_parmmg_ok" = yes -o -n "$TOOL_COMPILE_parmmg"  && ff_parmmg_=yes || ff_parmmg_=no
+
+if test "$ff_parmetis_" = yes -a "$enable_parmetis" != no -a "$ff_mpi" = yes; then
+  if test -n "$TOOL_COMPILE_parmetis"; then
+    ff_PARMETIS_LIB_CORE="-L$ac_pwd/3rdparty/lib -lparmetis -lmetis"
+    ff_PARMETIS_INC_CORE="-I$ac_pwd/3rdparty/include"
+  else
+    ff_PARMETIS_LIB_CORE="${ff_where_lib_parmetis:--lparmetis} ${ff_where_lib_metis:--lmetis}"
+    ff_PARMETIS_INC_CORE="$ff_where_inc_parmetis"
+  fi
+  ff_save_CXX="$CXX"; ff_save_CPPFLAGS="$CPPFLAGS"
+  CXX="$MPICXX"; CPPFLAGS="$CPPFLAGS $ff_PARMETIS_INC_CORE"
+  AC_LANG_PUSH([C++])
+  AC_CHECK_HEADER([parmetis.h], [ff_parmetis_core_=yes], [ff_parmetis_core_=no],
+                  [[#include <mpi.h>
+#include <stdint.h>]])
+  AC_LANG_POP([C++])
+  CXX="$ff_save_CXX"; CPPFLAGS="$ff_save_CPPFLAGS"
+else
+  ff_parmetis_core_=no
+fi
+
+if test "$ff_parmetis_core_" = yes; then
+  AC_SUBST(PARMETIS_CORE_LIBS, "$ff_PARMETIS_LIB_CORE")
+  AC_SUBST(PARMETIS_CORE_CPPFLAGS, "-DFF_WITH_PARMETIS $ff_PARMETIS_INC_CORE")
+else
+  AC_SUBST(PARMETIS_CORE_LIBS, "")
+  AC_SUBST(PARMETIS_CORE_CPPFLAGS, "")
+fi
+
 
 AC_SUBST(DOWNLOADCOMPILE,$DOWNLOADCOMPILE)
 AM_CONDITIONAL([DOWNLOAD], [test "$enable_download" = yes])
@@ -2555,6 +2606,7 @@ AM_CONDITIONAL([PTHREAD], [test -n "$ff_pthread"])
 AM_CONDITIONAL([PTSCOTCH], [test "$ff_ptscotch_ok" = yes])
 AM_CONDITIONAL([SCALAPACK], [test "$ff_scalapack_ok" = yes])
 AM_CONDITIONAL([SCOTCH], [test "$ff_scotch_" = yes])
+AM_CONDITIONAL([SCOTCH_CORE], [test "$ff_scotch_core_" = yes])
 AM_CONDITIONAL([SLEPC], [test "$ff_slepc_ok" = yes])
 AM_CONDITIONAL([SLEPCCOMPLEX], [test "$ff_slepccomplex_ok" = yes])
 AM_CONDITIONAL([SUPERLU], [test "$ff_superlu_ok" = yes])
@@ -2596,6 +2648,7 @@ AC_CONFIG_FILES([Makefile
     examples/mpi/Makefile
     examples/bem/Makefile
     examples/hpddm/Makefile
+    examples/dmesh/Makefile
     examples/ffddm/Makefile
     examples/eigen/Makefile
     examples/examples/Makefile
@@ -2740,6 +2793,7 @@ if test "$enable_summary" = yes; then
   AC_MSG_NOTICE([ - MUMPS_seq: $ff_mumps_seq_])
   AC_MSG_NOTICE([ - NLOPT: $ff_nlopt_ok])
   AC_MSG_NOTICE([ - PARMETIS: $ff_parmetis_])
+  AC_MSG_NOTICE([ - PARMETIS_CORE: $ff_parmetis_core_])
   AC_MSG_NOTICE([ - PETSC: $ff_petsc_ok])
   AC_MSG_NOTICE([ - PETSCCOMPLEX: $ff_petsccomplex_ok])
   AC_MSG_NOTICE([ - PTHREAD: $ff_pthread_ok])

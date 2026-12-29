@@ -25,6 +25,11 @@
  along with Freefem++; if not, write to the Free Software
  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  */
+#include "AFunction.hpp"
+#include "FESpacen.hpp"
+#include "error.hpp"
+#include "lex.hpp"
+#include "throwassert.hpp"
 #ifndef REMOVE_CODE
  // to do  F. HECHT
 #ifdef __MWERKS__
@@ -481,7 +486,7 @@ class MatrixInterpolation : public OneOperator { public:
 	   return  new Op(args,t[0]->CastTo(args[0]),
 			  t[1]->CastTo(args[1]),
 			  t[2]->CastTo(args[2]),
-			  t[2]->CastTo(args[3])
+			  t[3]->CastTo(args[3])
 			  );
        else CompileError("Bug in MatrixInterpolation code nb != 2 or 3 ????? bizarre" );
        return 0;
@@ -1330,6 +1335,58 @@ MatriceMorse<R> * buildInterpolationMatrixT<FESpace,FESpace3>(const FESpace & Uh
 
      return funcBuildInterpolationMatrix2T(Uh,Vh,data);
 }
+
+template<class Mesh>
+KN<double> interpolatePoU(const DistributedMesh<Mesh>& DTh, const GFESpace<Mesh>& Uh_target){
+    // If target is P1, no need of interpolation
+    if (Uh_target.TFE[0] == &DataFE<Mesh>::P1){
+        return DTh.partitionOfUnity;
+    }
+
+    typedef GFESpace<Mesh> FESpaceSD;
+    FESpaceSD Vh_P1(*DTh.LocalMesh, DataFE<Mesh>::P1);
+
+    int data[4 + Uh_target.N];
+    data[0] = 0; data[1] = op_id; data[2] = 0; data[3] = 0;
+    for (int i = 0; i < Uh_target.N; ++i) data[4 + i] = 0;
+
+    // Build the interpolation matrix (scalar)
+    MatriceMorse<R>* M = buildInterpolationMatrixT<FESpaceSD,FESpaceSD>(Uh_target, Vh_P1 , data);
+    KN<double> result(Uh_target.NbOfDF, 0.0);
+    M->addMatMul(const_cast<double*>((const double*)DTh.partitionOfUnity),(double*)result);
+    delete M;
+    return result;
+}
+
+template<class Mesh>
+KN<long> restrictDOFPartial(const GFESpace<Mesh>& Wh, const GFESpace<Mesh>& Vhi, const KN<int>& n2o){
+    KN<long> inj(Wh.NbOfDF, -1L);
+    for (int kc = 0; kc < Wh.NbOfElements; ++kc){
+        const int kf = n2o[kc];
+        if (kf < 0) continue;
+        GFElement<Mesh> KC(&Wh, kc), KF(&Vhi, kf);
+        ffassert(KC.NbDoF() == KF.NbDoF());
+        for (int df = 0; df < KC.NbDoF(); ++df) inj[KC(df)] = KF(df);
+    }
+    return inj;
+}
+
+template<class Mesh>
+KN<long> restrictDOF(const GFESpace<Mesh>& Wh, const GFESpace<Mesh>& Vhi, const KN<int>& n2o){
+    KN<long> inj = restrictDOFPartial(Wh, Vhi, n2o);
+    ffassert(inj.min() != -1);
+    return inj;
+}
+
+template KN<double> interpolatePoU<Mesh3>(const DistributedMesh<Mesh3>&, const GFESpace<Mesh3>&);
+template KN<double> interpolatePoU<MeshS>(const DistributedMesh<MeshS>&, const GFESpace<MeshS>&);
+template KN<double> interpolatePoU<MeshL>(const DistributedMesh<MeshL>&, const GFESpace<MeshL>&);
+template KN<long> restrictDOFPartial<Mesh3>(const GFESpace<Mesh3>&, const GFESpace<Mesh3>&, const KN<int>&);
+template KN<long> restrictDOFPartial<MeshS>(const GFESpace<MeshS>&, const GFESpace<MeshS>&, const KN<int>&);
+template KN<long> restrictDOFPartial<MeshL>(const GFESpace<MeshL>&, const GFESpace<MeshL>&, const KN<int>&);
+template KN<long> restrictDOF<Mesh3>(const GFESpace<Mesh3>&, const GFESpace<Mesh3>&, const KN<int>&);
+template KN<long> restrictDOF<MeshS>(const GFESpace<MeshS>&, const GFESpace<MeshS>&, const KN<int>&);
+template KN<long> restrictDOF<MeshL>(const GFESpace<MeshL>&, const GFESpace<MeshL>&, const KN<int>&);
 
 
 MatriceMorse<R> *  buildInterpolationMatrix1(const FESpace & Uh,const KN_<double> & xx,const KN_<double> & yy ,int *data)
@@ -3930,6 +3987,7 @@ void  init_lgmat()
   Global.Add("restrict","(",new RestrictArray<pfes3>);// FH Jan 2014
   Global.Add("restrict","(",new RestrictArray<pfesS>);// PHT Apr 2019
   Global.Add("restrict","(",new RestrictArray<pfesL>);
+
 
   TheOperators->Add("=",
                       new OneOperator2_<KN<long>*,KN<long>*,const RestrictArray<pfes>::Op*,E_F_StackF0F0>(SetRestrict<pfes,1>),

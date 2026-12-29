@@ -327,11 +327,11 @@ public:
   Expression mapt[3],mapu[3];
   vector<Expression> what;
   vector<int> whatis; // 0 -> long , 1 -> array ???
+  Expression DTh = nullptr; // distributed mesh
   CDomainOfIntegration( const basicAC_F0 & args,typeofkind b=int2d,int ddim=2,int ddHat=0) // 3d
     :kind(b),d(ddim),dHat(ddHat==0 ? d : ddHat), Th(nullptr), what(args.size()-1),whatis(args.size()-1)
 
   {
-      
   //  isMeshS=surface;
  //   isMeshL=curve;
     mapt[0]=mapt[1]=mapt[2]=nullptr; // no map of intergration points for test function
@@ -340,11 +340,15 @@ public:
     if(d==2) // 2d
       Th=CastTo<pmesh>(args[0]);
     else if(d==3 && dHat==3){
-        Th=CastTo<pmesh3>(args[0]);}
+      // Check if distributed mesh
+      if(args[0].left() == atype<const DistributedMesh<Mesh3>**>()) DTh = CastTo<const DistributedMesh<Mesh3>**>(args[0]);
+      Th=CastTo<pmesh3>(args[0]);}
     else if(d==3 && dHat==2){
-        Th=CastTo<pmeshS>(args[0]);}
+      if (args[0].left() == atype<const DistributedMesh<MeshS>**>()) DTh = CastTo<const DistributedMesh<MeshS>**>(args[0]);
+      Th=CastTo<pmeshS>(args[0]);}
     else if(d==3 && dHat==1){
-        Th=CastTo<pmeshL>(args[0]);}
+      if (args[0].left() == atype<const DistributedMesh<MeshL>**>()) DTh = CastTo<const DistributedMesh<MeshL>**>(args[0]);
+      Th=CastTo<pmeshL>(args[0]);}
     else ffassert(0); // a faire
     int n=args.size();
 
@@ -505,10 +509,14 @@ inline int cestac(const complex<double_st> & z)
 class Problem  : public Polymorphic {
   //  typedef double R;
   static basicAC_F0::name_and_type name_param[] ;
-  static const int n_name_param =3+NB_NAME_PARM_MAT + NB_NAME_PARM_HMAT; // modi FH oct 2005 add tol_pivot 02/ 2007 add nbiter
+  static const int NB_NAME_PARM_DIST = 4; // prefix, fields, names, nearnullspace
+  static const int n_name_param =3+NB_NAME_PARM_MAT + NB_NAME_PARM_HMAT + NB_NAME_PARM_DIST; // modi FH oct 2005 add tol_pivot 02/ 2007 add nbiter
   int Nitem,Mitem;
   const int dim;
 public:
+  static const int DIM_DFES3 = 7; // solve problem on Dmesh3
+  static const int DIM_DFESS = 8; // solve problem on DmeshS
+  static const int DIM_DFESL = 9; // solve problem on DmeshL
  template<class FESpace>
   struct Data {
     typedef typename FESpace::Mesh Mesh;
@@ -521,15 +529,17 @@ public:
     typedef  CadnaType<complex<double> >::Scalaire cmplx_st;
     MatriceCreuse<double_st>  * AcadnaR;
     MatriceCreuse<cmplx_st>  * AcadnaC;
+    void* distSolveHandle; // Dmat of distribute backend
 
-    void init()  {pTh=nullptr; AcadnaR=nullptr;AcadnaC=nullptr; Uh.init(),Vh.init();AR.init();AC.init();}
+    void init()  {pTh=nullptr; AcadnaR=nullptr;AcadnaC=nullptr; distSolveHandle=nullptr; Uh.init(),Vh.init();AR.init();AC.init();}
+
     void destroy() {
       pTh=nullptr;
       Uh.destroy();
       Vh.destroy();
       AR.destroy();
       AC.destroy();
-
+      if (distSolveHandle) { g_distributedBackend->destroySolveHandle(distSolveHandle); distSolveHandle=nullptr; };
       if(AcadnaR) AcadnaR->destroy();
       if(AcadnaC) AcadnaC->destroy();
       }
@@ -594,6 +604,9 @@ public:
       dataptrS(stack)->init();
       else if(dim==5)
       dataptrL(stack)->init();
+      else if(dim==DIM_DFES3) dataptr3(stack)->init();
+      else if(dim==DIM_DFESS) dataptrS(stack)->init();
+      else if(dim==DIM_DFESL) dataptrL(stack)->init();
       else if(dim==6) dataptrCompo(stack)->init(); // allocation pour que les offset soit correct
   }
   void destroy(Stack stack)  const  {
@@ -601,6 +614,9 @@ public:
       else if(dim==3) dataptr3(stack)->destroy();
       else if(dim==4) dataptrS(stack)->destroy();
       else if(dim==5) dataptrL(stack)->destroy();
+      else if(dim==DIM_DFES3) dataptr3(stack)->destroy();
+      else if(dim==DIM_DFESS) dataptrS(stack)->destroy();
+      else if(dim==DIM_DFESL) dataptrL(stack)->destroy();
       else if(dim==6) dataptrCompo(stack)->destroy(); // allocation pour que les offset soit correct
   }
 
@@ -986,6 +1002,35 @@ struct OpArraytoLinearFormVG
 
 };
 
+template< class R, class MMesh >
+class E_F0_PoUWeight : public E_F0mps {
+  public:
+    Expression fOrig;
+    Expression DThExpr;
+    E_F0_PoUWeight(Expression f, Expression dth) : fOrig(f), DThExpr(dth) { }
+    AnyType operator()(Stack stack) const {
+      MeshPoint* mp = MeshPointStack(stack);
+      const DistributedMesh<MMesh>** pp =
+          GetAny<const DistributedMesh<MMesh>**>((*DThExpr)(stack));
+      const DistributedMesh<MMesh>& DTh = **pp;
+
+      if (DTh.overlap == 0) {
+        // No duplication of element: straightforward sum already exact
+        return SetAny<R>(GetAny<R>((*fOrig)(stack)));
+      }
+
+      const MMesh& Th = *DTh.LocalMesh;        
+      double lam[4];
+      mp->PHat.toBary(lam);
+      double pou = 0;
+      for (int j = 0; j < MMesh::Element::nv; ++j)
+        pou += lam[j] * DTh.partitionOfUnity[Th(mp->t, j)];
+      R v = GetAny<R>((*fOrig)(stack));
+      return SetAny<R>(v * pou);
+  }
+  operator aType() const { return atype<R>(); }
+};
+
 template<class R>
 class IntFunction  : public E_F0mps { public:
   typedef R Result;
@@ -996,7 +1041,13 @@ class IntFunction  : public E_F0mps { public:
   IntFunction(const basicAC_F0 & args) {
     di= dynamic_cast<A>(CastTo<A>(args[0]));
     fonc= CastTo<B>(args[1]);
-    ffassert(di && fonc); }
+    ffassert(di && fonc); 
+    if (di->DTh) {
+      if (di->d == 3 && di->dHat == 3) fonc = new E_F0_PoUWeight<R, Mesh3>(fonc, di->DTh);
+      else if (di->d == 3 && di->dHat == 2) fonc = new E_F0_PoUWeight<R, MeshS>(fonc, di->DTh);
+      else if (di->d == 3 && di->dHat == 1) fonc = new E_F0_PoUWeight<R, MeshL>(fonc, di->DTh);
+    }
+  }
 
   static ArrayOfaType  typeargs() { return ArrayOfaType(atype<A>(),atype<B>());}// all type
   AnyType operator()(Stack ) const;
@@ -1354,6 +1405,85 @@ template<class R>   void  Element_Op(MatriceElementaireSymetrique<R,FESpaceL> & 
 }
 
 
+template<class MMesh,class v_fes, class R>
+typename std::enable_if<!std::is_same<v_fes, v_dfes<MMesh>>::value >::type
+maybeDistributedExchange(v_fes* const&, KN_<R>&) {}
+
+template<class MMesh,class v_fes, class R>
+typename std::enable_if<std::is_same<v_fes, v_dfes<MMesh>>::value >::type
+maybeDistributedExchange(v_fes* const& f, KN_<R>& xx) {
+  distributedExchangeDispatch(f, xx);
+}
+
+template<class MMesh>
+inline bool distributedExchangeScaled(const DGFESpace<MMesh>& V) {
+  return V.DTh().overlap > 0;
+}
+
+template<class MMesh, class R>
+void distributedExchangeDispatch(v_dfes<MMesh>* f, KN_<R>& xx) {
+  GFESpace<MMesh>* fes = *f;
+  ffassert(fes);
+  const DGFESpace<MMesh>& V = dist(*fes);
+  ffassert(xx.N() == V.NbOfDF);
+  DistExchangeArgs<R> a;
+  a.handle = &V.exchangeHandle;
+  a.dofIntersectionDof = &V.dofIntersectionDof;
+  a.Ddof = &V.Ddof;
+  a.comm = V.DTh().comm;
+  a.xx = &xx;
+  a.scaled = distributedExchangeScaled(V);
+  g_distributedBackend->exchange(a);
+}
+
+template<class MMesh, class v_fes>
+typename std::enable_if<!std::is_same<v_fes, v_dfes<MMesh>>::value >::type
+maybeDistributedEvalCheck(v_fes* const&, DistributedEvalScope&) {}
+
+template<class MMesh, class v_fes>
+typename std::enable_if<std::is_same<v_fes, v_dfes<MMesh>>::value >::type
+maybeDistributedEvalCheck(v_fes* const& f, DistributedEvalScope& scope) {
+  GFESpace<MMesh>* fes = *f;
+  scope.check(fes ? dist(*fes).DTh().comm : nullptr);
+}
+
+// solve/problem on a distributed fespace : controle collectif, echange du second
+// membre, resolution par le backend. Fespace non distribue : rien, renvoie false.
+template<class MMesh, class v_fes, class R>
+typename std::enable_if<!std::is_same<v_fes, v_dfes<MMesh>>::value, bool>::type
+maybeDistributedSolve(vector<FEbase<R, v_fes>*>&, int, void**, MatriceCreuse<R>*, KN<R>*, KN<R>*,
+                      const Data_Sparse_Solver&, unsigned, const DistProblemParams&, DistributedEvalScope&) { return false; }
+
+template<class MMesh, class v_fes, class R>
+typename std::enable_if<std::is_same<v_fes, v_dfes<MMesh>>::value, bool>::type
+maybeDistributedSolve(vector<FEbase<R, v_fes>*>& u_h, int Nb, void** handle, MatriceCreuse<R>* A,
+                      KN<R>* B, KN<R>* X, const Data_Sparse_Solver& ds, unsigned given, const DistProblemParams& params,
+                      DistributedEvalScope& scope) {
+  v_fes* f = *(u_h[0]->pVh);
+  if (Nb != 1 || *(u_h[1]->pVh) != f)
+    ExecError("solve/problem on a distributed fespace: unknown and test functions must belong to the same fespace");
+  
+  GFESpace<MMesh>* fes = *f;
+  ffassert(fes);
+  const DGFESpace<MMesh>& V = dist(*fes);
+  scope.check(V.DTh().comm);                       // collectif : avant l'echange
+  maybeDistributedExchange<MMesh, v_fes>(f, *B);   // apres AssembleBC, comme rhs = varf(0, Udh)
+  DistSolveArgs<R> a;
+  a.handle = handle;
+  a.dofIntersectionDof = &V.dofIntersectionDof;
+  a.Ddof = &V.Ddof;
+  a.comm = V.DTh().comm;
+  a.overlap = V.DTh().overlap;
+  a.A = A ? dynamic_cast<HashMatrix<int, R>*>(A) : nullptr;
+  a.B = B;
+  a.X = X;
+  a.ds = &ds;
+  a.given = given;
+  a.params = &params;
+  g_distributedBackend->solve(a);
+  return true;
+}
+
 template<class R,class MMesh,class v_fes>
 AnyType OpArraytoLinearForm<R,MMesh,v_fes>::Op::operator()(Stack stack)  const
 {
@@ -1367,6 +1497,7 @@ AnyType OpArraytoLinearForm<R,MMesh,v_fes>::Op::operator()(Stack stack)  const
   pfes  &  pp= *GetAny<pfes * >((*l->ppfes)(stack));
   FESpaceT * pVh = *pp ;
   FESpaceT & Vh = *pVh ;
+  DistributedEvalScope dscope(IsDistributedFE<v_fes>::value);   // assemblage distribue : collectif
   double tgv= ff_tgv;
   if (l->nargs[0]) tgv= GetAny<double>((*l->nargs[0])(stack));
   long NbOfDF =  pVh ? Vh.NbOfDF: 0;
@@ -1417,6 +1548,8 @@ AnyType OpArraytoLinearForm<R,MMesh,v_fes>::Op::operator()(Stack stack)  const
     else
       AssembleBC<R,MMesh,FESpaceT,FESpaceT>(stack,Vh.Th,Vh,Vh,false,0,&xx,0,l->largs,tgv);
   }
+  maybeDistributedEvalCheck<MMesh, v_fes>(pp, dscope);   // avant l'echange
+  maybeDistributedExchange<MMesh, v_fes>(pp, xx);
   return SetAny<KN_<R> >(xx);
 }
 

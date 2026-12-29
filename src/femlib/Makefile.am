@@ -56,4 +56,7 @@ SparseLinearSolver.cpp \
 SolverSkyLine.hpp \
 VirtualSolverSparseSuite.hpp \
 VirtualSolverSkyLine.hpp \
-DataFindBoundary.hpp
+DataFindBoundary.hpp \
+PartitionDual.hpp \
+PartitionParmetis.hpp \
+PartitionScotch.hpp

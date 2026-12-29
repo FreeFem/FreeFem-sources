@@ -44,6 +44,7 @@ class vect_generic_v_fes;  // J. Morice : Added in 06/22
 class v_fes;
 class v_fes3;
 class v_fesS;
+template<class M> class v_dfes;
 class v_fesL;
 
 typedef generic_v_fes *pgenericfes;           // J. Morice : Added in 06/22
@@ -399,6 +400,159 @@ class v_fesS : public generic_v_fes {
   int getN(){ return N;}                // Morice : get the number of item of the FESpace
 };
 
+typedef void* pcommworld;
+
+// Args for automatic exchange of distributed rhs (for hook)
+template<class R>
+struct DistExchangeArgs {
+  void ** handle;
+  const KN<KN<long>>* dofIntersectionDof;
+  const KN<double>* Ddof;
+  pcommworld comm;
+  KN_<R>* xx;
+  bool scaled;
+};
+
+class Data_Sparse_Solver;
+template<class TypeIndex, class TypeScalaire>
+class HashMatrix;
+
+// Forward declaration of DistributedMesh and DGFESpace and dist() and factory
+template<class M> class DistributedMesh;
+template<class Mesh> class DGFESpace;
+
+template<class Mesh> const DGFESpace<Mesh>& dist(const GFESpace<Mesh>& Vh);
+
+template<class Mesh> GFESpace<Mesh>* newDistributedFESpace(const DistributedMesh<Mesh>& DTh, const GTypeOfFE<Mesh>& tfe, int nbequibe = 0, int* equibe = nullptr);
+
+// parametres de solve/problem ecrits par l'utilisateur (DistSolveArgs::given)
+enum { DIST_GIVEN_SOLVER = 1, DIST_GIVEN_EPS = 2, DIST_GIVEN_NBITER = 4, DIST_GIVEN_DIMKRYLOV = 8 };
+
+// parameters distributed in solve/problem
+template<class K> class FEbaseArrayKn;
+struct DistProblemParams {
+  string prefix;
+  KN<double>* fields = nullptr;
+  KN<String>* names = nullptr;
+  FEbaseArrayKn<double>* nearnullspace = nullptr;
+};
+
+template<class R>
+struct DistSolveArgs {
+  void ** handle;
+  const KN<KN<long>>* dofIntersectionDof;
+  const KN<double>* Ddof;
+  pcommworld comm;
+  int overlap;
+  HashMatrix<int, R>* A;
+  KN<R>* B;
+  KN<R>* X;
+  const Data_Sparse_Solver* ds;
+  unsigned given; // DIST_GIVEN_*
+  const DistProblemParams* params;
+};
+
+// Core-plugin interface providing distributed operations (PETSc)
+class DistributedBackend {
+  public :
+    virtual ~DistributedBackend() {}
+    virtual void exchange(DistExchangeArgs<double>& a);
+    virtual void exchange(DistExchangeArgs<Complex>& a);
+    virtual void destroyExchangeHandle(void* h) {};
+
+    virtual bool supportsSolve() const { return false; }
+    virtual void solve(DistSolveArgs<double>&);
+    virtual void solve(DistSolveArgs<Complex>&);
+    virtual void destroySolveHandle(void*) {};
+    virtual bool supportsScalar(bool isComplex) const {return true; }
+};
+extern DistributedBackend* g_distributedBackend;
+
+// FE space distribué
+template<class Mesh> class v_dfes : public generic_v_fes {
+ public:
+  typedef v_dfes<Mesh>* pfes;
+  typedef GFESpace<Mesh> FESpace;
+
+  static const int dHat = Mesh::RdHat::d, d = Mesh::Rd::d;
+  const int N;
+  const DistributedMesh<Mesh>* const *ppDTh;    // adr de la case Dmesh
+
+  CountPointer< FESpace > pVh;
+
+  Stack stack;    // the stack is use whith periodique expression
+
+  int nbcperiodic;
+  Expression *periodic;
+
+  operator FESpace *( ) {
+    throwassert(dHat == Mesh::RdHat::d);
+    if (!pVh || &dist(*pVh).DTh( ) != *ppDTh) pVh = CountPointer< FESpace >(update( ), true);
+    return pVh;
+  }
+  
+  FESpace *update( ){
+    assert(dHat == Mesh::RdHat::d);
+    if (!*ppDTh) return nullptr;
+    if (nbcperiodic) {
+      assert(periodic);
+      KN< int > ndfe;
+      bool ret = buildperiodic(stack, ndfe);
+      return ret ? buildupdate(ndfe) : buildupdate();
+    } else {
+    return buildupdate();
+    }
+  }
+
+  v_dfes(int NN, const DistributedMesh<Mesh>* const * ppdth, Stack s, int n, Expression *p)
+    : N(NN), ppDTh(ppdth), pVh(nullptr), stack(s), nbcperiodic(n), periodic(p) { }
+  v_dfes(int NN, const v_dfes *f, Stack s, int n, Expression *p)
+    : N(NN), ppDTh(f->ppDTh), pVh(nullptr), stack(s), nbcperiodic(n), periodic(p) {}
+
+  virtual ~v_dfes( ) { }
+  bool buildperiodic(Stack stack, KN< int > &ndfe);
+  virtual FESpace *buildupdate(KN< int > &) { return nullptr; }
+  virtual FESpace *buildupdate( ) { return nullptr; }
+
+  const void * getppTh(){ return ppDTh; } // Morice : get the pointer on the pointer of the mesh
+  void * getpVh(){ return pVh; }         // Morice : get the pointer of FESpace
+  void * getpVh()const{ return pVh; }         // Morice : get the pointer of FESpac
+  int getN(){ return N;}               
+};
+
+// Garde-fou de l'evaluation d'une fonction EF distribuee 
+// Une fonction EF distribuee n'est connue que sur le maillage local de son
+// rang : l'evaluer ailleurs donnerait une valeur fausse, sans erreur.
+template<class v_fes> struct IsDistributedFE { static const bool value = false; };
+template<class Mesh> struct IsDistributedFE< v_dfes<Mesh> > { static const bool value = true; };
+
+enum DistributedEvalStatus {
+  DEVAL_OK = 0,
+  DEVAL_OUTSIDE = 1,  // point hors du maillage local de la fonction
+  DEVAL_NOPOINT = 2   // point arbitraire : u(x,y,z), cout << u, real a = u
+};
+const char* distributedEvalMessage(int status);
+
+// Evaluation refusee. Hors scope : message du rang + ExecError (local).
+// Dans un scope : retient le premier refus, l'appelant renvoie 0.
+void distributedEvalFailure(int status, double x, double y, double z);
+bool distributedEvalDeferred();   // vrai a l'interieur d'un DistributedEvalScope
+
+// Ouvert autour d'une operation collective (int3d(DTh), varf -> Mat ou rhs) :
+// les refus sont differes, puis rendus collectifs par check().
+class DistributedEvalScope {
+ public:
+  explicit DistributedEvalScope(bool active = true);
+  ~DistributedEvalScope();        // pas de MPI : peut etre appele pendant une exception
+  bool active() const { return act; }
+  void check(pcommworld comm);    // collectif : ExecError sur tous les rangs
+ private:
+  bool act;
+  long nFail0;
+  DistributedEvalScope(const DistributedEvalScope &);
+  void operator=(const DistributedEvalScope &);
+};
+
 // 3D curve
 class v_fesL : public generic_v_fes {
  public:
@@ -569,6 +723,91 @@ class pfesS_tefk : public v_fesS {
     return *ppTh ? new FESpaceS(**ppTh, tefs, ndfe.size( ) / 2, ndfe) : nullptr;
   }
 };
+
+// 3D distributed
+template<class Mesh, class TypeOfFE>
+class pdfes_tef : public v_dfes<Mesh> {
+ public:
+  typedef const Mesh* pmeshT;
+  typedef GFESpace<Mesh> FESpace;
+  const TypeOfFE *tef;
+
+  pdfes_tef(const DistributedMesh<Mesh>* const* ppdth, const TypeOfFE *tt, Stack s = NullStack, int n = 0, Expression *p = nullptr)
+    : v_dfes<Mesh>(tt->N, ppdth, s, n, p), tef(tt) {
+    this->operator FESpace *( );
+  }
+  FESpace *buildupdate(KN< int > &ndfe) {
+    return *this->ppDTh ? newDistributedFESpace(**this->ppDTh, *tef, ndfe.size( ) / 2, ndfe) : nullptr;
+  }
+  FESpace *buildupdate( ) { return *this->ppDTh ? newDistributedFESpace(**this->ppDTh, *tef) : nullptr; }
+};
+
+template<class Mesh, class TypeOfFE>
+class pdfes_tefk : public v_dfes<Mesh> {
+ public:
+  typedef GFESpace<Mesh> FESpace;
+  const TypeOfFE **tef;
+  const int k;
+  KN< GTypeOfFE< Mesh > const * > atef;
+  GTypeOfFESum< Mesh > tefs;
+
+  static int sum(const TypeOfFE **l, int const TypeOfFE::*p, int n) {
+    int r = 0;
+    for (int i = 0; i < n; i++) r += l[i]->*p;
+    return r;
+  }
+
+  pdfes_tefk(const DistributedMesh<Mesh>* const * ppdth, const TypeOfFE **tt, int kk, Stack s = NullStack, int n = 0,
+             Expression *p = nullptr)
+    : v_dfes<Mesh>(sum(tt, &TypeOfFE::N, kk), ppdth, s, n, p), tef(tt),
+      k(kk), atef(kk, tt), tefs(atef)
+
+  {
+    this->operator FESpace *( );
+  }
+  FESpace *buildupdate( ) {
+    return *this->ppDTh ? newDistributedFESpace(**this->ppDTh, tefs) : nullptr;
+  }
+  virtual ~pdfes_tefk( ) { delete[] tef; }
+  FESpace *buildupdate(KN< int > &ndfe) {
+    return *this->ppDTh ? newDistributedFESpace(**this->ppDTh, tefs, ndfe.size( ) / 2, ndfe) : nullptr;
+  }
+};
+
+typedef v_dfes<MeshS>                  v_dfesS;
+typedef v_dfes<MeshS>*                 pdfesS;
+typedef pdfes_tef<MeshS, TypeOfFES>    pdfesS_tef;
+typedef pdfes_tefk<MeshS, TypeOfFES>   pdfesS_tefk;
+typedef v_dfes<Mesh3> v_dfes3;
+typedef v_dfes<Mesh3>* pdfes3;
+typedef pdfes_tef<Mesh3, TypeOfFE3> pdfes3_tef;
+typedef pdfes_tefk<Mesh3, TypeOfFE3> pdfes3_tefk;
+typedef v_dfes<MeshL>                 v_dfesL;
+typedef v_dfes<MeshL>*                pdfesL;
+typedef pdfes_tef<MeshL, TypeOfFEL>   pdfesL_tef;
+typedef pdfes_tefk<MeshL, TypeOfFEL>  pdfesL_tefk;
+
+template<> bool v_dfes<MeshS>::buildperiodic(Stack, KN<int>&);
+template<> bool v_dfes<Mesh3>::buildperiodic(Stack, KN<int>&);
+template<> bool v_dfes<MeshL>::buildperiodic(Stack, KN<int>&);
+
+template<class Mesh>
+class DMatrixInterpolation : public E_F0info {
+ public:
+  Expression dst, src;                       // v_dfes<Mesh>** : lignes, colonnes
+  static const int n_name_param = 5;
+  static basicAC_F0::name_and_type name_param[];
+  Expression nargs[n_name_param];
+  DMatrixInterpolation(const basicAC_F0& args, Expression d, Expression s) : dst(d), src(s) {
+    args.SetNameParam(n_name_param, name_param, nargs);
+  }
+  // remplit data[] (layout de dataInterpolate) et applique la politique d'options ; collectif
+  KN<int> data(Stack stack, int Ndst, int Nsrc, pcommworld comm) const;
+};
+
+template<class Mesh>
+int buildInterpolationMatrixD(const GFESpace<Mesh>&, const GFESpace<Mesh>&, const KN<long>&,
+                              const KN<int>&, HashMatrix<int, double>*&, KN<long>&);
 
 // 3D curve
 class pfesL_tef : public v_fesL {
@@ -945,7 +1184,6 @@ class FEbaseArray : public FEbaseArrayKn< K > {
   typedef typename v_fes::pfes pfes;
   typedef typename v_fes::FESpace FESpace;
 
-  // int N;
   FEbase< K, v_fes > **xx;
   FEbaseArray(const pfes *ppVh, int NN)
     : FEbaseArrayKn< K >(NN), xx(new FEbase< K, v_fes > *[std::max(NN, 1)]) {
@@ -990,6 +1228,18 @@ class FEbaseArray : public FEbaseArrayKn< K > {
   FEbaseArray(const FEbaseArray &);
   void operator=(const FEbaseArray &);
 };
+
+template< class K, class Mesh >
+inline std::pair< FEbase< K, v_dfes< Mesh > > *, int >
+get_element(const std::pair< FEbaseArray< K, v_dfes< Mesh > > *, int > &a, const long &n) {
+  return std::make_pair(*(*a.first)[n], a.second);
+}
+
+template< class K, class Mesh >
+inline FEbase< K, v_dfes< Mesh > > **
+get_element(FEbaseArray< K, v_dfes< Mesh > > **const &a, const long &n) {
+  return (**a)[n];
+}
 
 void GetPeriodic(const int d, Expression perio, int &nbcperiodic, Expression *&periodic);
 int GetPeriodic(Expression bb, Expression &b);// 1dhat
@@ -1042,6 +1292,28 @@ class E_FEcomp : public E_F0mps {
   }
   operator aType( ) const { return atype< Result >( ); }
 };
+
+//  1 : toutes les composantes, dans l'ordre, d'une meme fonction EF (transfert)
+// -2 : uniquement des composantes d'une meme fonction EF, desordonnees ou incompletes
+// -1 : autre melange (formules, plusieurs fonctions) : affectation par formule
+//  0 : aucune composante de fonction EF
+template<class K, class v_fes>
+int wholeFEArray(const E_Array& a, Expression& base) {
+  typedef E_FEcomp<K, v_fes> FEi;
+  int nFE = 0; bool ordered = true, sameFE = true; base = 0;
+  for (int i = 0; i < a.size(); ++i) {
+    const FEi* e = (a[i].left() == atype<typename FEi::Result>())
+                   ? dynamic_cast<const FEi*>(a[i].LeftValue()) : 0;
+    if (!e) continue;
+    if (nFE++ == 0) base = e->a0;
+    else if (e->a0 != base) sameFE = false;
+    if (e->comp != i || e->N != a.size()) ordered = false;
+  }
+  if (nFE == 0) return 0;
+  if (nFE < a.size() || !sameFE) return -1;
+  return ordered ? 1 : -2;
+}
+
 
 // typedef double R;
 typedef pair< FEbase< double, v_fes > *, int > aFEvarR;

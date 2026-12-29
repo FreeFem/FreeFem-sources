@@ -34,6 +34,7 @@
 *.o
 *.orig
 *.rej
+*.pvtu
 *.so
 *~
 *.dirstamp
@@ -324,6 +325,8 @@ src/mpi/lg.tab.cpp
 src/mpi/mymain.cpp
 src/mpi/sansrgraph.cpp
 src/mpi/compositeFESpace.cpp
+src/mpi/distributeMesh.cpp
+src/mpi/transferInterpolate.cpp
 *stamp-h
 *stamp-h1
 *test-driver
@@ -384,6 +387,9 @@ py-compile
 texinfo.tex
 md2edp
 md2edp.dSYM
+## Tracking files
+.clangd/
+compile_commands.json
 # Local Variables:
 # mode:conf
 # ispell-local-dictionary:"british"

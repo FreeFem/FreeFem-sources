@@ -1,14 +1,14 @@
-/* A Bison parser, made by GNU Bison 2.3.  */
+/* A Bison parser, made by GNU Bison 3.8.2.  */
 
-/* Skeleton interface for Bison's Yacc-like parsers in C
+/* Bison interface for Yacc-like parsers in C
 
-   Copyright (C) 1984, 1989, 1990, 2000, 2001, 2002, 2003, 2004, 2005, 2006
-   Free Software Foundation, Inc.
+   Copyright (C) 1984, 1989-1990, 2000-2015, 2018-2021 Free Software Foundation,
+   Inc.
 
-   This program is free software; you can redistribute it and/or modify
+   This program is free software: you can redistribute it and/or modify
    it under the terms of the GNU General Public License as published by
-   the Free Software Foundation; either version 2, or (at your option)
-   any later version.
+   the Free Software Foundation, either version 3 of the License, or
+   (at your option) any later version.
 
    This program is distributed in the hope that it will be useful,
    but WITHOUT ANY WARRANTY; without even the implied warranty of
@@ -16,9 +16,7 @@
    GNU General Public License for more details.
 
    You should have received a copy of the GNU General Public License
-   along with this program; if not, write to the Free Software
-   Foundation, Inc., 51 Franklin Street, Fifth Floor,
-   Boston, MA 02110-1301, USA.  */
+   along with this program.  If not, see <https://www.gnu.org/licenses/>.  */
 
 /* As a special exception, you may create a larger work that contains
    part or all of the Bison parser skeleton and distribute that work
@@ -33,129 +31,95 @@
    This special exception was added by the Free Software Foundation in
    version 2.2 of Bison.  */
 
-/* Tokens.  */
+/* DO NOT RELY ON FEATURES THAT ARE NOT DOCUMENTED in the manual,
+   especially those whose name start with YY_ or yy_.  They are
+   private implementation details that can be changed or removed.  */
+
+#ifndef YY_LG_LG_TAB_HPP_INCLUDED
+# define YY_LG_LG_TAB_HPP_INCLUDED
+/* Debug traces.  */
+#ifndef YYDEBUG
+# define YYDEBUG 1
+#endif
+#if YYDEBUG
+extern int lgdebug;
+#endif
+
+/* Token kinds.  */
 #ifndef YYTOKENTYPE
 # define YYTOKENTYPE
-   /* Put the tokens into the symbol table, so that GDB and other debuggers
-      know about them.  */
-   enum yytokentype {
-     IF = 258,
-     ELSE = 259,
-     SET = 260,
-     GTGT = 261,
-     LTLT = 262,
-     OR = 263,
-     AND = 264,
-     NE = 265,
-     EQ = 266,
-     GE = 267,
-     LE = 268,
-     DOTSLASH = 269,
-     DOTSTAR = 270,
-     MOINSMOINS = 271,
-     PLUSPLUS = 272,
-     UNARY = 273,
-     LNUM = 274,
-     DNUM = 275,
-     CNUM = 276,
-     ID = 277,
-     FESPACEID = 278,
-     IDPARAM = 279,
-     STRING = 280,
-     ENDOFFILE = 281,
-     INCLUDE = 282,
-     LOAD = 283,
-     BIDON = 284,
-     FOR = 285,
-     WHILE = 286,
-     BREAK = 287,
-     CONTINUE = 288,
-     RETURN = 289,
-     TRY = 290,
-     CATCH = 291,
-     THROW = 292,
-     TYPE = 293,
-     FUNCTION = 294,
-     FESPACE = 295,
-     FESPACE1 = 296,
-     FESPACE3 = 297,
-     FESPACES = 298,
-     FESPACEL = 299,
-     VGFESPACE = 300,
-     GFESPACE = 301,
-     PLUSEQ = 302,
-     MOINSEQ = 303,
-     MULEQ = 304,
-     DIVEQ = 305,
-     DOTMULEQ = 306,
-     DOTDIVEQ = 307,
-     ARROW = 308,
-     BORDER = 309,
-     SOLVE = 310
-   };
+  enum yytokentype
+  {
+    YYEMPTY = -2,
+    YYEOF = 0,                     /* "end of file"  */
+    YYerror = 256,                 /* error  */
+    YYUNDEF = 257,                 /* "invalid token"  */
+    UNARY = 258,                   /* UNARY  */
+    LNUM = 259,                    /* LNUM  */
+    DNUM = 260,                    /* DNUM  */
+    CNUM = 261,                    /* CNUM  */
+    ID = 262,                      /* ID  */
+    FESPACEID = 263,               /* FESPACEID  */
+    IDPARAM = 264,                 /* IDPARAM  */
+    STRING = 265,                  /* STRING  */
+    ENDOFFILE = 266,               /* ENDOFFILE  */
+    INCLUDE = 267,                 /* INCLUDE  */
+    LOAD = 268,                    /* LOAD  */
+    BIDON = 269,                   /* BIDON  */
+    FOR = 270,                     /* FOR  */
+    WHILE = 271,                   /* WHILE  */
+    IF = 272,                      /* IF  */
+    ELSE = 273,                    /* ELSE  */
+    BREAK = 274,                   /* BREAK  */
+    CONTINUE = 275,                /* CONTINUE  */
+    RETURN = 276,                  /* RETURN  */
+    TRY = 277,                     /* TRY  */
+    CATCH = 278,                   /* CATCH  */
+    THROW = 279,                   /* THROW  */
+    TYPE = 280,                    /* TYPE  */
+    FUNCTION = 281,                /* FUNCTION  */
+    FESPACE = 282,                 /* FESPACE  */
+    FESPACE1 = 283,                /* FESPACE1  */
+    FESPACE3 = 284,                /* FESPACE3  */
+    FESPACED3 = 285,               /* FESPACED3  */
+    FESPACES = 286,                /* FESPACES  */
+    FESPACEDS = 287,               /* FESPACEDS  */
+    FESPACEL = 288,                /* FESPACEL  */
+    FESPACEDL = 289,               /* FESPACEDL  */
+    VGFESPACE = 290,               /* VGFESPACE  */
+    GFESPACE = 291,                /* GFESPACE  */
+    DOTSTAR = 292,                 /* DOTSTAR  */
+    DOTSLASH = 293,                /* DOTSLASH  */
+    AND = 294,                     /* AND  */
+    OR = 295,                      /* OR  */
+    EQ = 296,                      /* EQ  */
+    NE = 297,                      /* NE  */
+    LE = 298,                      /* LE  */
+    GE = 299,                      /* GE  */
+    PLUSPLUS = 300,                /* PLUSPLUS  */
+    MOINSMOINS = 301,              /* MOINSMOINS  */
+    SET = 302,                     /* SET  */
+    LTLT = 303,                    /* LTLT  */
+    PLUSEQ = 304,                  /* PLUSEQ  */
+    MOINSEQ = 305,                 /* MOINSEQ  */
+    MULEQ = 306,                   /* MULEQ  */
+    DIVEQ = 307,                   /* DIVEQ  */
+    DOTMULEQ = 308,                /* DOTMULEQ  */
+    DOTDIVEQ = 309,                /* DOTDIVEQ  */
+    GTGT = 310,                    /* GTGT  */
+    ARROW = 311,                   /* ARROW  */
+    BORDER = 312,                  /* BORDER  */
+    SOLVE = 313                    /* SOLVE  */
+  };
+  typedef enum yytokentype yytoken_kind_t;
 #endif
-/* Tokens.  */
-#define IF 258
-#define ELSE 259
-#define SET 260
-#define GTGT 261
-#define LTLT 262
-#define OR 263
-#define AND 264
-#define NE 265
-#define EQ 266
-#define GE 267
-#define LE 268
-#define DOTSLASH 269
-#define DOTSTAR 270
-#define MOINSMOINS 271
-#define PLUSPLUS 272
-#define UNARY 273
-#define LNUM 274
-#define DNUM 275
-#define CNUM 276
-#define ID 277
-#define FESPACEID 278
-#define IDPARAM 279
-#define STRING 280
-#define ENDOFFILE 281
-#define INCLUDE 282
-#define LOAD 283
-#define BIDON 284
-#define FOR 285
-#define WHILE 286
-#define BREAK 287
-#define CONTINUE 288
-#define RETURN 289
-#define TRY 290
-#define CATCH 291
-#define THROW 292
-#define TYPE 293
-#define FUNCTION 294
-#define FESPACE 295
-#define FESPACE1 296
-#define FESPACE3 297
-#define FESPACES 298
-#define FESPACEL 299
-#define VGFESPACE 300
-#define GFESPACE 301
-#define PLUSEQ 302
-#define MOINSEQ 303
-#define MULEQ 304
-#define DIVEQ 305
-#define DOTMULEQ 306
-#define DOTDIVEQ 307
-#define ARROW 308
-#define BORDER 309
-#define SOLVE 310
 
-
-
-
+/* Value type.  */
 #if ! defined YYSTYPE && ! defined YYSTYPE_IS_DECLARED
-typedef union YYSTYPE
-#line 170 "lg.ypp"
+union YYSTYPE
 {
+#line 170 "lg.ypp"
+
  double dnum;
 
  /* <<YYSTYPE_lnum>> */
@@ -187,14 +151,20 @@ typedef union YYSTYPE
 /* ListCatch * clist_Catchs;*/
 
  vectorOfInst * endb;
-}
-/* Line 1529 of yacc.c.  */
-#line 193 "lg.tab.hpp"
-	YYSTYPE;
-# define yystype YYSTYPE /* obsolescent; will be withdrawn */
-# define YYSTYPE_IS_DECLARED 1
+
+#line 156 "lg.tab.hpp"
+
+};
+typedef union YYSTYPE YYSTYPE;
 # define YYSTYPE_IS_TRIVIAL 1
+# define YYSTYPE_IS_DECLARED 1
 #endif
+
 
 extern YYSTYPE lglval;
 
+
+int lgparse (void);
+
+
+#endif /* !YY_LG_LG_TAB_HPP_INCLUDED  */
