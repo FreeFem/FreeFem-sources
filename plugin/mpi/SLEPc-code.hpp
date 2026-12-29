@@ -330,13 +330,17 @@ AnyType eigensolver<Type, K, SType>::E_eigensolver::operator()(Stack stack) cons
                 PEPSetFromOptions(pep);
                 PEPSetUp(pep);
             }
+            // taille locale de la Mat, -1 si inconnue (Nest, ou Mat issue de MatConvert : ni _A ni _exchange)
+            const PetscInt ndofLocal = ptA->_A ? ptA->_A->getDof()
+                                     : (!isType && ptA->_exchange ? ptA->_exchange[0]->getDof() : -1);
             FEbaseArrayKn<K>* eigenvectors = nargs[3] ? GetAny<FEbaseArrayKn<K>*>((*nargs[3])(stack)) : nullptr;
             Vec* basis = nullptr;
             PetscInt n = 0;
             if(eigenvectors) {
                 ffassert(!isType);
-                PETSc::checkFEArrayLocalSize(eigenvectors, ptA->_A ? ptA->_A->getDof() : ptA->_exchange[0]->getDof(),
-                                PetscObjectComm((PetscObject)ptA->_petsc), "EPSSolve(vectors=)", false);
+                if(ndofLocal >= 0)
+                    PETSc::checkFEArrayLocalSize(eigenvectors, ndofLocal,
+                                    PetscObjectComm((PetscObject)ptA->_petsc), "EPSSolve(vectors=)", false);
                 if(eigenvectors->N > 0 && eigenvectors->get(0) && eigenvectors->get(0)->n > 0) {
                     n = eigenvectors->N;
                     basis = new Vec[n];
@@ -356,8 +360,9 @@ AnyType eigensolver<Type, K, SType>::E_eigensolver::operator()(Stack stack) cons
             PetscInt othern = 0;
             if(othervectors) {
                 ffassert(!isType);
-                PETSc::checkFEArrayLocalSize(othervectors, ptA->_A ? ptA->_A->getDof() : ptA->_exchange[0]->getDof(),
-                                PetscObjectComm((PetscObject)ptA->_petsc), "EPSSolve(lvectors=)", false);
+                if(ndofLocal >= 0)
+                    PETSc::checkFEArrayLocalSize(othervectors, ndofLocal,
+                                    PetscObjectComm((PetscObject)ptA->_petsc), "EPSSolve(lvectors=)", false);
                 if(othervectors->N > 0 && othervectors->get(0) && othervectors->get(0)->n > 0) {
                     othern = othervectors->N;
                     otherbasis = new Vec[othern];
