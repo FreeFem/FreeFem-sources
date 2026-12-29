@@ -794,7 +794,7 @@ class DMatrixInterpolation : public E_F0info {
 
 template<class Mesh>
 int buildInterpolationMatrixD(const GFESpace<Mesh>&, const GFESpace<Mesh>&, const KN<long>&,
-                              const KN<int>&, MatriceMorse<double>*&, KN<long>&);
+                              const KN<int>&, HashMatrix<int, double>*&, KN<long>&);
 
 // 3D curve
 class pfesL_tef : public v_fesL {
