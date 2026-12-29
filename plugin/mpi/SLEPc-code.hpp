@@ -333,6 +333,10 @@ AnyType eigensolver<Type, K, SType>::E_eigensolver::operator()(Stack stack) cons
             // taille locale de la Mat, -1 si inconnue (Nest, ou Mat issue de MatConvert : ni _A ni _exchange)
             const PetscInt ndofLocal = ptA->_A ? ptA->_A->getDof()
                                      : (!isType && ptA->_exchange ? ptA->_exchange[0]->getDof() : -1);
+            // SVD d'une Mat rectangulaire : vecteurs gauches sur les lignes, vecteurs droits sur les colonnes
+            const bool isSVD = std::is_same<SType, SVD>::value;
+            const bool rect = isSVD && !isType && ptA->_cnum && ptA->_exchange && ptA->_exchange[1];
+            const PetscInt ndofLocalOther = rect ? ptA->_exchange[1]->getDof() : ndofLocal;
             FEbaseArrayKn<K>* eigenvectors = nargs[3] ? GetAny<FEbaseArrayKn<K>*>((*nargs[3])(stack)) : nullptr;
             Vec* basis = nullptr;
             PetscInt n = 0;
@@ -340,12 +344,12 @@ AnyType eigensolver<Type, K, SType>::E_eigensolver::operator()(Stack stack) cons
                 ffassert(!isType);
                 if(ndofLocal >= 0)
                     PETSc::checkFEArrayLocalSize(eigenvectors, ndofLocal,
-                                    PetscObjectComm((PetscObject)ptA->_petsc), "EPSSolve(vectors=)", false);
+                                    PetscObjectComm((PetscObject)ptA->_petsc), isSVD ? "SVDSolve(lvectors=)" : "EPSSolve(vectors=)", false);
                 if(eigenvectors->N > 0 && eigenvectors->get(0) && eigenvectors->get(0)->n > 0) {
                     n = eigenvectors->N;
                     basis = new Vec[n];
                     for(int i = 0; i < n; ++i) {
-                        MatCreateVecs(ptA->_petsc, &basis[i], NULL);
+                        MatCreateVecs(ptA->_petsc, isSVD ? NULL : &basis[i], isSVD ? &basis[i] : NULL);
                         PetscScalar* pt;
                         VecGetArray(basis[i], &pt);
                         if(!(std::is_same<PetscScalar, double>::value && std::is_same<K, std::complex<double>>::value))
@@ -360,9 +364,9 @@ AnyType eigensolver<Type, K, SType>::E_eigensolver::operator()(Stack stack) cons
             PetscInt othern = 0;
             if(othervectors) {
                 ffassert(!isType);
-                if(ndofLocal >= 0)
-                    PETSc::checkFEArrayLocalSize(othervectors, ndofLocal,
-                                    PetscObjectComm((PetscObject)ptA->_petsc), "EPSSolve(lvectors=)", false);
+                if(ndofLocalOther >= 0)
+                    PETSc::checkFEArrayLocalSize(othervectors, ndofLocalOther,
+                                    PetscObjectComm((PetscObject)ptA->_petsc), isSVD ? "SVDSolve(rvectors=)" : "EPSSolve(lvectors=)", false);
                 if(othervectors->N > 0 && othervectors->get(0) && othervectors->get(0)->n > 0) {
                     othern = othervectors->N;
                     otherbasis = new Vec[othern];
@@ -371,7 +375,8 @@ AnyType eigensolver<Type, K, SType>::E_eigensolver::operator()(Stack stack) cons
                         PetscScalar* pt;
                         VecGetArray(otherbasis[i], &pt);
                         if(!(std::is_same<PetscScalar, double>::value && std::is_same<K, std::complex<double>>::value))
-                            distributedVec(ptA->_num, ptA->_first, ptA->_last, static_cast<K*>(*(othervectors->get(i))), pt, othervectors->get(i)->n);
+                                distributedVec(rect ? ptA->_cnum : ptA->_num, rect ? ptA->_cfirst : ptA->_first, rect ? ptA->_clast : ptA->_last,
+                                           static_cast<K*>(*(othervectors->get(i))), pt, othervectors->get(i)->n);
                         VecRestoreArray(otherbasis[i], &pt);
                     }
                 }
