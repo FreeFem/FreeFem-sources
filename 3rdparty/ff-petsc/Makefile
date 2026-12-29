@@ -123,7 +123,7 @@ endif
 
 ifneq ($(FC),)
 ifneq ($(TOOL_DYLIB_scalapack)$(TOOL_DYLIB_mumps),)
-PETSC_DOWNLOAD += --download-scalapack
+PETSC_DOWNLOAD += --download-scalapack --download-scalapack-commit=99f611b5612dfc3e7157bf0c20c0a94ca56d7ab1 --download-scalapack-cmake-arguments=-DBUILD_TESTING=OFF
 ifeq ($(WIN32DLLTARGET),)
 PETSC_DOWNLOAD += --download-mumps
 endif
@@ -135,8 +135,18 @@ endif
 endif
 
 ifneq ($(WIN32DLLTARGET),)
+WIN32_PATCH = petsc-win32.patch
 export MSYS2_ARG_CONV_EXCL := -DLAPACK_LIBRARIES;-DBLAS_LIBRARIES;-DTPL_BLAS_LIBRARIES
-COMMON_FLAGS += --with-shared-libraries=0 --with-mpiexec='/C/Program\ Files/Microsoft\ MPI/Bin/mpiexec'
+export PATH := $(DIR_INSTALL_REAL)/bin:$(DIR_INSTALL_REAL)/lib:$(PATH)
+ifdef COMPLEX_CASE
+export PATH := $(DIR_INSTALL_COMPLEX)/bin:$(DIR_INSTALL_COMPLEX)/lib:$(PATH)
+endif
+PETSC_DOWNLOAD += '--download-ptscotch-cmake-arguments=-DLIBSCOTCHERR=scotcherr -DLIBPTSCOTCHERR=ptscotcherr'
+ifneq ($(TOOL_DYLIB_mmg),)
+PETSC_DOWNLOAD += --download-mmg-cmake-arguments=-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--export-all-symbols
+endif
+PETSC_DOWNLOAD += --download-hypre-shared=0
+COMMON_FLAGS += --with-mpiexec='/C/Program\ Files/Microsoft\ MPI/Bin/mpiexec'
 PETSC_CXXFLAGS := -fno-stack-protector -Wno-format -Wno-format-extra-args
 ifneq ($(FC),)
 ifneq ($(TOOL_DYLIB_scalapack)$(TOOL_DYLIB_mumps),)
@@ -216,7 +226,7 @@ PETSc-complex:
 WHERE:../lib/WHERE.PETSc ../lib/WHERE.SLEPc
 
 ../lib/WHERE.PETSc:$(SRCDIR)/tag-install-real
-	-mkdir ../lib 2>/dev/null
+	mkdir -p ../lib
 	echo 'petsc LD -Wl,-rpath,"$(DIR_INSTALL_REAL)/lib" -L"$(DIR_INSTALL_REAL)/lib" -lpetsc' > $@
 	echo 'petsc INCLUDE -I"$(DIR_INSTALL_REAL)/include"' >> $@
 
@@ -235,7 +245,7 @@ $(SRCDIR)/tag-install-real :$(SRCDIR)/tag-make-real
 Makefile.inc:../../config.status Makefile Makefile-PETSc.inc
 	../../config.status --file="Makefile.inc:Makefile-PETSc.inc"
 
-$(SRCDIR)/tag-conf-real:$(SRCDIR)/tag-tar
+$(SRCDIR)/tag-conf-real:$(SRCDIR)/tag-tar Makefile
 	cd $(SRCDIR) && $(PYTHON) ./configure --prefix=$(DIR_INSTALL_REAL) \
 		$(FLAGS_CONF_PETSC_REAL) PETSC_ARCH=fr
 	test -f $(SRCDIR)/fr/lib/petsc/conf/petscvariables
@@ -265,13 +275,13 @@ WHERE-complex:../lib/WHERE.PETSc-complex ../lib/WHERE.SLEPc-complex
 
 ../lib/WHERE.PETSc-complex:$(SRCDIR)/tag-install-complex
 	test -e $(DIR_INSTALL_COMPLEX)/include/petsc.h
-	-mkdir ../lib 2>/dev/null
+	mkdir -p ../lib
 	echo 'petsccomplex LD -Wl,-rpath,"$(DIR_INSTALL_COMPLEX)/lib" -L"$(DIR_INSTALL_COMPLEX)/lib" -lpetsc' > $@
 	echo 'petsccomplex INCLUDE -I"$(DIR_INSTALL_COMPLEX)/include"' >> $@
 
 ../lib/WHERE.SLEPc-complex:
 	test -e $(DIR_INSTALL_COMPLEX)/include/slepc.h
-	-mkdir ../lib 2>/dev/null
+	mkdir -p ../lib
 	echo 'slepccomplex LD -Wl,-rpath,"$(DIR_INSTALL_COMPLEX)/lib" -L"$(DIR_INSTALL_COMPLEX)/lib" -lslepc' > $@
 	echo 'slepccomplex INCLUDE -I"$(DIR_INSTALL_COMPLEX)/include"' >> $@
 
@@ -318,16 +328,19 @@ WHERE-complex:
 WHERE-all:Makefile Make-petsc-download.mk
 	 $(MAKE) -f Makefile.complex $@
 endif
-$(SRCDIR)/tag-tar:$(PACKAGE)
-	-mkdir $(SRCDIR) 2>/dev/null
+$(SRCDIR)/tag-tar:$(PACKAGE) $(WIN32_PATCH)
+	mkdir -p $(SRCDIR)
 	-tar xzf $(PACKAGE) -C $(SRCDIR) --strip-components 1
 	cd $(SRCDIR) && patch -p1 < ../petsc-cmake-seq.patch && cd -
+ifneq ($(WIN32_PATCH),)
+	cd $(SRCDIR) && patch -p1 < ../$(WIN32_PATCH)
+endif
 	touch $@
 $(PACKAGE):
 	../getall -o PETSc -a
 
 ../lib/WHERE.SLEPc:
-	-mkdir ../lib 2>/dev/null
+	mkdir -p ../lib
 	test -e $(DIR_INSTALL_REAL)/include/slepc.h
 	echo 'slepc LD -Wl,-rpath,"$(DIR_INSTALL_REAL)/lib" -L"$(DIR_INSTALL_REAL)/lib" -lslepc' > $@
 	echo 'slepc INCLUDE -I"$(DIR_INSTALL_REAL)/include"' >> $@

@@ -76,6 +76,8 @@ ipopt/patch-IpBlas \
 ff-petsc/Makefile \
 ff-petsc/Makefile-PETSc.inc \
 ff-petsc/Makefile.complex \
+ff-petsc/petsc-cmake-seq.patch \
+ff-petsc/petsc-win32.patch \
 getall
 
 # FFCS: See [[file:../../../configure.ac::tools_problems_all_platforms]] for reasons why some tools may be deactivated

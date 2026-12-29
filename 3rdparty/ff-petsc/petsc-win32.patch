@@ -1,0 +1,99 @@
+--- a/config/BuildSystem/config/compilers.py
++++ b/config/BuildSystem/config/compilers.py
+@@ -356,7 +356,7 @@ class Configure(config.base.Configure):
+
+   def checkDynamicLoadFlag(self):
+     '''Checks that dlopen() takes RTLD_XXX, and defines PETSC_HAVE_RTLD_XXX if it does'''
+-    if self.setCompilers.dynamicLibraries:
++    if self.setCompilers.dynamicLibraries and self.setCompilers.headers.haveHeader('dlfcn.h'):
+       if self.checkLink('#include <dlfcn.h>\nchar *libname;\n', 'dlopen(libname, RTLD_LAZY);dlopen(libname, RTLD_NOW);dlopen(libname, RTLD_LOCAL);dlopen(libname, RTLD_GLOBAL)'):
+         self.addDefine('HAVE_RTLD_LAZY', 1)
+         self.addDefine('HAVE_RTLD_NOW', 1)
+diff --git a/config/BuildSystem/config/setCompilers.py b/config/BuildSystem/config/setCompilers.py
+index 9f5fede86e5..6cc87fcce65 100644
+--- a/config/BuildSystem/config/setCompilers.py
++++ b/config/BuildSystem/config/setCompilers.py
+@@ -2514,6 +2514,17 @@ class Configure(config.base.Configure):
+   def checkDynamicLinker(self):
+     '''Check that the linker can dynamically load shared libraries'''
+     self.dynamicLibraries = 0
++    if self.sharedLibraryExt == 'dll' and Configure.isMINGW(self.CC, self.log):
++      # checkSharedLinker() has already verified that the linker can build DLLs
++      code = '''HMODULE handle = LoadLibrary(TEXT("kernel32.dll"));
++(void)GetProcAddress(handle, "GetLastError");
++FreeLibrary(handle);'''
++      if self.checkLink('#include <windows.h>', code) and self.getExecutable(self.sharedLinker, resultName='dynamicLinker'):
++        self.dynamicLibraryFlags = self.sharedLibraryFlags[:]
++        self.dynamicLibraryExt = self.sharedLibraryExt
++        self.dynamicLibraries = 1
++        self.logPrint('Using the Windows API for dynamic loading')
++        return
+     if not self.headers.check('dlfcn.h'):
+       self.logPrint('Dynamic loading disabled since dlfcn.h was missing')
+       return
+--- a/config/PETSc/Configure.py
++++ b/config/PETSc/Configure.py
+@@ -470,6 +470,9 @@ prepend-path PATH "%s"
+       self.addMakeMacro('PETSC_FC_INCLUDES_INSTALL',self.headers.toStringNoDupes(allincludes_install,modinc(allincludes_install)))
+ 
+     LIB_DIR = os.path.join(self.installdir.dir,'lib')
++    # Native MinGW applications cannot resolve MSYS2 mount points
++    if os.environ.get('MSYSTEM') and self.setCompilers.isMINGW(self.setCompilers.CC, self.log):
++      LIB_DIR, _, _ = self.executeShellCommand(['cygpath', '-m', LIB_DIR], log=self.log)
+     self.addDefine('LIB_DIR','"'+LIB_DIR+'"')
+     # Use build dir here for 'make check' to work before 'make install'
+     PREINSTALL_LIB_DIR = os.path.join(self.petscdir.dir,self.arch.arch,'lib')
+--- a/config/PETSc/options/sharedLibraries.py
++++ b/config/PETSc/options/sharedLibraries.py
+@@ -91,7 +91,7 @@ class Configure(config.base.Configure):
+     return
+ 
+   def configureDynamicLibraries(self):
+-    '''Checks whether dynamic loading is available (with dlfcn.h and libdl)'''
++    '''Checks whether dynamic loading is available'''
+     if self.setCompilers.dynamicLibraries:
+       self.addDefine('HAVE_DYNAMIC_LIBRARIES', 1)
+     return
+--- a/src/ksp/pc/impls/hpddm/pchpddm.cxx
++++ b/src/ksp/pc/impls/hpddm/pchpddm.cxx
+@@ -3207,10 +3207,10 @@
+   PetscCall(PetscOptionsGetString(nullptr, nullptr, "-hpddm_dir", dir, sizeof(dir), nullptr));
+   PetscCall(PetscSNPrintf(lib, sizeof(lib), "%s/libhpddm_petsc", dir));
+-  PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_SELF, lib, dlib, 1024, found));
++  PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_SELF, lib, dlib, sizeof(dlib), found));
+ #if defined(SLEPC_LIB_DIR) /* this variable is passed during SLEPc ./configure when PETSc has not been configured   */
+   if (!*found) {           /* with --download-hpddm since slepcconf.h is not yet built (and thus can't be included) */
+     PetscCall(PetscStrncpy(dir, HPDDM_STR(SLEPC_LIB_DIR), sizeof(dir)));
+     PetscCall(PetscSNPrintf(lib, sizeof(lib), "%s/libhpddm_petsc", dir));
+-    PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_SELF, lib, dlib, 1024, found));
++    PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_SELF, lib, dlib, sizeof(dlib), found));
+   }
+ #endif
+@@ -3219,9 +3219,9 @@
+     if (flg) { /* if both PETSc and SLEPc are configured with --download-hpddm but PETSc has been configured without --download-slepc, one must ensure that libslepc is loaded before libhpddm_petsc */
+       PetscCall(PetscSNPrintf(lib, sizeof(lib), "%s/lib/libslepc", dir));
+-      PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_SELF, lib, dlib, 1024, found));
++      PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_SELF, lib, dlib, sizeof(dlib), found));
+       PetscCheck(*found, PETSC_COMM_SELF, PETSC_ERR_PLIB, "%s not found but SLEPC_DIR=%s", lib, dir);
+       PetscCall(PetscDLLibraryAppend(PETSC_COMM_SELF, &PetscDLLibrariesLoaded, dlib));
+       PetscCall(PetscSNPrintf(lib, sizeof(lib), "%s/lib/libhpddm_petsc", dir)); /* libhpddm_petsc is always in the same directory as libslepc */
+-      PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_SELF, lib, dlib, 1024, found));
++      PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_SELF, lib, dlib, sizeof(dlib), found));
+     }
+   }
+--- a/src/sys/dll/reg.c
++++ b/src/sys/dll/reg.c
+@@ -24,5 +24,5 @@
+   PetscCall(PetscStrlcat(libs, PETSC_LIB_NAME_SUFFIX, sizeof(libs)));
+   #endif
+-  PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_WORLD, libs, dlib, 1024, found));
++  PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_WORLD, libs, dlib, sizeof(dlib), found));
+   if (*found) {
+     PetscCall(PetscDLLibraryAppend(PETSC_COMM_WORLD, &PetscDLLibrariesLoaded, dlib));
+@@ -33,5 +33,5 @@
+     PetscCall(PetscStrlcat(libs, PETSC_LIB_NAME_SUFFIX, sizeof(libs)));
+   #endif
+-    PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_WORLD, libs, dlib, 1024, found));
++    PetscCall(PetscDLLibraryRetrieve(PETSC_COMM_WORLD, libs, dlib, sizeof(dlib), found));
+     if (*found) PetscCall(PetscDLLibraryAppend(PETSC_COMM_WORLD, &PetscDLLibrariesLoaded, dlib));
+   }

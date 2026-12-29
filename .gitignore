@@ -233,6 +233,11 @@ examples/bamg/test/*.mtr
 examples/chapt3/J.txt
 examples/chapt3/graph.txt
 examples/eigen/machinefile
+examples/hpddm/*.pvtu
+examples/hpddm/dump-[23]d_*
+examples/hpddm/navier-stokes-2d_*
+examples/hpddm/stokes-mat-binary*
+examples/hpddm/stokes-rhs-binary*
 examples/plugin/ThFF.txt
 examples/plugin/ThFF_Metric.txt
 examples/plugin/TriQA.txt
