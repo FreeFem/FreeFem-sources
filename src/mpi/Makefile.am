@@ -31,9 +31,13 @@ CXXLD = $(STATICTOOL) $(CXX)
 
 # MPI may not be installed. Checked in configure.ac
 bin_PROGRAMS = $(MPIPROG)
-bin_SCRIPTS = $(MPISCRIPT)
 EXTRA_PROGRAMS = FreeFem++-mpi
-EXTRA_SCRIPTS = ff-mpirun
+
+if MPI
+if !FFCS_PROVIDES_MPI
+bin_SCRIPTS = ff-mpirun
+endif
+endif
 EXTRA_DIST = ff-mpirun.in
 
 # FFCS: visualization stream redirection

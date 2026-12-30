@@ -1,12 +1,9 @@
 ; Creating a FreeFem++ package for Microsoft Windows with Inno Setup
 ; $Id$
 ;;  m4 def
-;; `DHOSTOS' = HOSTOS
 ;; `SIZEOFPTR' = SIZEOFPTR
 ;; ifelse(SIZEOFPTR,64, define(`SUFF64',`-64' ),define(`SUFF64',`' ))
 ;; define(IFMPI,ifelse(len(MPIPROG),0,; ,))
-;; define(IFMGW32,ifelse(SIZEOFPTR,32,,;))
-;; define(IFMGW64,ifelse(SIZEOFPTR,64,,;))
 ;; define(IFPETSC,ifelse(len(FFPETSC),0,; ,))
 
 

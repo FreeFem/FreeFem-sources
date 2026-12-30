@@ -22,7 +22,7 @@
 
 
 
-if FFCS_MPIOK
+if MPI
 # compile nothing if no mpi ... 
 LIST_COMPILE=@TOOL_DYLIB_mumps@ MPICG.$(DYLIB_SUFFIX) \
 mpi-cmaes.$(DYLIB_SUFFIX) @TOOL_DYLIB_parmetis@ @TOOL_DYLIB_parmmg@ @TOOL_DYLIB_hpddm@ @TOOL_DYLIB_bemtool@ 

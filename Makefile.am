@@ -83,8 +83,6 @@ EXTRA_DIST=README.md CHANGELOG.md AUTHORS\
 	etc/config/m4/ax_lib_gsl.m4 \
 	etc/config/m4/regtests.m4 \
 	etc/config/m4/acmacros.m4 \
-	etc/config/m4/ax_openmp.m4 \
-	etc/config/m4/tags.rOZFHw \
 	etc/config/m4/WindowsPackage.m4 \
 	etc/FreeFem++.app/Contents \
 	etc/FreeFem++.app/Contents/Resources \
@@ -230,7 +228,7 @@ WindowsPackage.iss: etc/config/m4/WindowsPackage.m4 configure.ac Makefile.am
 	sed -i 's;$(FF_prefix_petsc);/c/Program\\ Files/FreeFem++/ff-petsc;g' plugin/seq/WHERE_LIBRARY-config
 	m4 -DVERSION='$(VERSION)$(ADD_PACKAGE_NAME)' \
 	-DMPIPROG='$(MPIPROG)' -DSIZEOFPTR='$(SIZEOF_PTRINBIT)' \
-	-DHOSTOS='$(host_os)' -DFFPETSC='$(FF_prefix_petsc_win32)' \
+	-DFFPETSC='$(FF_prefix_petsc_win32)' \
 	 etc/config/m4/WindowsPackage.m4  > WindowsPackage.iss
 	echo loadpath += '"!\."'  >freefem++.pref
 	echo includepath += '"!\idp"'  >>freefem++.pref
