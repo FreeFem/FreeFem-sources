@@ -75,7 +75,6 @@ jobs:
             mingw-w64-ucrt-x86_64-openblas
             mingw-w64-ucrt-x86_64-msmpi
             mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ntldd
             make
             m4
             patch
@@ -129,7 +128,7 @@ jobs:
         with:
           path: |
             ${{ steps.petsc-info.outputs.win_home }}/freefem/ff-petsc
-          key: "petsc-Full version MS-MPI-${{ steps.petsc-info.outputs.image }}-${{ matrix.build_type }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile') }}"
+          key: "petsc-Full version MS-MPI-${{ steps.petsc-info.outputs.image }}-${{ matrix.build_type }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile', '3rdparty/ff-petsc/*.patch') }}"
 
       - name: Configure
         run: |

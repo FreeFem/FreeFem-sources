@@ -21,7 +21,7 @@
 # E-MAIL  : ...
 
 EXTRA_DIST = launchff++.cpp
-LDADD2 = $(ARPACKLIBS) $(UMFPACKLIBS) $(BLASLIBS) $(G2CLIB)  $(FF_ZLIB)
+
 # remark the libff.dll was splited in 6 because ld trap
 # to much routine => memory fault in ld
 # but now I see thant the couple allocation/delete
@@ -67,14 +67,14 @@ all-local: $(WIN32DLLTARGET)
 # correctly built.
 
 if ENABLE_FFCS
-win32-dll-target: FreeFem++.exe ff-c++ md2edp.exe
-	-for i in $(LDADD2) ; do case $$i in *.dll) echo cp -p $$i .; cp -p $$i . ;; esac ; done
-	echo "on a fini"
+win32_programs = FreeFem++.exe ff-c++ md2edp.exe
 else
-win32-dll-target: FreeFem++.exe FreeFem++-nw.exe bamg.exe cvmsh2.exe launchff++.exe ff-c++ md2edp.exe $(MPIPROG)
+win32_programs = FreeFem++.exe FreeFem++-nw.exe bamg.exe cvmsh2.exe launchff++.exe ff-c++ md2edp.exe $(MPIPROG)
+endif
+
+win32-dll-target: $(win32_programs)
+if !ENABLE_FFCS
 	-cp ../nw/ffglut.exe . 2> /dev/null
-	-for i in $(LDADD2) ; do case $$i in *.dll) echo cp -p $$i .; cp -p $$i . ;; esac ; done
-	echo "on a fini"
 endif
 
 libff.dll: $(FFD_OBJ0) $(FFD_OBJ_AR) $(FFD_OBJ_AC) $(FFD_OBJ_AL) $(FFD_OBJ1) $(FFD_OBJ2) ../lglib/lg.tab.o
