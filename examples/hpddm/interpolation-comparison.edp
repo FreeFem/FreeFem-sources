@@ -411,7 +411,7 @@ macro NATIVEPART(ic, TSG, TDG, NA, NB, MT, DT, TR, VTK, PS, PD)
            des deux est en cause. */
         {
             real[int] cst(4);
-            transferCoverage(Pl, cst);
+            dbgTransferCoverage(Pl, cst);
             int nEmp = int(cst[0]), nPar = int(cst[1]), gEmp = 0, gPar = 0;
             mpiAllReduce(nEmp, gEmp, mpiCommWorld, mpiSUM);
             mpiAllReduce(nPar, gPar, mpiCommWorld, mpiSUM);

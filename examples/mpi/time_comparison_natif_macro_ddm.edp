@@ -3,7 +3,7 @@
 
 // ---------------------------------------------------------------------
 //  Comparaison temps et memoire : interpolation native (interpolateD,
-//  transferPlan, interpolateMat) contre macro_ddm (VecInterpolate,
+//  transferPlan, dbgInterpolateMat) contre macro_ddm (VecInterpolate,
 //  MatInterpolate).
 //
 //  Deux usages sont compares, chacun contre son equivalent macro_ddm :
@@ -16,7 +16,7 @@
 //                                       puis P * u (MatMult)
 //                            plan     : transferPlan, puis rejeu
 //                                       interpolateD(Pl, u, v)
-//                            natmat   : transferPlan + interpolateMat +
+//                            natmat   : transferPlan + dbgInterpolateMat +
 //                                       constructor, puis P * u (MatMult)
 //
 //  On ne compare donc jamais un premier appel macro_ddm a un rejeu natif.
@@ -258,7 +258,7 @@ macro CASE(PS, PD)
                         Mat MS(WdS); Mat MD(WdD);
                         int[int] num; GlobalNumbering(MS, num);
                         matrix lm; real[int] col;
-                        interpolateMat(Pl, num, lm, col);
+                        dbgInterpolateMat(Pl, num, lm, col);
                         constructor(P, MD, MS, lm, numbering = col);)
       real[int] w(ex[].n);
       APPLY(w = P * u[];)

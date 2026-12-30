@@ -23,7 +23,7 @@
 //      macro_ddm refait tout a chaque appel ; interpolateD aussi, ce qui rend
 //      la comparaison equitable. Le rejeu sur plan conserve n'est pas mesure :
 //      aucun exemple FreeFEM ne rejoue un transfert sur une paire de maillages
-//      inchangee, et l'operateur assemble (interpolateMat) est de toute facon
+//      inchangee, et l'operateur assemble (dbgInterpolateMat) est de toute facon
 //      la bonne voie quand on veut appliquer plusieurs fois.
 //   2. MEMOIRE. storageused() est un compteur d'allocation COURANTE
 //      (mallinfo2().uordblks) : il donne la memoire RETENUE apres coup, pas le

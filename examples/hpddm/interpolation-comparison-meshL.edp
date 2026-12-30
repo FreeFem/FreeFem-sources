@@ -147,7 +147,7 @@
 //      exact, P2 -> P1 aussi ; seuls P2 -> P3 et P3 -> P3 peuvent echouer. Ce
 //      qui distingue P3 est la position de ses DDL interieurs, a t = 1/3 et
 //      2/3, la ou P2 n'a qu'un milieu ;
-//    * ce n'est PAS un trou de couverture : transferCoverage rapporte 0 DDL
+//    * ce n'est PAS un trou de couverture : dbgTransferCoverage rapporte 0 DDL
 //      vide et un poids minimum de 1. Il rapporte en revanche des DDL
 //      PARTIELS -- servis par plusieurs fragments source, donc recombines --
 //      et les DDL fautifs sont un sous-ensemble de ceux-la ;
@@ -462,7 +462,7 @@ macro BENCH(ic, TSG, TDG, MA, MB, NA, NB, PS, PD)
            des deux est en cause. */
         {
             real[int] cst(4);
-            transferCoverage(Pl, cst);
+            dbgTransferCoverage(Pl, cst);
             int nEmp = int(cst[0]), nPar = int(cst[1]), gEmp = 0, gPar = 0;
             mpiAllReduce(nEmp, gEmp, mpiCommWorld, mpiSUM);
             mpiAllReduce(nPar, gPar, mpiCommWorld, mpiSUM);

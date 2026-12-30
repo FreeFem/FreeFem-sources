@@ -17,7 +17,7 @@ static const double COVER_ONE_TOL = 1e-9;
 static double transferTolN = 0.0;
 static double transferTolT = 0.0;
 static const int OCC_G = 32; // cellules par axe de la carte d'occupation
-static long transferOccupancy = 1; // 0 ; filtre historique (barycentre), pour comparer
+static long transferUncovered = 1; // DDL destintation hors de la source : 0 silence, 1 avertissement, 2 erreur collective
 
 template<class Mesh>
 double localMaxEdgeLength(const Mesh& Th) {
@@ -477,6 +477,39 @@ static void exchangeOccupancy(pcommworld comm, const DistributedMesh<Mesh2>& Dds
 #endif
 }
 
+// Sous-maillage des elements marques, dans l'ordre du parent. Cas general : truncmesh.
+template<class Mesh>
+static Mesh* extractElements(const Mesh& Th, KN<int>& mask, int) {
+  return truncmesh(Th, 1, (int*)mask, false, 9999, 1e-7, 1L, true, false);
+}
+
+// Volume : copie directe. truncmesh refait un arbre de recherche et un nettoyage pour
+// recoller des sommets que le parent partage deja. Pas de triangles de bord : ni les DDL
+// ni la localisation ne s'en servent.
+static Mesh3* extractElements(const Mesh3& Th, KN<int>& mask, int nkept) {
+  KN<int> num(Th.nv, -1);
+  for (int k = 0; k < Th.nt; ++k)
+    if (mask[k]) for (int i = 0; i < 4; ++i) num[Th(k, i)] = 0;
+  int nv = 0;
+  for (int i = 0; i < Th.nv; ++i) if (num[i] == 0) num[i] = nv++;
+
+  Vertex3* v = new Vertex3[nv];
+  Tet*     t = new Tet[nkept];
+  for (int i = 0; i < Th.nv; ++i)
+    if (num[i] >= 0) { Vertex3& w = v[num[i]]; w.x = Th(i).x; w.y = Th(i).y; w.z = Th(i).z; w.lab = Th(i).lab; }
+  int kt = 0;
+  for (int k = 0; k < Th.nt; ++k) {
+    if (!mask[k]) continue;
+    int iv[4];
+    for (int i = 0; i < 4; ++i) iv[i] = num[Th(k, i)];
+    t[kt++].set(v, iv, Th[k].lab);
+  }
+  ffassert(kt == nkept);
+  Mesh3* frag = new Mesh3(nv, nkept, 0, v, t, new Triangle3[0]);
+  frag->BuildAdj();          // le constructeur ne le fait pas sans triangles de bord
+  return frag;
+}
+
 template<class Mesh>
 static Mesh* buildFragmentFor(const Mesh& Loc, const BBox& target, KN<int>& n2o, const KN<int>* usable = nullptr,
                               const OccGrid* occ = nullptr, double epsT = 0.0, double epsN = 0.0) {
@@ -508,7 +541,7 @@ static Mesh* buildFragmentFor(const Mesh& Loc, const BBox& target, KN<int>& n2o,
   }
   if (nkept == 0) { n2o = KN<int>(0); return nullptr; }
 
-  Mesh* frag = truncmesh(Loc, 1, (int*)mask, false, 9999, 1e-7, 1L, true, false);
+  Mesh* frag = extractElements(Loc, mask, nkept);
   ffassert(frag && frag->nt > 0);
 
   //frag->BuildGTree();
@@ -824,31 +857,35 @@ static void applyOp(const TransferOp& A, const KN_<R>& x, KN<R>& y) {
     }
 }
 
-static void reportCoverage(const CoverStats& s, pcommworld comm, const char* where) {
-    long glo[2] = { s.nEmpty, s.nPartial };
-    double gmin = s.vmin;
-    int rank = 0;
+// DDL destination non couverts : comptes sur tous les rangs (recouvrement compris), signales a CHAQUE plan.
+// Avec transferUncovered = 2, detruit P et leve une erreur collective.
+template<class Mesh>
+static void reportCoverage(TransferPlan<Mesh>* P, const char* where) {
+    const CoverStats s = coverageOf(P->cover);
+    pcommworld comm = P->Dsrc->comm;
+    long loc[3] = { s.nEmpty, s.nPartial, s.nRows };
+    long glo[3] = { loc[0], loc[1], loc[2] };
     #ifdef PARALLELE
-    {
-        long loc[2] = { s.nEmpty, s.nPartial };
-        double vmin = s.vmin;
-        MPI_Comm cw = ffComm(comm);
-        MPI_Allreduce(loc,  glo,  2, MPI_LONG,   MPI_SUM, cw);
-        MPI_Allreduce(&vmin,&gmin,1, MPI_DOUBLE, MPI_MIN, cw);
-        MPI_Comm_rank(cw, &rank);
-    }
+    MPI_Allreduce(loc, glo, 3, MPI_LONG, MPI_SUM, ffComm(comm));
     #endif
-    if (rank != 0) return;
-    static int warned = 0;
-    if (glo[0] > 0 && warned < 3) {
-        cerr << "Warning: " << where << " : " << glo[0]
-             << " destination dof(s) are not covered by any source fragment"
-                " and are set to zero (min cover = " << gmin << ")." << endl;
-        if (++warned == 3) cerr << "Warning: further coverage warnings suppressed." << endl;
+    const bool root = (commRank(comm) == 0);
+    if (glo[1] > 0 && verbosity > 0 && root)
+        cout << " -- " << where << ": " << glo[1] << " destination dof(s) only partially covered" << endl;
+    if (glo[0] == 0) return;
+
+    if (agreeOnStatus(transferUncovered == 2 ? 1 : 0, comm)) {
+        std::string msg = std::string(where) + ": " + std::to_string(glo[0]) + " destination dof(s) of "
+                        + std::to_string(glo[2]) + " are outside the source mesh (transferUncovered = 2)";
+        P->destroy();
+        distributedError(comm, msg.c_str());
     }
-    if (glo[1] > 0 && verbosity > 0)
-        cout << " -- transferPlan: " << glo[1]
-             << " destination dof(s) only partially covered (min cover = " << gmin << ")" << endl;
+    if (transferUncovered != 0 && root) {
+        static bool first = true;
+        cerr << "Warning: " << where << ": " << glo[0] << " destination dof(s) of " << glo[2]
+             << " are outside the source mesh and set to zero." << endl;
+        if (first) cerr << "  (transferUncovered = 0: no warning, = 2: error; transferCoverage(plan, c[]) locates them)" << endl;
+        first = false;
+    }
 }
 
 template<class Mesh>
@@ -909,7 +946,7 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
     const int* iU2V = data + 4;
     op = (op == 3) ? op_dz : op;
     const What_d whatd = (What_d)(1 << op);
-    const double eps = 1.0e-10;
+    const double eps = 1.0e-13;
 
     const int nbdfVK = tfeSrc->NbDoF;
     const int NVh    = tfeSrc->N;
@@ -930,6 +967,7 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
     double* v = kv;
     std::vector<int>   jf(nbp, -1), kf(nbp, -1);
     std::vector<char>  found(nbp, 0);
+    std::vector<char>  need(nbp, 0);         // point utile : au moins un DDL pas encore traite
     std::vector<RdHat> xh(nbp);
 
     KN<bool> fait(dstVh.NbOfDF); fait = false;
@@ -945,7 +983,14 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
         ipmat.set(KU);
         const Element& TU = dstVh.Th[it];
 
+        // un point dont tous les DDL ont ete traites par un element precedent n'est pas relocalise
+        std::fill(need.begin(), need.end(), 0);
+        for (int i = 0; i < ipmat.ncoef; ++i)
+            if (!fait[KU(ipmat.dofe[i])]) need[ipmat.p[i]] = 1;
+
         for (int p = 0; p < nbp; ++p) {
+            found[p] = 0;
+            if (!need[p]) continue;
             int j = -1, k = -1;
             found[p] = L.locate(TU(ipmat.P[p]), j, k, xh[p]) ? 1 : 0;
             jf[p] = j; kf[p] = k;
@@ -1012,6 +1057,8 @@ template<class Mesh>
 static bool detectTolerances(const GFESpace<Mesh>& dstVh, const std::vector<Mesh*>& frags,
                              pcommworld comm, double& tolN, double& tolT)
 {
+    // En volume, un point est dans un tetraedre ou n'y est pas : LocateByDim<3> rend toujours dist2 = 0
+    if ((int)Mesh::Element::RdHat::d == (int)Mesh::Rd::d) return true;
     double dMax = 0.0, rel = 0.0, hRef = 0.0;
     long   nOK = 0;
     {
@@ -1143,12 +1190,11 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
 
     const int nproc = commSize(Dsrc.comm);
     if (nproc == 1) {
-        P->chi = interpolatePoU(Dsrc, srcVh);
+        // np = 1: PoU = 1, empty mask yields weight of 1
         std::vector<Mesh*> one1(1, const_cast<Mesh*>(&srcVh.Th));
         std::vector<KN<double>> mask1(1);
-        mask1[0].resize(srcVh.NbOfDF); mask1[0] = P->chi;
         buildFragmentOperators(dstVh, srcVh, one1, mask1, data, P->op, P->ndFrag, P->colOffset, P->cover, tolN, tolT);
-        reportCoverage(coverageOf(P->cover), P->comm, where);
+        reportCoverage(P, where);
         P->path = XFER_SINGLE_RANK;
         return P;        
     }
@@ -1212,7 +1258,7 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
     std::vector<Mesh*>        keepFrags;
     std::vector<KN<double> >  keepDof;
 
-    const bool useOcc = ((int)Mesh::Element::RdHat::d == (int)Mesh::Rd::d) && transferOccupancy;
+    const bool useOcc = ((int)Mesh::Element::RdHat::d == (int)Mesh::Rd::d);
     OccOptions oo; oo.epsT = tolT; oo.epsN = tolN;     // tolerances deja finales en volume
     collectFragments(Dsrc, srcVh, Ddst, P->sendToRanks, P->recvFromRanks,
                      [](int, const Mesh&, const KN<double>&) {},
@@ -1242,7 +1288,7 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
     ffassert((int)P->colOffset.size() == P->recvFromRanks.n+1);
     ffassert((int)P->ndFrag.size() == P->recvFromRanks.n);
 
-    reportCoverage(coverageOf(P->cover), P->comm, where);
+    reportCoverage(P, where);
     P->path = XFER_GENERAL;
     return P;
 }
@@ -1259,9 +1305,7 @@ static void applyTransferPlan(const TransferPlan<Mesh>& P, const KN<R>& srcU, KN
     }
 
     if (P.path == XFER_SINGLE_RANK) {
-        KN<R> scaledU(srcU.n);
-        for (int d = 0; d < srcU.n; ++d) scaledU[d] = srcU[d] * P.chi[d];
-        applyOp(P.op, scaledU, dstU); 
+        applyOp(P.op, srcU, dstU); 
     } else {
         std::vector<KN<R> > subOut(P.sendToRanks.n);
         std::vector<int> ndSend(P.sendToRanks.n, 0);
@@ -1326,7 +1370,7 @@ static MatriceMorse<double>* assembleTransferMatrix(const TransferPlan<Mesh>& P,
             const int c = Op.col[q];
             long g; double w;
             if (P.path == XFER_GENERAL) { g = globCat[c]; w = 1.0; if (g < 0) continue; }   // trou : poids nul
-            else { g = srcNumbering[c]; w = weighted ? P.chi[c] : 1.0; if (w == 0.0) continue; }
+            else { g = srcNumbering[c]; w = 1.0; }
             XTrip t; t.i = Op.rowId[s]; t.g = g; t.v = Op.val[q] * w;
             T.push_back(t);
         }
@@ -1407,7 +1451,7 @@ long transferFragmentCounts(const DistributedMesh<Mesh>** const & Dsrc,
     OccOptions oo; oo.epsT = std::max(0.0, transferTolT); oo.epsN = std::max(0.0, transferTolN);
     collectFragments(A, srcVh, B, snd, rcv, [&](int j, const Mesh& frag, const KN<double>&) { (*nRecus)[j] = frag.nt; },
                      nEnvoyes, nRecus, nullptr, static_cast<std::vector<Mesh*>*>(nullptr), nullptr,
-                     (volume && transferOccupancy) ? &oo : nullptr);
+                     volume ? &oo : nullptr);
     return 0L;
 }
 
@@ -1519,8 +1563,29 @@ long probeRawTransfer(const TransferPlan<Mesh>** const& ppP,
     return (long)P.path;
 }
 
+// covered[i] = 1 si le DDL destination local i est couvert par la source, 0 s'il est mis a zero.
+// Collectif. Retourne le nombre de DDL non couverts, somme sur les rangs (recouvrement compris).
 template<class Mesh>
-long transferCoverage(const TransferPlan<Mesh>** const& ppP, KN<double>* const& out) {
+long transferCoverage(const TransferPlan<Mesh>** const& ppP, KN<double>* const& covered) {
+    throwassert(ppP && *ppP && covered);
+    const TransferPlan<Mesh>& P = **ppP;
+    const bool all = (P.path == XFER_LOCAL);    // ce chemin ne stocke pas cover : tout est couvert
+    if (covered->n != P.nDstDof) covered->resize(P.nDstDof);
+    long loc = 0;
+    for (int i = 0; i < P.nDstDof; ++i) {
+        const bool in = all || std::abs(P.cover[i]) > COVER_EMPTY_TOL;
+        (*covered)[i] = in ? 1.0 : 0.0;
+        if (!in) ++loc;
+    }
+    long glo = loc;
+    #ifdef PARALLELE
+    MPI_Allreduce(&loc, &glo, 1, MPI_LONG, MPI_SUM, ffComm(P.comm));
+    #endif
+    return glo;
+}
+
+template<class Mesh>
+long transferCoverageStats(const TransferPlan<Mesh>** const& ppP, KN<double>* const& out) {
     throwassert(ppP && *ppP && out);
     const TransferPlan<Mesh>& P = **ppP;
     out->resize(4);
@@ -1542,7 +1607,7 @@ long interpolateMat(const TransferPlan<Mesh>** const & ppP, KN<long>* const& src
     const TransferPlan<Mesh>& P = **ppP;
     int bad = (srcNumbering->n != P.nSrcDof) ? 1 : 0;
     if (agreeOnStatus(bad, P.comm)) {
-        distributedError(P.comm, "interpolateMat(plan, srcNumbering[], A, colNumbering[]) : outdated plan — the source FE space has changed size since transferPlan()");
+        distributedError(P.comm, "dbgInterpolateMat(plan, srcNumbering[], A, colNumbering[]) : outdated plan — the source FE space has changed size since transferPlan()");
     }
     KN<long> colGlobal;
     MatriceMorse<double>* A = assembleTransferMatrix(P, *srcNumbering, colGlobal);
@@ -1728,9 +1793,16 @@ static void registerTransferGlobals() {
         done = true;
         Global.New("transferTolN", CPValue<double>(transferTolN));
         Global.New("transferTolT", CPValue<double>(transferTolT));
-        Global.New("transferOccupancy", CPValue<long>(transferOccupancy));
+        Global.New("transferUncovered", CPValue<long>(transferUncovered));
     }
 
+// Interface publique :
+//   v = u;                        transfert ponctuel (interpolateD(Udh, u[], Vdh, v[]) sur les tableaux)
+//   Dtransfer3 Pl = transferPlan(Udh, Vdh);  puis  interpolateD(Pl, u[], v[]);    transferts repetes
+//   Mat P = interpolate(Vdh, Udh);           operateur PETSc (plugin PETSc)
+//   transferCoverage(Pl, c[]);               DDL couverts (1) ou mis a zero (0)
+//   transferUncovered, transferTolN, transferTolT                                 reglages
+// Les fonctions dbg* ne servent qu'aux tests.
 template<class Mesh>
 void registerTransferInterpolateOps() {
     registerTransferGlobals();
@@ -1770,7 +1842,10 @@ void registerTransferInterpolateOps() {
     Global.Add("transferCoverage", "(",
         new OneOperator2_<long, TPP, KN<double>*>(transferCoverage<Mesh>));
 
-    Global.Add("interpolateMat", "(",
+    Global.Add("dbgTransferCoverage", "(",
+        new OneOperator2_<long, TPP, KN<double>*>(transferCoverageStats<Mesh>));
+
+    Global.Add("dbgInterpolateMat", "(",
         new OneOperator4_<long, TPP, KN<long>*, Matrice_Creuse<double>*, KN<double>*>(
             interpolateMat<Mesh>));
 

@@ -54,7 +54,7 @@ macro InterpMatD(WS, WD, A, colNum)
 {
     Dtransfer3 plTmp = transferPlan(WS, WD);
     int[int] numTmp = WS.numbering;
-    interpolateMat(plTmp, numTmp, A, colNum);
+    dbgInterpolateMat(plTmp, numTmp, A, colNum);
 } // EOM
 
 // V0: identical mesh, identical EF, identity matrix, v == u
