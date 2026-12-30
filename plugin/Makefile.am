@@ -1,4 +1,40 @@
 SUBDIRS=seq mpi
+
+# Automake runs all-local after both plugin directories and before the examples.
+all-local: $(WIN32DLLTARGET)
+
+# Read PE imports without loading plugins. Each new DLL may bring further imports.
+# Let the shell preserve quoted DLL paths and search them in link order.
+.PHONY: win32-dll-target
+win32-dll-target:
+	@set -e -o pipefail; \
+	cd "$(top_builddir)/src/bin-win32"; \
+	mpicc="$(firstword $(MPICC))"; \
+	case "$$mpicc" in /*) toolbin=$${mpicc%/*} ;; *) toolbin="$${MINGW_PREFIX:+$$MINGW_PREFIX/bin}" ;; esac; \
+	export PATH="$${toolbin:+$$toolbin:}$$PATH" LC_ALL=C; \
+	dirs=(); \
+	for lib in $(LDADD2); do \
+		case "$$lib" in */*.[dD][lL][lL]) dirs+=("$${lib%/*}") ;; esac; \
+	done; \
+	for prefix in "$(FF_prefix_petsc_real)" "$(FF_prefix_petsc_complex)"; do \
+		if test -n "$$prefix"; then dirs+=("$$prefix/bin" "$$prefix/lib"); fi; \
+	done; \
+	set -- ./*.exe ./*.dll; \
+	while test "$$#" -gt 0; do \
+		deps=$$(objdump -p "$$@" | $(AWK) '$$1 == "DLL" && $$2 == "Name:" {print $$3}' | sort -fu); \
+		set --; \
+		for dll in $$deps; do \
+			for dir in "$${dirs[@]}" "$$toolbin"; do \
+				test -n "$$dir" && test -f "$$dir/$$dll" || continue; \
+				if ! cmp -s "$$dir/$$dll" "$$dll"; then \
+					cp -p "$$dir/$$dll" .; \
+					set -- "$$@" "./$$dll"; \
+				fi; \
+				break; \
+			done; \
+		done; \
+	done
+
 EXTRA_DIST= \
 mpi/MPICG.cpp \
 mpi/MUMPS.cpp \

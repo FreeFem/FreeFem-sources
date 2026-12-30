@@ -154,7 +154,7 @@ l[3][][i3]=1;
 // verif face
 for(int f=0; f<Th.nbe;++f)
 {
- err += (abs(int2d(Th,f)(l[f]))>0 );
+ err += (abs(int2d(Th,f)(l[f])) > 1e-14); // allow roundoff on the opposite face
  cout << f << " err " << err << endl;
 }
  assert(err==0);

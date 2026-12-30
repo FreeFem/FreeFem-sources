@@ -628,7 +628,7 @@ CYGWIN*|MINGW*|MSYS_NT*)
 		# FFCS uses a specific compiler, so we specify its libraries explicitely
 		if test $enable_ffcs = no
 		then
-		    export PATH="$PATH:`cygpath $MSMPI_BIN`"
+		    test -n "$MSMPI_BIN" && export PATH="$PATH:$(cygpath "$MSMPI_BIN")"
 		    test -z "$MPIRUN" &&  MPIRUN=`which mpiexec.exe`
 		    if test "$enable_fortran" != no -a "$with_flib" != no ;   then
 			case "$F77" in
@@ -659,6 +659,7 @@ CYGWIN*|MINGW*|MSYS_NT*)
 	        AC_SUBST(WINDRESOBJ,windres.o)
 	        AC_SUBST(LIBSNOCONSOLE,$LIBSNOCONSOLE)
             AC_SUBST(WIN32DLLTARGET,win32-dll-target)
+            AC_SUBST([LDADD2], ['$(ARPACKLIBS) $(UMFPACKLIBS) $(BLASLIBS) $(G2CLIB) $(FF_ZLIB)'])
 		    ff_TEST_FFPP="../../src/bin-win32/FreeFem++.exe"
 		    ff_TEST_FFPP_MPI="../../src/bin-win32/FreeFem++-mpi.exe"
 

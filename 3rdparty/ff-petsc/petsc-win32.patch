@@ -45,15 +45,31 @@ index 9f5fede86e5..6cc87fcce65 100644
      PREINSTALL_LIB_DIR = os.path.join(self.petscdir.dir,self.arch.arch,'lib')
 --- a/config/PETSc/options/sharedLibraries.py
 +++ b/config/PETSc/options/sharedLibraries.py
-@@ -91,7 +91,7 @@ class Configure(config.base.Configure):
-     return
+@@ -72,4 +72,10 @@
+         self.addMakeMacro('SL_LINKER_FUNCTION', '-LD')
+         self.addMakeMacro('PETSC_DLL_EXPORTS', '1')
++      elif self.setCompilers.isMINGW(self.setCompilers.CC, self.log):
++        # Keep the -lpetsc and -lslepc link aliases, but give each scalar type its own DLL name.
++        self.addMakeMacro('SONAME_FUNCTION', '$(1)-$(PETSC_SCALAR).dll')
++        self.addMakeMacro('SONAME_SFX_FUNCTION', '$(1)$(LIB_NAME_SUFFIX)-$(PETSC_SCALAR).dll')
++        self.addMakeMacro('SL_LINKER_FUNCTION', self.framework.getSharedLinkerFlags())
++        self.addMakeMacro('PETSC_DLL_EXPORTS', '1')
+       else:
+         # TODO: check that -Wl,-soname,${LIBNAME}.${SL_LINKER_SUFFIX} can be passed (might fail on Intel)
+@@ -79,6 +85,4 @@
+         self.addMakeMacro('SONAME_SFX_FUNCTION', '$(1)$(LIB_NAME_SUFFIX).$(SL_LINKER_SUFFIX).$(2)')
+         self.addMakeMacro('SL_LINKER_FUNCTION', self.framework.getSharedLinkerFlags() + ' -Wl,-soname,$(call SONAME_FUNCTION,$(notdir $(1)),$(2))')
+-        if config.setCompilers.Configure.isMINGW(self.framework.getCompiler(),self.log):
+-          self.addMakeMacro('PETSC_DLL_EXPORTS', '1')
+       self.addMakeMacro('BUILDSHAREDLIB','yes')
+     else:
+@@ -92,5 +96,5 @@
  
    def configureDynamicLibraries(self):
 -    '''Checks whether dynamic loading is available (with dlfcn.h and libdl)'''
 +    '''Checks whether dynamic loading is available'''
      if self.setCompilers.dynamicLibraries:
        self.addDefine('HAVE_DYNAMIC_LIBRARIES', 1)
-     return
 --- a/src/ksp/pc/impls/hpddm/pchpddm.cxx
 +++ b/src/ksp/pc/impls/hpddm/pchpddm.cxx
 @@ -3207,10 +3207,10 @@
