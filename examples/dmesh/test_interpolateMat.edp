@@ -157,9 +157,7 @@ for (int ov = 0; ov < 3; ov++) {
     v -= vr[];
     CHECK("I6 P reconstruite", v.linfty, 1e-12);
   }
-  fespace Es(S, Edge03d);
   fespace RTd(D, RT03d);
-  fespace Us3(S, [P1, P1, P1]);
   fespace Vd3(D, [P1, P1, P1]);
   int nref = 0;
   int[int] bad = [3];
@@ -168,10 +166,8 @@ for (int ov = 0; ov < 3; ov++) {
   try { R = interpolate(Vd, Us, composante = 0); } catch (...) { nref++; }
   try { R = interpolate(Vd, Us, U2Vc = bad); } catch (...) { nref++; }
   try { R = interpolate(Wd, Us); } catch (...) { nref++; }
-  try { R = interpolate(Vd3, Es); } catch (...) { nref++; }
-  try { R = interpolate(RTd, Us3); } catch (...) { nref++; }
-  CHECK("I7 refus", 7 - nref, 0);
-  // H(div) / H(curl) : accepte sur le meme Dmesh
+  CHECK("I7 refus", 5 - nref, 0);
+  // H(div) / H(curl) sur le meme Dmesh ; Dmesh differents : test_vectorTransfer.edp
   {
     Mat G = interpolate(Vd3, RTd);
     RTd [s1, s2, s3] = [1, 2, 3];

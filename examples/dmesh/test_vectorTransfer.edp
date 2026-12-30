@@ -1,0 +1,240 @@
+// NBPROC 4
+// Transfert des elements H(div) et H(rot) (RT, Edge) entre Dmesh differents.
+//   V1 contre l'interpolation sequentielle, recouvrement 0 et 1
+//   V2 melanges avec Lagrange, espace composite [RT0, P0], composante seule, complexe
+//   V3 plan, Mat, et sa transposee
+//   V4 surface : RT0S et Edge0S
+//   V5 destination debordante : DDL dont un point manque mis a 0, comptes, erreur, ou prolonges
+//   V6 le resultat ne depend pas de l'unite de longueur
+//   V7 partition de l'unite : systeme en RT0 et en Edge0 contre le sequentiel, recouvrement 0 et 1
+//   V8 mode scatter : les orientations survivent a la distribution
+// Les maillages sont deformes pour qu'aucun point d'integration ne tombe sur une face de la source :
+// ces champs y sont discontinus, et la valeur dependrait de l'element choisi.
+load "msh3"
+load "PETSc"
+load "Element_Mixte3d"
+
+int nFail = 0;
+func int CHECK(string name, real e, real tol) {
+  real l = e, g;
+  mpiAllReduce(l, g, mpiCommWorld, mpiMAX);
+  bool ok = g <= tol;
+  if (!ok) nFail++;
+  if (mpirank == 0) cout << "  " << name << " " << g << (ok ? "  PASS" : "  FAIL") << endl;
+  return 0;
+}
+// ecart relatif entre un vecteur local et un vecteur sequentiel
+func real ERR(real[int] & v, real[int] & seq, int[int] & l2g) {
+  real e = 0;
+  for (int i = 0; i < v.n; i++) e = max(e, abs(v[i] - seq[l2g[i]]));
+  return e/seq.linfty;
+}
+
+func f1 = sin(3*x) + y*z;
+func f2 = y*z - exp(x);
+func f3 = z*z*x + 2*cos(2*y);
+
+mesh3 TA = cube(4, 5, 4), TB = cube(5, 4, 6);
+TA = movemesh3(TA, transfo = [x + x*(1-x)*(0.31*y - 0.17*z + 0.11), y + y*(1-y)*(0.23*x + 0.29*z - 0.2), z + z*(1-z)*(0.19*y - 0.37*x + 0.07)]);
+TB = movemesh3(TB, transfo = [x - x*(1-x)*(0.13*y + 0.21*z - 0.09), y + y*(1-y)*(0.27*z - 0.33*x + 0.05), z - z*(1-z)*(0.25*x + 0.15*y - 0.12)]);
+
+macro PAIR(E, F, name)
+{
+  fespace Ug(TA, E);
+  fespace Vg(TB, F);
+  Ug [g1, g2, g3] = [f1, f2, f3];
+  Vg [h1, h2, h3] = [g1, g2, g3];
+  fespace Uh(A, E);
+  fespace Vh(B, F);
+  Uh [u1, u2, u3] = [f1, f2, f3];
+  Vh [v1, v2, v3] = [u1, u2, u3];
+  int[int] l2g = Vh.loc2glob;
+  CHECK(name, ERR(v1[], h1[], l2g), 1e-12);
+}//
+
+for (int ov = 0; ov < 2; ov++) {
+  if (mpirank == 0) cout << "recouvrement " << ov << endl;
+  Dmesh3 A = distribute(TA, overlap = ov), B = distribute(TB, overlap = 1, keepGlobal = true);
+  PAIR(RT03d, RT03d, "V1 RT0")
+  PAIR(Edge03d, Edge03d, "V1 Edge0")
+  PAIR(Edge13d, Edge13d, "V1 Edge1")
+  PAIR(RT13d, RT13d, "V1 RT1")
+  PAIR([P2, P2, P2], RT03d, "V2 P2 -> RT0")
+  PAIR(RT03d, [P1dc, P1dc, P1dc], "V2 RT0 -> P1dc")
+  PAIR(Edge03d, RT03d, "V2 Edge0 -> RT0")
+  {
+    fespace Wg(TA, [RT03d, P0]);
+    fespace Xg(TB, [RT03d, P0]);
+    fespace Pg(TB, P0);
+    Wg [a1, a2, a3, ap] = [f1, f2, f3, f1];
+    Xg [b1, b2, b3, bp] = [a1, a2, a3, ap];
+    Pg c2 = a2;
+    fespace Wh(A, [RT03d, P0]);
+    fespace Xh(B, [RT03d, P0]);
+    fespace Ph(B, P0);
+    Wh [u1, u2, u3, p] = [f1, f2, f3, f1];
+    Xh [v1, v2, v3, q] = [u1, u2, u3, p];
+    int[int] l2g = Xh.loc2glob, l2p = Ph.loc2glob;
+    CHECK("V2 [RT0, P0]", ERR(v1[], b1[], l2g), 1e-12);
+    Ph q2 = u2;
+    CHECK("V2 q = composante 2 de [RT0, P0]", ERR(q2[], c2[], l2p), 1e-12);
+    Wh<complex> [z1, z2, z3, zp] = [1i*f1, 1i*f2, 1i*f3, 1i*f1];
+    Xh<complex> [w1, w2, w3, wq] = [z1, z2, z3, zp];
+    real[int] im(Xh.ndof);
+    im = w1[].im;
+    CHECK("V2 complexe", ERR(im, b1[], l2g), 1e-12);
+  }
+  {
+    fespace Uh(A, Edge03d);
+    fespace Vh(B, Edge03d);
+    Uh [u1, u2, u3] = [f1, f2, f3];
+    Vh [v1, v2, v3] = [u1, u2, u3], [w1, w2, w3] = [f3, f1, f2];
+    real[int] t(Vh.ndof), s(Uh.ndof);
+    Dtransfer3 Pl = transferPlan(Uh, Vh);
+    interpolateD(Pl, u1[], t);
+    t -= v1[];
+    CHECK("V3 plan", t.linfty, 1e-13);
+    Mat P = interpolate(Vh, Uh);
+    t = P*u1[];
+    t -= v1[];
+    CHECK("V3 Mat", t.linfty, 1e-12);
+    // <P u, w> = <u, P' w> : produits scalaires ponderes par Dmesh, un DDL compte une fois
+    s = P'*w1[];
+    real[int] Dv = Vh.D, Du = Uh.D, pv(Vh.ndof), pu(Uh.ndof);
+    pv = Dv .* v1[];
+    pu = Du .* u1[];
+    real l1 = pv'*w1[], l2 = pu'*s, g1, g2;
+    mpiAllReduce(l1, g1, mpiCommWorld, mpiSUM);
+    mpiAllReduce(l2, g2, mpiCommWorld, mpiSUM);
+    CHECK("V3 transposee", abs(g1 - g2)/abs(g1), 1e-12);
+  }
+}
+
+// V4
+{
+  transferUncovered = 3;
+  meshS SA = square3(9, 8, [x + 0.1*x*(1-x)*y, y, 0]), SB = square3(7, 10, [x, y + 0.13*y*(1-y)*(x+0.2), 0]);
+  DmeshS A = distribute(SA), B = distribute(SB, keepGlobal = true);
+  func fz = 0*x;
+  macro SURF(E, name)
+  {
+    fespace Ug(SA, E);
+    fespace Vg(SB, E);
+    Ug [g1, g2, g3] = [f1, x - y*y, fz];
+    Vg [h1, h2, h3] = [g1, g2, g3];
+    fespace Uh(A, E);
+    fespace Vh(B, E);
+    Uh [u1, u2, u3] = [f1, x - y*y, fz];
+    Vh [v1, v2, v3] = [u1, u2, u3];
+    int[int] l2g = Vh.loc2glob;
+    CHECK(name, ERR(v1[], h1[], l2g), 1e-12);
+  }//
+  SURF(RT0S, "V4 RT0S")
+  SURF(Edge0S, "V4 Edge0S")
+  transferUncovered = 1;
+}
+
+// V5 : la destination deborde du cube
+{
+  mesh3 TE = cube(5, 6, 5, [1.3*x - 0.153, 1.3*y - 0.147, 1.3*z - 0.151]);
+  Dmesh3 A = distribute(TA), E = distribute(TE, overlap = 1, keepGlobal = true);
+  fespace Ug(TA, Edge03d);
+  fespace Vg(TE, Edge03d);
+  fespace Uh(A, Edge03d);
+  fespace Vh(E, Edge03d);
+  Ug [g1, g2, g3] = [f1, f2, f3];
+  Vg [h1, h2, h3] = [g1, g2, g3];
+  Uh [u1, u2, u3] = [f1, f2, f3];
+  int[int] l2g = Vh.loc2glob;
+  transferUncovered = 0;
+  Dtransfer3 Pl = transferPlan(Uh, Vh);
+  real[int] c;
+  int n = transferCoverage(Pl, c);
+  Vh [v1, v2, v3] = [u1, u2, u3];
+  real e0 = 0, e1 = 0;
+  for (int i = 0; i < Vh.ndof; i++)
+    if (c[i] > 0.5) e1 = max(e1, abs(v1[][i] - h1[][l2g[i]]));
+    else e0 = max(e0, abs(v1[][i]));
+  CHECK("V5 DDL couverts", e1, 1e-12);
+  CHECK("V5 DDL non couverts : 0", e0, 0);
+  CHECK("V5 il y a des DDL non couverts", (n > 0 ? 0 : 1), 0);
+  // composante nulle : une integrale incomplete reste non couverte
+  int[int] uv = [0, 1, -1];
+  Dtransfer3 Pz = transferPlan(Uh, Vh, uv);
+  transferCoverage(Pz, c);
+  [u1, u2, u3] = [1 + 2*y - z, 3 - 2*x + z, x - y + 2];
+  Vh [z1, z2, z3] = [1 + 2*y - z, 3 - 2*x + z, 0];
+  interpolateD(Pz, u1[], v1[]);
+  e1 = 0;
+  for (int i = 0; i < Vh.ndof; i++) e1 = max(e1, abs(v1[][i] - (c[i] > 0.5)*z1[][i]));
+  CHECK("V5 composante nulle", e1, 1e-12);
+  transferUncovered = 2;
+  int ref = 0;
+  try { Dtransfer3 Pe = transferPlan(Uh, Vh); } catch (...) { ref = 1; }
+  CHECK("V5 erreur en mode 2", 1 - ref, 0);
+  transferUncovered = 3;
+  // champ de Edge0 : le point le plus proche peut etre sur une arete du bord, ou f1, f2, f3 ont plusieurs valeurs
+  func real clip(real t) { return min(1., max(0., t)); }
+  [h1, h2, h3] = [1 + 2*clip(y) - clip(z), 3 - 2*clip(x) + clip(z), clip(x) - clip(y) + 2];
+  [u1, u2, u3] = [1 + 2*y - z, 3 - 2*x + z, x - y + 2];
+  [v1, v2, v3] = [u1, u2, u3];
+  CHECK("V5 prolongement", ERR(v1[], h1[], l2g), 1e-11);
+  transferUncovered = 1;
+}
+
+// V6
+{
+  real L = 1e8;
+  mesh3 SA = movemesh3(TA, transfo = [L*x, L*y, L*z]), SB = movemesh3(TB, transfo = [L*x, L*y, L*z]);
+  Dmesh3 A = distribute(SA), B = distribute(SB);
+  fespace Uh(A, RT03d);
+  fespace Vh(B, RT03d);
+  Uh [u1, u2, u3] = [1 + x/L, 2 + y/L, z/L];
+  Vh [v1, v2, v3] = [u1, u2, u3], [w1, w2, w3] = [1 + x/L, 2 + y/L, z/L];
+  real m = w1[].linfty, g;
+  mpiAllReduce(m, g, mpiCommWorld, mpiMAX);
+  w1[] -= v1[];
+  CHECK("V6 RT0, longueurs x 1e8", w1[].linfty/g, 1e-12);
+}
+
+// V7
+macro SOLVE(E, name)
+{
+  fespace Vg(TB, E);
+  fespace Vh(B, E);
+  varf a([u1, u2, u3], [v1, v2, v3]) = int3d(TB)([u1, u2, u3]'*[v1, v2, v3] + (dx(u1)+dy(u2)+dz(u3))*(dx(v1)+dy(v2)+dz(v3))) + int3d(TB)(f1*v1 + f2*v2 + f3*v3);
+  varf ad([u1, u2, u3], [v1, v2, v3]) = int3d(B)([u1, u2, u3]'*[v1, v2, v3] + (dx(u1)+dy(u2)+dz(u3))*(dx(v1)+dy(v2)+dz(v3))) + int3d(B)(f1*v1 + f2*v2 + f3*v3);
+  matrix Ag = a(Vg, Vg, solver = "UMFPACK");
+  real[int] bg = a(0, Vg), xg = Ag^-1*bg;
+  Mat Ad = ad(Vh, Vh);
+  set(Ad, sparams = "-pc_type lu -ksp_type preonly");
+  real[int] bd = ad(0, Vh), xd = Ad^-1*bd;
+  int[int] l2g = Vh.loc2glob;
+  CHECK(name, ERR(xd, xg, l2g), 1e-9);
+}//
+for (int ov = 0; ov < 2; ov++) {
+  Dmesh3 B = distribute(TB, overlap = ov, keepGlobal = true);
+  SOLVE(RT03d, "V7 systeme RT0, recouvrement " + ov)
+  SOLVE(Edge03d, "V7 systeme Edge0, recouvrement " + ov)
+}
+
+// V8 : champs representes exactement
+{
+  mesh3 SA, SB;
+  if (mpirank == 0) { SA = TA; SB = TB; }
+  Dmesh3 A = distribute(SA, overlap = 1), B = distribute(SB, overlap = 1);
+  macro SCAT(E, a, b, c, name)
+  {
+    fespace Uh(A, E);
+    fespace Vh(B, E);
+    Uh [u1, u2, u3] = [a, b, c];
+    Vh [v1, v2, v3] = [u1, u2, u3], [w1, w2, w3] = [a, b, c];
+    v1[] -= w1[];
+    CHECK(name, v1[].linfty, 1e-12);
+  }//
+  SCAT(RT03d, 1 + 2*x, 3 + 2*y, 2*z - 1, "V8 RT0, scatter")
+  SCAT(Edge13d, 1 + x, y - z, x + z, "V8 Edge1, scatter")
+}
+
+if (mpirank == 0) cout << "test_vectorTransfer : " << (nFail > 0 ? "FAIL" : "OK") << endl;
+assert(nFail == 0);

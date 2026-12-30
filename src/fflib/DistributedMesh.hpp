@@ -149,6 +149,12 @@ MeshL *truncmesh(const MeshL &Th, const long &kksplit, int *split, bool WithMort
 template<class Mesh>
 KN<int> n2oFromSplit(const Mesh& parent, const Mesh& sub, const KN<int>& splitMask);
 
+// EF a valeurs vectorielles non decomposable en EF scalaires (RT, Edge), au contraire de [P2, P2, P2]
+template<class Mesh>
+bool isVectorFE(const GFESpace<Mesh>& Vh) {
+    return Vh.TFE[0]->N > 1 && Vh.TFE[0]->nb_sub_fem < Vh.TFE[0]->N;
+}
+
 template<class Mesh>
 KN<double> interpolatePoU(const DistributedMesh<Mesh>& DTh, const GFESpace<Mesh>& Uh_target);
 

@@ -555,6 +555,12 @@ static KN<R> fragmentDofVector(const GFESpace<Mesh>& srcVh, const Mesh& frag, co
     ffassert(srcVh.TFE.N() == 1);            // espaces composites hors perimetre
     ffassert(srcVh.NbOfDF < INT_MAX);        // FragInj::src est en int
     GFESpace<Mesh> fragVh(frag, *srcVh.TFE[0]);
+    // Les DDL sont recopies par position dans l'element : le fragment doit ranger les sommets de chaque
+    // element dans le meme ordre que srcVh, sinon ses aretes et ses faces changent d'orientation (RT, Edge, P3).
+    const int nv = Mesh::Element::nv;
+    for (int k = 0; k < frag.nt; ++k)
+        for (int a = 0; a < nv; ++a) for (int b = a + 1; b < nv; ++b)
+            ffassert((frag(k, a) < frag(k, b)) == (srcVh.Th(n2o[k], a) < srcVh.Th(n2o[k], b)));
     KN<long> inj = restrictDOFPartial(fragVh, srcVh, n2o);
     const int nd = fragVh.NbOfDF;
 
@@ -1258,6 +1264,10 @@ static void reportCoverage(TransferPlan<Mesh>* P, const char* where, bool extrap
     }
 }
 
+// cover[i] : diviseur de la ligne i, 0 si le DDL destination i n'est pas couvert.
+//  - DDL ponctuels (Lagrange) : somme des coefficients, qui vaut 1 aux arrondis pres ;
+//  - flux ou circulations (RT, Edge) : cette somme n'a pas de sens. 1 si tous les points d'integration du DDL
+//    sont dans la source, 0 sinon : une integrale incomplete serait une valeur fausse.
 template<class Mesh>
 static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<Mesh>& srcVh,
                                    const std::vector<Mesh*>& frags,
@@ -1274,7 +1284,8 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
     A = TransferOp();
     A.nrow = dstVh.NbOfDF;
     ndFrag.assign(nR, 0);
-    cover.resize(dstVh.NbOfDF); cover = 0.0;
+    const bool pointwise = !isVectorFE(srcVh) && !isVectorFE(dstVh);
+    cover.resize(dstVh.NbOfDF); cover = pointwise ? 0.0 : 1.0;
 
     ffassert(srcVh.TFE.N() == 1 && dstVh.TFE.N() == 1);
     const GTypeOfFE<Mesh>* tfeSrc = srcVh.TFE[0];
@@ -1378,9 +1389,10 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
             const int jU = ipmat.comp[i];
             const int jV = iU2V[jU];
             ffassert(jV < NVh);
-            if (jV < 0) { cover[dfu] = 1.0; continue; }     // composante nulle demandee : pas un trou de couverture
+            if (jV < 0) { if (pointwise) cover[dfu] = 1.0; continue; }   // composante nulle demandee : pas un trou
             const double aipj = ipmat.coef[i];
             if (!found[p]) {                         // hors de la source (inside)
+                if (!pointwise && aipj != 0.0) cover[dfu] = 0.0;
                 if (miss) {
                     if (ptMiss[p] < 0) { ptMiss[p] = (int)miss->x.size(); miss->x.push_back(TU(ipmat.P[p])); }
                     miss->terms.push_back({dfu, ptMiss[p], jV, aipj});
@@ -1391,14 +1403,15 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
             FElement KV = (*fragVh[j])[k];
             KNMK_<double> fb(v + p*sfb1, nbdfVK, NVh, last_operatortype);
             KN_<double> fbj(fb('.', jV, op));
+            const double tol = eps / std::abs(aipj);     // fbj * aipj est sans dimension, pas fbj (RT : 1/h^2)
+            double sum = cover[dfu];
             for (int idfv = 0; idfv < nbdfVK; ++idfv)
-                if (std::abs(fbj[idfv]) > eps) {
+                if (std::abs(fbj[idfv]) > tol) {
                     const double c = fbj[idfv] * aipj;
-                    if (std::abs(c) > eps) {
-                        stage.push_back({ipmat.dofe[i], colOffset[j] + KV(idfv), c});
-                        cover[dfu] += c * (wFrag[j] ? wFrag[j][KV(idfv)] : 1.0);
-                    }
+                    stage.push_back({ipmat.dofe[i], colOffset[j] + KV(idfv), c});
+                    sum += c * (wFrag[j] ? wFrag[j][KV(idfv)] : 1.0);
                 }
+            if (pointwise) cover[dfu] = sum;
         }
 
         // vidage du tampon : tri par comptage STABLE sur le DDL local, puis
@@ -1413,6 +1426,7 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
             for (const Stage& e : stage) sorted[fillAt[e.ldf]++] = e;
             for (int l = 0; l < nl; ++l) {
                 if (cnt[l + 1] == cnt[l]) continue;
+                if (!pointwise && !miss && cover[KU(l)] == 0.0) continue;    // integrale incomplete : 0
                 A.rowId.push_back(KU(l));
                 for (int q = cnt[l]; q < cnt[l + 1]; ++q) {
                     A.col.push_back(sorted[q].col);
@@ -1512,21 +1526,10 @@ static void checkTransferSpaces(const GFESpace<Mesh>& srcVh, const GFESpace<Mesh
     if (!msg.empty()) distributedError(comm, (std::string(where) + msg).c_str());
 }
 
-// EF a valeurs vectorielles non decomposable en EF scalaires (RT, Nedelec), au contraire de [P2, P2, P2]
-template<class Mesh>
-static bool isVectorFE(const GFESpace<Mesh>& Vh) {
-    return Vh.TFE[0]->N > 1 && Vh.TFE[0]->nb_sub_fem < Vh.TFE[0]->N;
-}
-
 template<class Mesh>
 static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, const GFESpace<Mesh>& srcVh, const DistributedMesh<Mesh>& Ddst, const GFESpace<Mesh>& dstVh, const KN<int>* dataIn = nullptr, const char* where = "transferPlan")
 {
     checkTransferSpaces(srcVh, dstVh, Dsrc.comm, where, dataIn == nullptr);   // dataIn : composantes deja verifiees
-    // chi et cover supposent des DDL ponctuels : faux pour H(div) / H(curl), sauf sur le meme maillage
-    if (!(&Dsrc == &Ddst && &srcVh.Th == &dstVh.Th) && (isVectorFE(srcVh) || isVectorFE(dstVh)))
-        distributedError(Dsrc.comm, (std::string(where) + ": H(div) / H(curl) finite elements (RT, Edge, ...) "
-                         "are not supported between different distributed meshes").c_str());
-
     TransferPlan<Mesh>* P = new TransferPlan<Mesh>();
     P->Dsrc = &Dsrc; Dsrc.increment();
     P->Ddst = &Ddst; Ddst.increment();

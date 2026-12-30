@@ -1342,6 +1342,28 @@ KN<double> interpolatePoU(const DistributedMesh<Mesh>& DTh, const GFESpace<Mesh>
     if (Uh_target.TFE[0] == &DataFE<Mesh>::P1){
         return DTh.partitionOfUnity;
     }
+    // RT, Edge... : chi n'est pas un champ de vecteurs, l'interpoler donnerait son flux ou sa circulation. Le poids
+    // d'un DDL est la moyenne de chi sur les sommets de l'arete, de la face ou de l'element qui le porte.
+    if (isVectorFE(Uh_target)){
+        typedef typename Mesh::Element Element;
+        const Mesh& Th = Uh_target.Th;
+        const KN<double>& chi = DTh.partitionOfUnity;
+        const int nv = Element::nv, ne = Element::ne, nf = Element::nf;
+        KN<double> D(Uh_target.NbOfDF, 0.0);
+        for (int k = 0; k < Th.nt; ++k){
+            GFElement<Mesh> K(&Uh_target, k);
+            for (int df = 0; df < K.NbDoF(); ++df){
+                const int w = K.DFOnWhat(df);            // sommets, puis aretes, puis faces, puis volume
+                double s = 0.0;
+                if (w < nv) s = chi[Th(k, w)];
+                else if (w < nv + ne) { for (int i = 0; i < 2; ++i) s += chi[Th(k, Element::nvedge[w-nv][i])] / 2; }
+                else if (w < nv + ne + nf) { for (int i = 0; i < 3; ++i) s += chi[Th(k, Element::nvface[w-nv-ne][i])] / 3; }
+                else { for (int i = 0; i < nv; ++i) s += chi[Th(k, i)] / nv; }
+                D[K(df)] = s;
+            }
+        }
+        return D;
+    }    
 
     typedef GFESpace<Mesh> FESpaceSD;
     FESpaceSD Vh_P1(*DTh.LocalMesh, DataFE<Mesh>::P1);
