@@ -19,7 +19,6 @@ AC_CONFIG_MACRO_DIR([etc/config/m4])
 
 # progg test  exec for windows
 ff_TEST_FFPP="../../src/nw/FreeFem++"
-ff_TEST_FFPP_MPI="../../src/mpi/FreeFem++-mpi"
 ff_uncompile_plugin=""
 ff_unlib_plugin=""
 ff_download_lib=""
@@ -65,8 +64,8 @@ m4_define([AC_FF_WHERELIB],
         AC_MSG_CHECKING(check $1)
 	ff_save_libs=$LIBS
 	LIBS="$LIBS $2 $4"
-	AC_LINK_IFELSE([AC_LANG_PROGRAM([m4_if($3,,,[#include <$3>])],[])], [ff_WHERE=yes],[ff_WHERE=no])
-	if test "$ff_WHERE" = "yes" ; then
+	AC_LINK_IFELSE([AC_LANG_PROGRAM([m4_if($3,,,[#include <$3>])],[])], [ff_$1_ok=yes],[ff_$1_ok=no])
+	if test "$ff_$1_ok" = "yes" ; then
 	    echo "$1 LD $2"  >>$ff_where_lib_conf
 	    ff_WHERE_INC=`AS_DIRNAME(["$3"])`
 	    case "$ff_WHERE_INC" in
@@ -74,8 +73,7 @@ m4_define([AC_FF_WHERELIB],
 	    esac
             ff_where_lib_conf_$1=1
 	fi
-	AC_MSG_RESULT($ff_WHERE)
-        ff_$1_ok=$ff_WHERE;
+	AC_MSG_RESULT($ff_$1_ok)
 	LIBS=$ff_save_libs
 	fi
     ])dnl end m4_define AC_FF_WHERELIB
@@ -89,7 +87,8 @@ m4_define([AC_FF_PETSC_WHERELIB],
 			    m4_ifval($5,ff_$2="$ff_$2 $5";
 			    echo " **** add $5 to ff_$2 ******", ) 
 			    AC_FF_ADDWHERELIB($1,[$]ff_$2,[$]ff_$3)
-			    AC_SUBST([TOOL_COMPILE_$1],"")
+			    dnl GSL has a plugin but no bundled build target.
+			    m4_if([$1], [gsl], [], [AC_SUBST([TOOL_COMPILE_$1],"")])
 	  fi
 	  ]
 )dnl end m4_defineAC_FF_PETSC_WHERELIB
@@ -247,19 +246,13 @@ if test -z "$CXX"; then
   AC_MSG_ERROR([ Sorry no c++ compiler !])
 fi
 
-AC_COMPUTE_INT(ff_size_long,[sizeof(long)])
-AC_COMPUTE_INT(ff_size_int,[sizeof(int)])
 AC_COMPUTE_INT(ff_size_ptr,[sizeof(int*)])
 
-AC_SUBST(SIZEOF_LONG,$ff_size_long)
-AC_SUBST(SIZEOF_INT,$ff_size_int)
 AC_SUBST(SIZEOF_PTR,$ff_size_ptr)
 if test "0$ff_size_ptr" -eq 4  ;then
  AC_SUBST(SIZEOF_PTRINBIT,32)
- ff_ptrbit=32
 elif test  "0$ff_size_ptr" -eq 8  ;then
  AC_SUBST(SIZEOF_PTRINBIT,64)
- ff_ptrbit=64
 else
   AC_MSG_NOTICE( [ fatal error : sizeof pointer $ff_size_ptr !  or no c++ compiler: $CXX] );
   AC_MSG_ERROR([ Sorry  sizeof c++ pointer $ff_size_ptr are not  4 or 8 ])
@@ -279,7 +272,6 @@ AM_CONDITIONAL([ENABLE_FFCS],[test $enable_ffcs = yes])
 # dur dur car sous MacOsX le fortran n'est pas standard.
 ff_AR="ar"
 ff_ARFLAGS="rv"
-ff_RANLIB="ranlib"
 AC_ARG_ENABLE(fortran,AS_HELP_STRING([--disable-fortran],[No Fortran compiler available ( ARPACK need it)]))
 
 ff_g2c_lib="";
@@ -499,11 +491,7 @@ fi
 AC_CHECK_LIB(pthread,pthread_create,ff_pthread="-lpthread",ff_pthread="")
 AC_CHECK_LIB(iomp5,omp_get_wtime,ff_iomp5="-liomp5",ff_iomp5="")
 AC_CHECK_LIB([rt],[clock_gettime])
-AC_CHECK_HEADERS(zlib.h, 
-        ff_zlib_ok=yes
-        ,
-        ff_zlib_ok=no
-) 
+AC_CHECK_HEADERS([zlib.h])
 
 if test -n "$ff_pthread"  ; then
     AC_FF_ADDWHERELIB(pthread,$ff_pthread,)
@@ -623,7 +611,6 @@ CYGWIN*|MINGW*|MSYS_NT*)
 		fi
 
 		LIBS="$LIBS -mthreads -lws2_32 -lcomdlg32"
-		LIBSNOCONSOLE="-mwindows"
 
 		# FFCS uses a specific compiler, so we specify its libraries explicitely
 		if test $enable_ffcs = no
@@ -654,14 +641,10 @@ CYGWIN*|MINGW*|MSYS_NT*)
 			AC_CHECK_LIB(freeglut,abort,ff_glut_ok=yes,ff_glut="")
 		    fi
 		fi
-         	# Resources for FreeFem++-cs in Microsoft Windows format
-	        AC_SUBST(FFGLUTNAME,$ff_glutname)
-	        AC_SUBST(WINDRESOBJ,windres.o)
-	        AC_SUBST(LIBSNOCONSOLE,$LIBSNOCONSOLE)
+
             AC_SUBST(WIN32DLLTARGET,win32-dll-target)
             AC_SUBST([LDADD2], ['$(ARPACKLIBS) $(UMFPACKLIBS) $(BLASLIBS) $(G2CLIB) $(FF_ZLIB)'])
 		    ff_TEST_FFPP="../../src/bin-win32/FreeFem++.exe"
-		    ff_TEST_FFPP_MPI="../../src/bin-win32/FreeFem++-mpi.exe"
 
             AC_DEFINE(PURE_WIN32,1,A pure windows applications no cygwin dll)
 		ff_PURE_WIN32=1
@@ -701,17 +684,9 @@ AC_SUBST(ff_prefix_dir,$ff_prefix_dir)
 AC_SUBST(ff_prefix,${prefix})
 
 ff_prefix_dir_lib="$ff_prefix_dir/lib"
-ff_prefix_dir_data="$datadir/$PACKAGE_NAME"
-
-ff_prefix_dir_include="$ff_prefix_dir/include"
-ff_prefix_dir_etc="$ff_prefix_dir/etc"
 ff_prefix_dir_lib_mpi="$ff_prefix_dir/lib/mpi"
-ff_prefix_dir_example="$ff_prefix_dir_data/$PACKAGE_VERSION"
 AC_SUBST(ff_prefix_dir_lib,$ff_prefix_dir_lib)
-AC_SUBST(ff_prefix_dir_include,$ff_prefix_dir_include)
-AC_SUBST(ff_prefix_dir_etc,$ff_prefix_dir_etc)
 AC_SUBST(ff_prefix_dir_lib_mpi,$ff_prefix_dir_lib_mpi)
-AC_SUBST(ff_prefix_dir_example,$ff_prefix_dir_example)
 
 # Separate configuration header file for version information, included
 # in config-macos9.h
@@ -756,7 +731,6 @@ m4_include(etc/config/m4/ax_lib_gsl.m4)
 # F.Hecht:
 # do not compile all with c++11 version to much
 # probleme to day (frev 2015) with g++ 4.8.1
-ff_cxx_save=$CXXFLAGS
 ##  for  bem.cpp  need c++14 for intel compiler 
 CHECK_COMPILE_FLAG(C++,[-std=gnu++14],CXXFLAGS,ff_cxx11)
 if test "$ff_cxx11" = yes ; then
@@ -779,8 +753,6 @@ else
       fi
    fi
 fi
-##CXXFLAGS="$ff_cxx_save"
-AC_SUBST(WITH_CXX11,$ff_cxx11)
 AC_SUBST(CXX11FLAGS,$CXX11FLAGS)
 #end Checking  c++11
 # ------------------------------
@@ -836,7 +808,6 @@ AC_SUBST(ADD_PACKAGE_NAME,$ff_suffix)
 # ----------------------------------
 
 ff_gl_ok=no
-ff_glx_ok=no
 
 ff_libs="$LIBS"
 AC_ARG_WITH(flib,[  --with-flib= the fortran library ])
@@ -945,21 +916,12 @@ else
 	ff_mpi=no
     else
 	ff_mpi=yes
-	AC_SUBST(MPICXX,$MPICXX)
-	AC_SUBST(MPICC,$MPICC)
-	AC_SUBST(MPIFC,$MPIFC)
-	AC_SUBST(MPIPROG,"FreeFem++-mpi${EXEEXT}")
-	AC_SUBST(MPI_INCLUDE,"-I $MPI_INC_DIR")
-	AC_SUBST(MPI_INC_DIR,$MPI_INC_DIR)
-	AC_SUBST(MPI_LIB_DIRS,"")
-	AC_SUBST(MPI_LIB,$MPI_LIB)
-	AC_SUBST(MPI_LIBC,"")
-	AC_SUBST(MPI_LIBFC,"")
+	MPIPROG="FreeFem++-mpi${EXEEXT}"
+	MPI_LIBC=""
+	MPI_LIBFC=""
 
-        # these values should not be empty otherwise
-        # plugin/seq/ff-get-dep will think that they are not
-        # defined
-	AC_FF_ADDWHERELIB(mpi,-DDUMMY,-I$MPI_INC_DIR)
+	# Keep MPI registered in ff-get-dep even when the wrapper supplies all flags.
+	AC_FF_ADDWHERELIB(mpi,-DDUMMY,$MPI_INCLUDE)
 
         # mpifc and mpif77 libraries should always be specified
         # because FF never calls the Fortran MPI compiler. It always
@@ -997,6 +959,9 @@ else
 	fi
     fi
 fi
+
+# Record whether FFCS supplied MPI before PETSc and the regular MPI checks.
+AM_CONDITIONAL([FFCS_PROVIDES_MPI], [test "$ff_mpi" = yes])
 
 # Looking for useful configuration utilities
 # ------------------------------------------
@@ -1054,7 +1019,6 @@ esac
                     WMPIRUN=`which "$MPIRUN"` 
 		    test  "$PETSC_SCALAR" = "real" && test "$ff_win32" = yes -o  "$PETSC_MPIRUN" = "$MPIRUN" ||  cmp -s "$WPETSC_MPIRUN" "$WMPIRUN"
 		    if test "$?"  -eq 0 ; then
-	                AC_SUBST([FF_conf_petsc_real],"$ffconfpetsc")
 		        AC_SUBST([FF_prefix_petsc_real],"$PETSC_PREFIXDIR")
 		        AC_FF_PETSC_WHERELIB_BASIC(petsc,$ffconfpetsc)
 		        AC_FF_PETSC_WHERELIB(parmetis,PARMETIS_LIB,PARMETIS_INCLUDE,$ffconfpetsc)
@@ -1165,7 +1129,6 @@ esac
 		    test  "$PETSC_COMPLEX_SCALAR" = "complex" &&  test  "$ff_win32" = yes -o  "$PETSC_COMPLEX_MPIRUN" = "$MPIRUN" ||  cmp -s `which "$PETSC_COMPLEX_MPIRUN"` `which "$MPIRUN"`
 		   	if test "$?"  -eq 0 ; then
             AC_SUBST([FF_prefix_petsc_complex],"$PETSC_COMPLEX_PREFIXDIR")
-            AC_SUBST([FF_conf_petsc_complex],"$ffconfpetscc")
 	    
             AC_FF_PETSC_WHERELIB_BASIC(petsccomplex,$ffconfpetscc)
             AC_FF_PETSC_WHERELIB(parmetis,PARMETIS_LIB,PARMETIS_INCLUDE,$ffconfpetscc)
@@ -1251,9 +1214,6 @@ if test "$ff_mpi" != yes; then
   m4_include(etc/config/m4/acmpi.m4)
 fi
 
-# FFCS needs to change some of the FF makefiles to compile without MPI
-AM_CONDITIONAL([FFCS_MPIOK],[test $ff_mpi = yes])
-
 #replacing wget with another command
 ff_wget_command="wget --no-check-certificate"
 ff_wget=no
@@ -1264,7 +1224,6 @@ AC_ARG_WITH(wget,
 	   ff_wget=yes
 	   ff_wget_command="${withval}")
 
-ff_MKL_libpath=yes
 AC_ARG_WITH(mkl,
 	[  --with-mkl= the  MKL LIBPATH : (ie. /opt/intel/mkl/RR.r.y.xxx/lib/<arch>)],
 	   ff_mkl_libpath="${withval}")
@@ -1315,10 +1274,6 @@ AC_SUBST(WGET,$ff_wget_command)
 # the web site http://www-anp.lip6.fr/cadna/
 #  --------------------
 AC_ARG_WITH(cadna,[  --with-cadna= cadna library --without-cadna  ])
-if test "$with_cadna" != no -o -n  "$with_cadna"
-    then
-    ff_cadna="$with_cadna"
-fi
 ff_cadna_ok=no
 if test "$with_cadna" != no
     then
@@ -1423,19 +1378,9 @@ then
     # User-specified location
     # add MKL  seach dec 2010  FH ....
 
-    ff_mkl_flags=""
-    if test "$ff_mkl_libpath" != "not" ; then
-	ff_CFLAGS="$CFLAGS"
-	CHECK_COMPILE_FLAG(C,-mkl,CFLAGS)
-	if test  "$ff_CFLAGS" != "$CFLAGS" ; then
-	    ff_ff_mkl_flags="-mkl"
-	fi
-	CFLAGS="$ff_CFLAGS"
-    fi
-
     AC_MSG_CHECKING(for MKL)
     ff_mkl_root=""
-    if test "$ff_mkl_libpath" != "not" -a -z "$ff_mkl_flags" ; then
+    if test "$ff_mkl_libpath" != "not" ; then
 
 	if test "$ff_mkl_libpath"  = "yes"  ; then
 	    ff_IFS="$IFS"
@@ -1606,7 +1551,6 @@ then
 	AC_SUBST(COMPILE_OPENBLAS,openblas)
 
 	ff_blas_ok=yes
-	ff_cblas_h=yes
 	ff_cblas_libs=yes
 
 	AC_MSG_RESULT([ok])
@@ -1635,7 +1579,6 @@ then
 
     AC_MSG_RESULT($ff_download_blas)
     ff_blas_ok=yes
-    ff_cblas_h=yes
     ff_cblas_libs=yes
 fi
 
@@ -1650,15 +1593,7 @@ AC_SUBST(BLASINC,$ff_blas_inc)
 #looking for cblas.h  FH
 
 if test "$ff_blas_ok" = yes -a -z "$ff_download_blas" -a "$ff_mkl_ok" != yes; then
-  AC_CHECK_HEADERS(cblas.h,
-    ff_cblas_h=yes,
-    ff_cblas_h=no)
-  AC_CHECK_HEADERS(Accelerate/cblas.h,
-    ff_cblas_h=yes,
-    ff_cblas_h=no)
-  AC_CHECK_HEADERS(atlas/cblas.h,
-    ff_cblas_h=yes,
-    ff_cblas_h=no)
+  AC_CHECK_HEADERS([cblas.h Accelerate/cblas.h atlas/cblas.h])
   AC_CHECK_LIB([cblas], [cblas_zdotu_sub], [LIBS+=-lcblas])
 fi
 
@@ -2034,7 +1969,6 @@ AC_SUBST(FF_HAVE_REGEX_H,$ff_regex_h)
 
 AC_CHECK_HEADERS([unistd.h])
 # asinh acosh atanh are not in Mingw yet gettimeofday
-ff_malloc_h=""
 m4_warn([obsolete],
 [Update your code to rely only on HAVE_SYS_TIME_H,
 then remove this warning and the obsolete code below it.
@@ -2049,8 +1983,7 @@ if test $ac_cv_header_sys_time_h = yes; then
 fi
 # End of obsolete code.
 
-AC_CHECK_HEADERS(malloc.h,ff_malloc_h=1)
-AC_SUBST(FF_MALLOC_H,$ff_malloc_h)
+AC_CHECK_HEADERS([malloc.h])
 
 AC_CHECK_FUNCS(asinh acosh atanh getenv jn erfc tgamma gettimeofday mallinfo2 mallinfo mstats)
 AC_CHECK_FUNCS(srandomdev)
@@ -2065,7 +1998,6 @@ AC_CHECK_PROG(ff_libtool,libtool,yes,no)
 if test  "$ff_mac" = "yes"  -a "$ff_libtool" = yes ; then
   ff_AR="libtool"
   ff_ARFLAGS="-static -o"
-  ff_RANLIB="echo"
 fi
 
 AC_ARG_ENABLE(static,
@@ -2084,7 +2016,6 @@ fi
 #  for compiation of  arpack  use libtool to bluid universal library on MacOs.
 AC_SUBST(AR,$ff_AR)
 AC_SUBST(ARFLAGS,$ff_ARFLAGS)
-AC_SUBST(RANLIN,$ff_RANLIB)
 
 
 # Dynamic loading of compiled functions
@@ -2135,8 +2066,6 @@ fi  # endif ff_PURE_WIN32 != 1
 #  the -rdynamic don't exist on macos and sunOS
 if test "$ff_dynload" = yes
 then
-	# Activate dynamic loading tests (see plugin/seq/Makefile.am)
-	AC_SUBST(LOAD_TESTS,../regtests.sh)
 	AC_SUBST(LOAD_COMPILE,load_compile)
 
 	# gcc on MacOS does not produce an error with "-rdynamic" but
@@ -2155,11 +2084,9 @@ dnl		CHECK_COMPILE_FLAG(C,-rdynamic,CFLAGS)
 	if test "$enable_fortran" != no ;  then
 	if test "$ff_fpic" != "no" ; then
 	 CHECK_COMPILE_FLAG(Fortran,-fPIC,FFLAGS)
-	 CHECK_COMPILE_FLAG(Fortran,-fPIC,FNOFLAGS)
 	 CHECK_COMPILE_FLAG(Fortran,-fPIC,FCFLAGS)
 	 CHECK_COMPILE_FLAG(Fortran,-fPIC,FCNOFLAGS)
 	 fi
-dnl	 CHECK_COMPILE_FLAG(Fortran,-rdynamic,FNOFLAGS)
 dnl	 CHECK_COMPILE_FLAG(Fortran,-rdynamic,FFLAGS)
 
 	fi
@@ -2210,34 +2137,9 @@ dnl 	AC_SUBST(DOCPDF,"freefem++doc.pdf")
 dnl    fi
 dnl fi
 
-# Choosing compilation options for the standard version (in src/std)
-# ------------------------------------------------------------------
-
-# The "standard" configured version can use win32 (mingw)
-
-if test "$ff_mingw" = yes
-then
-
-    # FFCS does not use FreeFem++-std, and Pcrgraph.cpp does not compile under mingwin64
-    if test $enable_ffcs = no
-    then
-	ff_stdprog="FreeFem++-std${EXEEXT}"
-	ff_std_graph_obj=Pcrgraph.$OBJEXT
-    fi
-
-    # ALH - FFCS - 30/11/8 - I need to get the output from FF for FFCS regression tests
-    if test $enable_ffcs = yes
-    then
-	ff_std_ldflags="-mconsole -mwindows"
-    else
-	ff_std_ldflags=-mwindows
-    fi
-
-	ff_std_libs=
+if test "$ff_mingw" = yes; then
+    ff_std_libs=
 fi
-AC_SUBST(STD_GRAPH_OBJ,$ff_std_graph_obj)
-AC_SUBST(STD_LDFLAGS,$ff_std_ldflags)
-
 AC_SUBST(STD_LIBS,$ff_std_libs)
 
 # Allow some downloaded tools not to be compiled
@@ -2322,12 +2224,6 @@ else
 TOOL_DISABLE(MMAP,ff-mmap-semaphore.$DYLIB_SUFFIX,,nodownload)
 fi
 
-ff_pthread_google=$ff_pthread
-if test "$enable_libpthread_google_download" = "yes" ; then
-    ff_pthread_google="-I${curdir}/3rdparty/include -L${curdir}/3rdparty/lib -lpthread-google"
-fi
-AC_SUBST(LIB_PTHREAD_GOOGLE,$ff_pthread_google)
-
 # FFCS - MUMPS_seq has a different Win32 compiler setup from FFCS, so we need to add some extra parameters
 
 if test "$OS" = Windows_NT
@@ -2344,14 +2240,6 @@ then
 #
     AC_SUBST(NO_RANGE_CHECK,-fno-range-check)
 fi
-
-
-# ALH - 4/9/13 - request from Helmut Jarausch - allow to change Scotch include path
-if test "$with_scotch_include" = ""
-then
-    with_scotch_include=$ac_pwd/3rdparty/include/scotch
-fi
-AC_SUBST(SCOTCH_INCLUDE,$with_scotch_include)
 
 # Find out kernel and libc versions
 # ---------------------------------
@@ -2376,29 +2264,16 @@ fi
 ff_bamgprog="bamg${EXEEXT} cvmsh2${EXEEXT}"
 
 AC_SUBST(CNOFLAGS,$CNOFLAGS) dnl for superludist CFLAGS without optim  ...
-AC_SUBST(FNOFLAGS,$FNOFLAGS) dnl for blacs CFLAGS without optim  ...
 
 # The final list of executable programs
 
 AC_SUBST(MEDITPROG,$ff_meditprog)
 AC_SUBST(FFGLUTPROG,$ff_ffglutprog)
 AC_SUBST(BAMGPROG,$ff_bamgprog)
-AC_SUBST(STDPROG,$ff_stdprog)
-ff_progs="FreeFem++-nw $ff_bamgprog  $ff_mpiprog $ff_meditprog $ff_ffglutprog"
+ff_progs="FreeFem++-nw $ff_bamgprog  $MPIPROG $ff_meditprog $ff_ffglutprog"
 
 AC_SUBST(TEST_FFPP,$ff_TEST_FFPP)
-AC_SUBST(TEST_FFPP_MPI,$ff_TEST_FFPP_MPI)
 AC_SUBST(TEST_FFPPMPI,"../../src/mpi/ff-mpirun")
-
-ff_with_mpi=-openmpi;
-
-ff_blacs="-lblacsCinit$ff_with_mpi     -lblacsF77init$ff_with_mpi      -lblacs$ff_with_mpi"
-ff_scalapack=-lscalapack
-
-# change MKL interface ...
-test -n "$ff_mkl_blacs" && ff_blacs="$ff_mkl_blacs"
-test -n "$ff_mkl_scalapack" && ff_scalapack="$ff_mkl_scalapack"
-test -n "$ff_mkl_root" && ff_winc="$ff_mkl_root/include/mkl_blas.h"
 
 # FFCS - 27/10/11 - Some extra conditionals for things that do not work on certain systems (eg MPI libraries under
 # Windows)
@@ -2414,7 +2289,6 @@ if test "$with_hdf5" = "yes"; then
   AC_FF_ADDWHERELIB(hdf5,$HDF5_LDFLAGS  $HDF5_LIBS,$HDF5_CPPFLAGS)
   LIBS="$LIBS $HDF5_LDFLAGS  $HDF5_LIBS"
   # hack, if enable_download=no
-  AC_SUBST([TOOL_COMPILE_iohdf5],ifelse(,,iohdf5,))
   AC_SUBST([TOOL_DYLIB_iohdf5],iohdf5.$DYLIB_SUFFIX)
   ifelse(nodownload,,[ff_download_lib="iohdf5 $ff_download_lib"])
   ifelse(nodownload,,[enable_iohdf5_download=yes])
@@ -2437,7 +2311,6 @@ fi
 
 # hack, if enable_download=no
 if test "$ff_with_gsl" = "yes"; then
-  AC_SUBST([TOOL_COMPILE_gsl],ifelse(,,gsl,))
   AC_SUBST([TOOL_DYLIB_gsl],gsl.$DYLIB_SUFFIX)
   ifelse(nodownload,,[ff_download_lib="gsl $ff_download_lib"])
   ifelse(nodownload,,[enable_gsl_download=yes])  

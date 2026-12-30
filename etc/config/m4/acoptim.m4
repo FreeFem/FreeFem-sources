@@ -7,7 +7,6 @@ if test -x /usr/bin/machine ; then
 elif test -x /usr/bin/arch ; then
   cputype=`/usr/bin/arch`
 fi
-cpuintel=no;
 case "$cputype" in 
 i386|i486| x86_64*)  cpuintel=yes;;
 *) cpuintel=no;;
@@ -28,14 +27,13 @@ AC_ARG_ENABLE(m64,[  --enable-m64	Turn on 64 bits architecture])
 if test "$enable_m64" = yes
 then
 	ff_m64=-m64	
-	ff_ok=no
         CHECK_COMPILE_FLAG(C,$ff_m64,CFLAGS,ff_ok)
         if test "$ff_ok" = yes ;then  CNOFLAGS="$CFLAGS $ff_m64";fi
 	CHECK_COMPILE_FLAG(C++,$ff_m64,CXXFLAGS)
 	CHECK_COMPILE_FLAG(Fortran 77,$ff_m64,FFLAGS)	
 #  add -fPIC on on 64 architecture 
    if test "$ff_ok" = yes -a "$ff_fpic" != "no" ;then    
-        CHECK_COMPILE_FLAG(C,-fPIC,CFLAGS,ff_ok)
+        CHECK_COMPILE_FLAG(C,-fPIC,CFLAGS)
 	CHECK_COMPILE_FLAG(C++,-fPIC,CXXFLAGS)
 	CHECK_COMPILE_FLAG(Fortran 77,-fPIC,FFLAGS)	
   fi
@@ -45,7 +43,6 @@ AC_ARG_ENABLE(m32,[  --enable-m32	Turn on 32 bits architecture])
 if test "$enable_m32" = yes 
 then
 	ff_m32=-m32	
-	ff_ok=no
         CHECK_COMPILE_FLAG(C,$ff_m32,CFLAGS,ff_ok)
         if test "$ff_ok" = yes ;then  CNOFLAGS="$CFLAGS $ff_m32";fi
         CHECK_COMPILE_FLAG(C,$ff_m32,CNOFLAGS)

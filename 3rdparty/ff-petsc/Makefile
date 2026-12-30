@@ -182,7 +182,6 @@ all-local:
 	@echo "	sudo chown -R $(LOGNAME) $(DESTDIR)$(FF_prefix_petsc)"
 	@echo "	make petsc-slepc "
 
-MPI_DIR:=$(shell dirname "$(MPI_INC_DIR)")
 SUDO_WITH_ENV=$(if $(SUDO), $(SUDO) -E)
 ifeq ($(LAPACKLIBS), $(BLASLIBS))
   BLAS_LAPACK_LIBS=$(LAPACKLIBS)
@@ -360,7 +359,6 @@ echo:
 	@echo SUDO: $(SUDO)
 	@echo MTUNE: $(FLAGS_MTUNE)
 	@echo "sudo using user env: $(SUDO_WITH_ENV)"
-	@echo MPI_DIR: $(MPI_DIR)
 	@echo " dir install real :" $(DIR_INSTALL_REAL)
 	@echo " dir install complex :" $(DIR_INSTALL_COMPLEX)
 	@echo " do-sudo auto ???:" $(SHELL cat do-sudo)

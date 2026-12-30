@@ -20,7 +20,7 @@ AC_ARG_ENABLE(gsltest, [  --disable-gsltest       Do not try to compile and run 
      fi
   fi
 
-  AC_PATH_PROG(GSL_CONFIG, gsl-config, no)
+  FF_PATH_PROGS([GSL_CONFIG], [gsl-config], [no])
   min_gsl_version=ifelse([$1], ,0.2.5,$1)
   AC_MSG_CHECKING(for GSL - version >= $min_gsl_version)
   no_gsl=""
@@ -150,12 +150,8 @@ int main (void)
           LIBS="$ac_save_LIBS"
        fi
      fi
-#     GSL_CFLAGS=""
-#     GSL_LIBS=""
      ifelse([$3], , :, [$3])
   fi
-  AC_SUBST(GSL_CFLAGS)
-  AC_SUBST(GSL_LIBS)
   rm -f conf.gsltest
 ])
 
