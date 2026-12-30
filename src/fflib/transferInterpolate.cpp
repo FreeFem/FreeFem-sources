@@ -17,7 +17,7 @@ static const double COVER_ONE_TOL = 1e-9;
 static double transferTolN = 0.0;
 static double transferTolT = 0.0;
 static const int OCC_G = 32; // cellules par axe de la carte d'occupation
-static long transferUncovered = 1; // DDL destintation hors de la source : 0 silence, 1 avertissement, 2 erreur collective
+static long transferUncovered = 1; // DDL destintation hors de la source : 0 zero, 1 zero et avertissement, 2 erreur collective, 3 prolongement
 
 template<class Mesh>
 double localMaxEdgeLength(const Mesh& Th) {
@@ -835,7 +835,7 @@ static KN<int> dataInterpolate(int N) {
     KN<int> data(4 + N);
     data[0] = 0;
     data[1] = op_id;
-    data[2] = 1;
+    data[2] = (transferUncovered == 3) ? 0 : 1; // inside: 0 = prolonger hors de la source
     data[3] = 0;
     for (int c = 0; c < N; ++c) data[4 + c] = c; 
     return data;
@@ -857,10 +857,357 @@ static void applyOp(const TransferOp& A, const KN_<R>& x, KN<R>& y) {
     }
 }
 
-// DDL destination non couverts : comptes sur tous les rangs (recouvrement compris), signales a CHAQUE plan.
-// Avec transferUncovered = 2, detruit P et leve une erreur collective.
+// ---------------------------------------------------------------------------
+// Prolongement hors de la source (transferUncovered = 3, ou inside = false) : un point que
+// personne ne contient prend la valeur du point de la source le plus proche, comme en sequentiel.
+// Chaque rang cherche dans ses elements POSSEDES ; le minimum sur les rangs est le point le plus
+// proche du domaine entier, donc sur le vrai bord : inutile de reconnaitre les interfaces.
+// ---------------------------------------------------------------------------
+
+// Points non localises, et termes de la matrice d'interpolation qui en dependent.
+struct MissingPoints {
+    struct Term { int row, pt, comp; double coef; };   // ligne destination, point, composante source
+    std::vector<R3>   x;
+    std::vector<Term> terms;
+};
+
+// Point du segment (n = 2) ou du triangle (n = 3) Q le plus proche de x :
+// coordonnees barycentriques l, retourne la distance au carre.
+static double nearestOnSimplex(int n, const R3* Q, const R3& x, double* l) {
+    const R3 AB(Q[0], Q[1]), AX(Q[0], x);
+    if (n == 2) {
+        const double ab2 = (AB, AB);
+        l[1] = ab2 > 0 ? std::min(1.0, std::max(0.0, (AX, AB) / ab2)) : 0.0;
+        l[0] = 1.0 - l[1];
+        return R3(x, l[0]*Q[0] + l[1]*Q[1]).norme2();
+    }
+    const R3 AC(Q[0], Q[2]), N = AB^AC;
+    const double N2 = (N, N);
+    if (N2 > 0) {
+        l[1] = det(AX, AC, N) / N2;
+        l[2] = det(AB, AX, N) / N2;
+        l[0] = 1.0 - l[1] - l[2];
+        if (l[0] >= 0 && l[1] >= 0 && l[2] >= 0)
+            return R3(x, l[0]*Q[0] + l[1]*Q[1] + l[2]*Q[2]).norme2();
+    }
+    double best = 1e300;                     // projection hors du triangle : meilleure des 3 aretes
+    for (int e = 0; e < 3; ++e) {
+        const int a = (e + 1) % 3, b = (e + 2) % 3;
+        const R3 E[2] = { Q[a], Q[b] };
+        double m[2];
+        const double d2 = nearestOnSimplex(2, E, x, m);
+        if (d2 < best) { best = d2; l[e] = 0.0; l[a] = m[0]; l[b] = m[1]; }
+    }
+    return best;
+}
+
+static double boxDist2(const double* lo, const double* hi, const R3& x) {
+    double s = 0.0;
+    for (int d = 0; d < 3; ++d) { const double t = std::max(0.0, std::max(lo[d] - x[d], x[d] - hi[d])); s += t*t; }
+    return s;
+}
+
+// Candidat au plus proche. A distance egale (P0, P1dc...), le barycentre de l'element departage :
+// le choix ne depend ni du nombre de rangs ni de la partition.
+struct NearestHit {
+    double d2 = 1e300, g[3] = {1e300, 1e300, 1e300};
+    bool operator<(const NearestHit& o) const {
+        if (d2 != o.d2) return d2 < o.d2;
+        return std::lexicographical_compare(g, g + 3, o.g, o.g + 3);
+    }
+};
+
+// Recherche du plus proche dans les elements possedes : arbre de boites sur les faces du bord
+// en volume, sur les elements eux-memes pour MeshS et MeshL.
 template<class Mesh>
-static void reportCoverage(TransferPlan<Mesh>* P, const char* where) {
+struct NearestSource {
+    typedef typename Mesh::Element Element;
+    static const bool volume = ((int)Element::RdHat::d == (int)Mesh::Rd::d);
+    struct Item { int k, iv[3]; R3 c; };
+    struct Node { double lo[3], hi[3]; int first, n, right; };       // n > 0 : feuille
+    const Mesh& Th;
+    const int nq;                            // sommets d'une face (volume) ou d'un element
+    std::vector<Item> item;
+    std::vector<Node> node;
+    BBox box;
+
+    NearestSource(const Mesh& T, const DistributedMesh<Mesh>& D)
+        : Th(T), nq(volume ? (int)Element::nva : (int)Element::nv) {
+        const bool haveOwn = (D.CoverMesh && D.coverPartition.n == D.CoverMesh->nt && D.localToCoverElement.n == Th.nt);
+        for (int k = 0; k < Th.nt; ++k) {
+            if (haveOwn && D.coverPartition[D.localToCoverElement[k]] != D.rank) continue;
+            for (int f = 0; f < (volume ? (int)Element::nea : 1); ++f) {
+                if (volume) { int ff = f; const int kk = Th.ElementAdj(k, ff); if (kk >= 0 && kk != k) continue; }
+                Item t; t.k = k;
+                for (int i = 0; i < nq; ++i) { t.iv[i] = volume ? Element::nvadj[f][i] : i; t.c += (R3)Th[k][t.iv[i]]; }
+                t.c /= nq;
+                item.push_back(t);
+            }
+        }
+        if (!item.empty()) { node.reserve(item.size()); split(0, (int)item.size()); }
+        box = BBox(); box.empty = item.empty();
+        if (!box.empty) for (int d = 0; d < 3; ++d) { box.pmin[d] = node[0].lo[d]; box.pmax[d] = node[0].hi[d]; }
+    }
+
+    int split(int a, int b) {
+        const int me = (int)node.size();
+        node.push_back(Node());
+        Node N; N.first = a; N.n = b - a; N.right = -1;
+        double cl[3], ch[3];
+        for (int d = 0; d < 3; ++d) { N.lo[d] = cl[d] = 1e300; N.hi[d] = ch[d] = -1e300; }
+        for (int q = a; q < b; ++q)
+            for (int d = 0; d < 3; ++d) {
+                cl[d] = std::min(cl[d], item[q].c[d]); ch[d] = std::max(ch[d], item[q].c[d]);
+                for (int i = 0; i < nq; ++i) {
+                    const double s = Th[item[q].k][item[q].iv[i]][d];
+                    N.lo[d] = std::min(N.lo[d], s); N.hi[d] = std::max(N.hi[d], s);
+                }
+            }
+        if (b - a > 4) {
+            int ax = 0;
+            for (int d = 1; d < 3; ++d) if (ch[d] - cl[d] > ch[ax] - cl[ax]) ax = d;
+            const int m = (a + b) / 2;
+            std::nth_element(item.begin() + a, item.begin() + m, item.begin() + b,
+                             [ax](const Item& p, const Item& q) { return p.c[ax] < q.c[ax]; });
+            N.n = 0;
+            split(a, m);                     // fils gauche : noeud me+1
+            N.right = split(m, b);
+        }
+        node[me] = N;
+        return me;
+    }
+
+    // Plus proche de x : element k, coordonnees barycentriques lam dans k.
+    NearestHit find(const R3& x, int& k, double* lam) const {
+        NearestHit best;
+        k = -1;
+        if (node.empty()) return best;
+        std::vector<int> st(1, 0);
+        while (!st.empty()) {
+            const int in = st.back(); st.pop_back();
+            const Node& N = node[in];
+            if (boxDist2(N.lo, N.hi, x) * (1.0 - 1e-12) > best.d2) continue;   // garder les ex aequo
+            if (N.n == 0) {
+                const Node &L = node[in + 1], &R = node[N.right];
+                const bool leftFirst = boxDist2(L.lo, L.hi, x) <= boxDist2(R.lo, R.hi, x);
+                st.push_back(leftFirst ? N.right : in + 1);
+                st.push_back(leftFirst ? in + 1 : N.right);
+                continue;
+            }
+            for (int q = N.first; q < N.first + N.n; ++q) {
+                const Item& t = item[q];
+                const Element& K = Th[t.k];
+                R3 Q[3]; double l[3];
+                for (int i = 0; i < nq; ++i) Q[i] = K[t.iv[i]];
+                NearestHit h;
+                h.d2 = nearestOnSimplex(nq, Q, x, l);
+                if (h.d2 > best.d2) continue;
+                R3 G; for (int i = 0; i < Element::nv; ++i) G += (R3)K[i];
+                for (int d = 0; d < 3; ++d) h.g[d] = G[d];
+                if (!(h < best)) continue;
+                best = h; k = t.k;
+                for (int i = 0; i < Element::nv; ++i) lam[i] = 0.0;
+                for (int i = 0; i < nq; ++i) lam[t.iv[i]] = l[i];
+            }
+        }
+        return best;
+    }
+};
+
+// in[r] = ce que le rang r m'envoie. T : type simple, copie octet a octet.
+template<class T>
+static void exchangeLists(pcommworld comm, const std::vector<std::vector<T> >& out, std::vector<std::vector<T> >& in) {
+    const int np = (int)out.size();
+    in.assign(np, std::vector<T>());
+#ifdef PARALLELE
+    MPI_Comm cw = ffComm(comm);
+    std::vector<int> ns(np), nr(np), ds(np + 1, 0), dr(np + 1, 0);
+    for (int r = 0; r < np; ++r) {
+        ffassert(out[r].size() * sizeof(T) < (size_t)INT_MAX);
+        ns[r] = (int)(out[r].size() * sizeof(T));
+    }
+    MPI_Alltoall(ns.data(), 1, MPI_INT, nr.data(), 1, MPI_INT, cw);
+    long ts = 0, tr = 0;
+    for (int r = 0; r < np; ++r) { ts += ns[r]; tr += nr[r]; ffassert(ts < INT_MAX && tr < INT_MAX); ds[r+1] = (int)ts; dr[r+1] = (int)tr; }
+    std::vector<T> bs(ts / sizeof(T)), br(tr / sizeof(T));
+    for (int r = 0; r < np; ++r) std::copy(out[r].begin(), out[r].end(), bs.begin() + ds[r] / sizeof(T));
+    MPI_Alltoallv(bs.data(), ns.data(), ds.data(), MPI_BYTE, br.data(), nr.data(), dr.data(), MPI_BYTE, cw);
+    for (int r = 0; r < np; ++r) in[r].assign(br.begin() + dr[r] / sizeof(T), br.begin() + dr[r+1] / sizeof(T));
+#else
+    in = out;
+#endif
+}
+
+// Complete P->op avec les points non localises. Collectif. Retourne la plus grande distance.
+// Les DDL source necessaires s'ajoutent aux listes d'envoi du plan : l'application du plan et
+// l'assemblage de la matrice n'ont rien a savoir du prolongement.
+template<class Mesh>
+static double extrapolatePlan(TransferPlan<Mesh>* P, const GFESpace<Mesh>& srcVh, const MissingPoints& miss, int op) {
+    typedef typename Mesh::Element Element;
+    typedef typename Element::RdHat RdHat;
+    typedef typename GFESpace<Mesh>::FElement FElement;
+    struct Query { double x[3]; };
+
+    const int np = commSize(P->comm), me = commRank(P->comm);
+    const NearestSource<Mesh> S(srcVh.Th, *P->Dsrc);
+    const int nx = (int)miss.x.size();
+
+    // 1. a quels rangs demander : ceux dont la boite peut contenir mieux que la borne garantie
+    std::vector<BBox> box(np, S.box);
+#ifdef PARALLELE
+    MPI_Allgather(&S.box, sizeof(BBox), MPI_BYTE, box.data(), sizeof(BBox), MPI_BYTE, ffComm(P->comm));
+#endif
+    std::vector<std::vector<Query> > ask(np), asked;
+    std::vector<std::vector<int> >   askPt(np);
+    for (int p = 0; p < nx; ++p) {
+        const R3& x = miss.x[p];
+        double bound = 1e300;                // le coin le plus eloigne d'une boite non vide majore la distance
+        for (int r = 0; r < np; ++r) if (!box[r].empty) {
+            double s = 0.0;
+            for (int d = 0; d < 3; ++d) { const double t = std::max(std::abs(x[d] - box[r].pmin[d]), std::abs(x[d] - box[r].pmax[d])); s += t*t; }
+            bound = std::min(bound, s);
+        }
+        const Query q = { { x.x, x.y, x.z } };
+        for (int r = 0; r < np; ++r)
+            if (!box[r].empty && boxDist2(box[r].pmin, box[r].pmax, x) * (1.0 - 1e-12) <= bound) { ask[r].push_back(q); askPt[r].push_back(p); }
+    }
+    exchangeLists(P->comm, ask, asked);
+
+    // 2. chaque rang interroge repond son meilleur candidat ; le demandeur choisit
+    struct Found { int k; double lam[4]; };
+    std::vector<std::vector<NearestHit> > ans(np), got;
+    std::vector<std::vector<Found> >      mine(np);
+    for (int r = 0; r < np; ++r)
+        for (const Query& q : asked[r]) {
+            Found f = {};
+            ans[r].push_back(S.find(R3(q.x[0], q.x[1], q.x[2]), f.k, f.lam));
+            mine[r].push_back(f);
+        }
+    exchangeLists(P->comm, ans, got);
+
+    std::vector<NearestHit> best(nx);
+    std::vector<int> winner(nx, -1);
+    for (int r = 0; r < np; ++r)             // rangs croissants : a egalite stricte, le plus petit gagne
+        for (size_t q = 0; q < got[r].size(); ++q) {
+            const int p = askPt[r][q];
+            if (got[r][q] < best[p]) { best[p] = got[r][q]; winner[p] = r; }
+        }
+    std::vector<std::vector<int> > pick(np), picked, pickPt(np);
+    for (int r = 0; r < np; ++r)
+        for (size_t q = 0; q < askPt[r].size(); ++q)
+            if (winner[askPt[r][q]] == r) { pick[r].push_back((int)q); pickPt[r].push_back(askPt[r][q]); }
+    exchangeLists(P->comm, pick, picked);
+
+    // 3. le gagnant envoie, par point : fonctions de base au point projete et rang de leurs DDL
+    //    dans la liste extra[r] des DDL source que je devrai desormais fournir au rang r
+    const GTypeOfFE<Mesh>* tfe = srcVh.TFE[0];
+    const int nb = tfe->NbDoF, N = tfe->N;
+    std::vector<std::vector<int> >    extra(np), idx(np), idxIn;
+    std::vector<std::vector<double> > phi(np), phiIn;
+    std::vector<int> nExtra(np, 0), nExtraIn(np, 0);
+    KNMK<double> fb(nb, N, last_operatortype);
+    for (int r = 0; r < np; ++r) {
+        std::map<int, int> pos;
+        for (int q : picked[r]) {
+            const Found& f = mine[r][q];
+            const Element& K = srcVh.Th[f.k];
+            const FElement KV = srcVh[f.k];
+            RdHat Ph;
+            for (int d = 0; d < RdHat::d; ++d) Ph[d] = f.lam[d + 1];
+            fb = 0.0;
+            tfe->FB((What_d)(1 << op), srcVh.Th, K, Ph, fb);
+            for (int i = 0; i < nb; ++i) {
+                const std::pair<std::map<int, int>::iterator, bool> in = pos.insert(std::make_pair(KV(i), (int)extra[r].size()));
+                if (in.second) extra[r].push_back(KV(i));
+                idx[r].push_back(in.first->second);
+                for (int c = 0; c < N; ++c) phi[r].push_back(fb(i, c, op));
+            }
+        }
+        nExtra[r] = (int)extra[r].size();
+    }
+    exchangeLists(P->comm, idx, idxIn);
+    exchangeLists(P->comm, phi, phiIn);
+#ifdef PARALLELE
+    MPI_Alltoall(nExtra.data(), 1, MPI_INT, nExtraIn.data(), 1, MPI_INT, ffComm(P->comm));
+#else
+    nExtraIn = nExtra;
+#endif
+
+    // 4. listes d'echange. Un seul rang (XFER_SINGLE_RANK) : les colonnes sont les DDL source
+    //    locaux, rien a echanger.
+    std::vector<int> firstCol(np, 0);        // colonne du premier DDL supplementaire recu de r
+    const bool single = (P->path == XFER_SINGLE_RANK);
+    if (!single) {
+        std::vector<int> to((int*)P->sendToRanks, (int*)P->sendToRanks + P->sendToRanks.n);
+        std::vector<int> from((int*)P->recvFromRanks, (int*)P->recvFromRanks + P->recvFromRanks.n);
+        for (int r = 0; r < np; ++r) {
+            if (nExtra[r] > 0) {
+                size_t i = std::find(to.begin(), to.end(), r) - to.begin();
+                if (i == to.size()) { to.push_back(r); P->inj.push_back(FragInj()); }
+                FragInj& J = P->inj[i];
+                KN<int> src(J.nd + nExtra[r]);
+                for (int d = 0; d < J.nd; ++d) src[d] = J.src[d];
+                for (int d = 0; d < nExtra[r]; ++d) src[J.nd + d] = extra[r][d];
+                J.nd = (int)src.n; J.src.resize(src.n); J.src = src;
+            }
+            if (nExtraIn[r] > 0 && std::find(from.begin(), from.end(), r) == from.end()) { from.push_back(r); P->ndFrag.push_back(0); }
+        }
+        const std::vector<int> old(P->colOffset);
+        const int nR = (int)from.size(), nOld = (int)old.size() - 1;
+        std::vector<int> shift(nR, 0);
+        P->colOffset.assign(nR + 1, 0);
+        long tot = 0;
+        for (int j = 0; j < nR; ++j) {
+            const int r = from[j];
+            shift[j] = (int)tot - (j < nOld ? old[j] : 0);
+            firstCol[r] = (int)tot + P->ndFrag[j];
+            P->ndFrag[j] += nExtraIn[r];
+            tot += P->ndFrag[j]; ffassert(tot < INT_MAX);
+            P->colOffset[j + 1] = (int)tot;
+        }
+        for (int& c : P->op.col)             // fragment j : old[j] <= c < old[j+1]
+            c += shift[std::upper_bound(old.begin(), old.end(), c) - old.begin() - 1];
+        P->op.ncol = (int)tot;
+        P->sendToRanks.resize((long)to.size());
+        for (int i = 0; i < (int)to.size(); ++i) P->sendToRanks[i] = to[i];
+        P->recvFromRanks.resize((long)from.size());
+        for (int j = 0; j < (int)from.size(); ++j) P->recvFromRanks[j] = from[j];
+    }
+
+    // 5. lignes supplementaires de l'operateur
+    std::vector<int> slot(nx, -1);
+    for (int r = 0; r < np; ++r) for (size_t s = 0; s < pickPt[r].size(); ++s) slot[pickPt[r][s]] = (int)s;
+    for (const MissingPoints::Term& t : miss.terms) {
+        const int r = winner[t.pt], s = slot[t.pt];
+        ffassert(r >= 0 && s >= 0);
+        const size_t before = P->op.col.size();
+        double sum = 0.0;
+        for (int i = 0; i < nb; ++i) {
+            const double c = t.coef * phiIn[r][((size_t)s * nb + i) * N + t.comp];
+            if (std::abs(c) <= 1e-13) continue;
+            const int id = idxIn[r][(size_t)s * nb + i];
+            P->op.col.push_back(single ? extra[me][id] : firstCol[r] + id);
+            P->op.val.push_back(c);
+            sum += c;
+        }
+        if (P->op.col.size() > before) { P->op.rowId.push_back(t.row); P->op.start.push_back((int)P->op.col.size()); }
+        if (std::abs(P->cover[t.row]) > COVER_EMPTY_TOL) P->cover[t.row] += sum;    // DDL a plusieurs points
+    }
+    ffassert(P->op.col.size() < (size_t)INT_MAX);
+
+    double dmax = 0.0;
+    for (int p = 0; p < nx; ++p) dmax = std::max(dmax, std::sqrt(best[p].d2));
+#ifdef PARALLELE
+    double loc = dmax;
+    MPI_Allreduce(&loc, &dmax, 1, MPI_DOUBLE, MPI_MAX, ffComm(P->comm));
+#endif
+    return dmax;
+}
+
+// DDL destination non couverts : comptes sur tous les rangs (recouvrement compris), signales a CHAQUE plan.
+// Prolonges si extrapolate ; sinon, avec transferUncovered = 2, detruit P et leve une erreur collective.
+template<class Mesh>
+static void reportCoverage(TransferPlan<Mesh>* P, const char* where, bool extrapolate, const GFESpace<Mesh>& srcVh, const MissingPoints& miss, int op) {
     const CoverStats s = coverageOf(P->cover);
     pcommworld comm = P->Dsrc->comm;
     long loc[3] = { s.nEmpty, s.nPartial, s.nRows };
@@ -871,6 +1218,18 @@ static void reportCoverage(TransferPlan<Mesh>* P, const char* where) {
     const bool root = (commRank(comm) == 0);
     if (glo[1] > 0 && verbosity > 0 && root)
         cout << " -- " << where << ": " << glo[1] << " destination dof(s) only partially covered" << endl;
+    if (extrapolate) {
+        long nx = (long)miss.x.size(), gx = nx;
+        #ifdef PARALLELE
+        MPI_Allreduce(&nx, &gx, 1, MPI_LONG, MPI_SUM, ffComm(comm));
+        #endif
+        if (gx == 0) return;
+        const double dmax = extrapolatePlan(P, srcVh, miss, op);
+        if (verbosity > 0 && root)
+            cout << " -- " << where << ": " << glo[0] << " destination dof(s) of " << glo[2]
+                 << " outside the source mesh, extended from its nearest point (max distance " << dmax << ")" << endl;
+        return;
+    }
     if (glo[0] == 0) return;
 
     if (agreeOnStatus(transferUncovered == 2 ? 1 : 0, comm)) {
@@ -883,7 +1242,7 @@ static void reportCoverage(TransferPlan<Mesh>* P, const char* where) {
         static bool first = true;
         cerr << "Warning: " << where << ": " << glo[0] << " destination dof(s) of " << glo[2]
              << " are outside the source mesh and set to zero." << endl;
-        if (first) cerr << "  (transferUncovered = 0: no warning, = 2: error; transferCoverage(plan, c[]) locates them)" << endl;
+        if (first) cerr << "  (transferUncovered = 0: no warning, = 2: error, = 3: extend from the nearest point; transferCoverage(plan, c[]) locates them)" << endl;
         first = false;
     }
 }
@@ -894,7 +1253,7 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
                                    const std::vector<KN<double> >& dofIn,
                                    const int* data,
                                    TransferOp& A, std::vector<int>& ndFrag, std::vector<int>& colOffset,
-                                   KN<double>& cover, double epsNRequested = 0.0, double epsTRequested = 0.0, const FragLocator<Mesh>* preBuilt = nullptr)
+                                   KN<double>& cover, double epsNRequested = 0.0, double epsTRequested = 0.0, MissingPoints* miss = nullptr, const FragLocator<Mesh>* preBuilt = nullptr)
 {
     typedef typename Mesh::Element          Element;
     typedef typename Element::RdHat         RdHat;
@@ -969,6 +1328,7 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
     std::vector<char>  found(nbp, 0);
     std::vector<char>  need(nbp, 0);         // point utile : au moins un DDL pas encore traite
     std::vector<RdHat> xh(nbp);
+    std::vector<int>   ptMiss(nbp, -1);      // numero dans miss->x du point non localise
 
     KN<bool> fait(dstVh.NbOfDF); fait = false;
 
@@ -993,7 +1353,7 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
             if (!need[p]) continue;
             int j = -1, k = -1;
             found[p] = L.locate(TU(ipmat.P[p]), j, k, xh[p]) ? 1 : 0;
-            jf[p] = j; kf[p] = k;
+            jf[p] = j; kf[p] = k; ptMiss[p] = -1;
             if (found[p]) {
                 KNMK_<double> fb(v + p*sfb1, nbdfVK, NVh, last_operatortype);
                 tfeSrc->FB(whatd, *frags[j], (*frags[j])[k], xh[p], fb);
@@ -1004,11 +1364,17 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
             const int dfu = KU(ipmat.dofe[i]);
             if (fait[dfu]) continue;
             const int p = ipmat.p[i];
-            if (!found[p]) continue;                 // remplace le test intV[p] (inside)
             const int jU = ipmat.comp[i];
             const int jV = iU2V ? iU2V[jU] : jU;
             if (jV < 0 || jV >= NVh) continue;
             const double aipj = ipmat.coef[i];
+            if (!found[p]) {                         // hors de la source (inside)
+                if (miss) {
+                    if (ptMiss[p] < 0) { ptMiss[p] = (int)miss->x.size(); miss->x.push_back(TU(ipmat.P[p])); }
+                    miss->terms.push_back({dfu, ptMiss[p], jV, aipj});
+                }
+                continue;
+            }
             const int j = jf[p], k = kf[p];
             FElement KV = (*fragVh[j])[k];
             KNMK_<double> fb(v + p*sfb1, nbdfVK, NVh, last_operatortype);
@@ -1168,6 +1534,9 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
         P->path = XFER_LOCAL;
         return P;
     }
+    
+    const bool extrapolate = agreeOnStatus(data[2] == 0 ? 1 : 0, Dsrc.comm);
+    MissingPoints miss;
 
     SearchMethodGuard sg;
     double tolN = std::max(0.0, transferTolN);
@@ -1182,7 +1551,7 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
     }
     #endif
 
-    const bool autoTol = (tolN <= 0.0 && tolT <= 0.0);
+    const bool autoTol = !extrapolate && tolN <= 0.0 && tolT <= 0.0;
     if (autoTol) {
         std::vector<Mesh*> oneT(1, const_cast<Mesh*>(&srcVh.Th));
         detectTolerances(dstVh, oneT, Dsrc.comm, tolN, tolT);
@@ -1193,9 +1562,10 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
         // np = 1: PoU = 1, empty mask yields weight of 1
         std::vector<Mesh*> one1(1, const_cast<Mesh*>(&srcVh.Th));
         std::vector<KN<double>> mask1(1);
-        buildFragmentOperators(dstVh, srcVh, one1, mask1, data, P->op, P->ndFrag, P->colOffset, P->cover, tolN, tolT);
-        reportCoverage(P, where);
+        buildFragmentOperators(dstVh, srcVh, one1, mask1, data, P->op, P->ndFrag, P->colOffset, P->cover, tolN, tolT,
+                        extrapolate ? &miss : nullptr);
         P->path = XFER_SINGLE_RANK;
+        reportCoverage(P, where, extrapolate, srcVh, miss, data[1]);
         return P;        
     }
 
@@ -1232,7 +1602,7 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
         mask[0].resize(srcVh.NbOfDF); mask[0] = 1.0;
         buildFragmentOperators(dstVh, srcVh, one, mask, data,
                                opTry, ndTry, offTry, coverTry,
-                               tolN, tolT, haveLv ? &Lv : nullptr);
+                               tolN, tolT, nullptr, haveLv ? &Lv : nullptr);
         const int localOK = coversAll(coverageOf(coverTry)) ? 1 : 0;
         globalOK = localOK;
         #ifdef PARALLELE
@@ -1271,7 +1641,7 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
     try {
         buildFragmentOperators(dstVh, srcVh, keepFrags, keepDof, data,
                                P->op, P->ndFrag, P->colOffset, P->cover,
-                               tolN, tolT);
+                               tolN, tolT, extrapolate ? &miss : nullptr);
     }
     catch (...) {
         for (size_t j = 0; j < keepFrags.size(); ++j)
@@ -1288,8 +1658,8 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
     ffassert((int)P->colOffset.size() == P->recvFromRanks.n+1);
     ffassert((int)P->ndFrag.size() == P->recvFromRanks.n);
 
-    reportCoverage(P, where);
     P->path = XFER_GENERAL;
+    reportCoverage(P, where, extrapolate, srcVh, miss, data[1]);
     return P;
 }
 
@@ -1390,10 +1760,8 @@ static MatriceMorse<double>* assembleTransferMatrix(const TransferPlan<Mesh>& P,
         size_t keep = 0;
         for (size_t k = 0; k < T.size(); ++k) {
             const double cv = P.cover[T[k].i];
-            if (std::abs(cv) <= COVER_EMPTY_TOL) continue;
-            T[keep] = T[k]; T[keep].v /= cv; ++keep;
+            if (std::abs(cv) > COVER_EMPTY_TOL) T[k].v /= cv;     // cv = 0 : ligne prolongee, deja normalisee
         }
-        T.resize(keep);
     }
 
     std::map<long, int> pos;
@@ -1563,7 +1931,7 @@ long probeRawTransfer(const TransferPlan<Mesh>** const& ppP,
     return (long)P.path;
 }
 
-// covered[i] = 1 si le DDL destination local i est couvert par la source, 0 s'il est mis a zero.
+// covered[i] = 1 si le DDL destination local i est couvert par la source, 0 s'il est mis a zero ou prolongé.
 // Collectif. Retourne le nombre de DDL non couverts, somme sur les rangs (recouvrement compris).
 template<class Mesh>
 long transferCoverage(const TransferPlan<Mesh>** const& ppP, KN<double>* const& covered) {
@@ -1754,19 +2122,18 @@ KN<int> DMatrixInterpolation<Mesh>::data(Stack stack, int Ndst, int Nsrc, pcommw
     int bad = 0;
     if (nargs[0] && GetAny<bool>((*nargs[0])(stack))) bad = 1;
     if (nargs[1] && GetAny<long>((*nargs[1])(stack)) != (long)op_id) bad = 2;
-    if (nargs[2] && !GetAny<bool>((*nargs[2])(stack))) bad = 3;
-    if (nargs[3]) bad = 4;
+    if (nargs[2]) d[2] = GetAny<bool>((*nargs[2])(stack)) ? 1 : 0;
+    if (nargs[3]) bad = 3;
     if (nargs[4]) {
         KN_<long> U2Vc = GetAny<KN_<long> >((*nargs[4])(stack));
         for (int i = 0; i < std::min(Ndst, (int)U2Vc.N()); ++i) d[4 + i] = (int)U2Vc[i];
         for (int i = 0; i < Ndst; ++i)
-            if (d[4 + i] < 0 || d[4 + i] >= Nsrc) bad = 5;
+            if (d[4 + i] < 0 || d[4 + i] >= Nsrc) bad = 4;
     }
 
     static const char* msg[] = { "",
         "interpolate(Vdh, Udh, t = 1) is not supported on distributed fespaces: use P'",
         "interpolate(Vdh, Udh, op = ...) is not supported on distributed fespaces",
-        "interpolate(Vdh, Udh, inside = false) is not supported on distributed fespaces: no extrapolation",
         "interpolate(Vdh, Udh, composante = ...) is not supported on distributed fespaces: use U2Vc",
         "interpolate(Vdh, Udh, U2Vc = ...): component out of range" };
     bad = agreeOnStatus(bad, comm);
@@ -1800,7 +2167,7 @@ static void registerTransferGlobals() {
 //   v = u;                        transfert ponctuel (interpolateD(Udh, u[], Vdh, v[]) sur les tableaux)
 //   Dtransfer3 Pl = transferPlan(Udh, Vdh);  puis  interpolateD(Pl, u[], v[]);    transferts repetes
 //   Mat P = interpolate(Vdh, Udh);           operateur PETSc (plugin PETSc)
-//   transferCoverage(Pl, c[]);               DDL couverts (1) ou mis a zero (0)
+//   transferCoverage(Pl, c[]);               DDL couverts (1) ou hors de la source (0)
 //   transferUncovered, transferTolN, transferTolT                                 reglages
 // Les fonctions dbg* ne servent qu'aux tests.
 template<class Mesh>

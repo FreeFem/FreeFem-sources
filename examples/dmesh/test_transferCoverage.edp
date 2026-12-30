@@ -4,6 +4,7 @@
 //   C2 transferCoverage : 1 sur les DDL couverts, 0 ailleurs ; nombre global identique sur tous les rangs
 //   C3 destination incluse dans la source, et meme Dmesh : tout est couvert
 //   C4 transferUncovered = 2 : erreur collective pour v = u et transferPlan, puis retour a la normale
+//   C5 transferUncovered = 3 et inside = false : valeur au point de la source le plus proche
 load "msh3"
 
 int nFail = 0;
@@ -91,6 +92,39 @@ fespace V3(D3, P2);
   CHECK("C4 refus collectif", 2 - refus, 0);
   CHECK("C4 destination couverte acceptee", w3[].linfty, 1e-13);
 }
+
+// C5 : T4 deborde du cube unite de tous les cotes, T5 en est loin
+mesh3 T4 = cube(7, 7, 7, [1.3*x - 0.15, 1.3*y - 0.15, 1.3*z - 0.15]), T5 = cube(3, 3, 3, [3 + x, 2 + y, z]);
+Dmesh3 D4 = distribute(T4), D5 = distribute(T5);
+func real clip(real t) { return min(1., max(0., t)); }
+func lin = 1 + 2*x - 3*y + 0.5*z;
+func proj = 1 + 2*clip(x) - 3*clip(y) + 0.5*clip(z);
+transferUncovered = 3;
+{
+  fespace V4(D4, P2);
+  fespace V5(D5, P1);
+  U1 u = lin;
+  V4 v = u, r = proj, d;
+  V5 w = u, s = proj;
+  d[] = v[] - r[];
+  w[] -= s[];
+  CHECK("C5 v = u, destination debordante", d[].linfty, 1e-13);
+  CHECK("C5 v = u, destination lointaine", w[].linfty, 1e-13);
+  U1<complex> uc = lin*(1. + 2i);
+  V4<complex> vc = uc;
+  V4 im = imag(vc);
+  d[] = im[] - r[];
+  d[] -= r[];
+  CHECK("C5 complexe", d[].linfty, 1e-13);
+  Dtransfer3 Pl = transferPlan(U1, V4);
+  interpolateD(Pl, u[], d[]);
+  d[] -= r[];
+  CHECK("C5 plan", d[].linfty, 1e-13);
+  real[int] c;
+  int n = transferCoverage(Pl, c);
+  CHECK("C5 transferCoverage voit les DDL prolonges", (n > 0 ? 0. : 1.), 0);
+}
+transferUncovered = 1;
 
 if (mpirank == 0) cout << "test_transferCoverage : " << (nFail > 0 ? "FAIL" : "OK") << endl;
 assert(nFail == 0);

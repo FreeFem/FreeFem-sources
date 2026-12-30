@@ -165,13 +165,12 @@ for (int ov = 0; ov < 3; ov++) {
   int[int] bad = [3];
   try { R = interpolate(Vd, Us, t = 1); } catch (...) { nref++; }
   try { R = interpolate(Vd, Us, op = 1); } catch (...) { nref++; }
-  try { R = interpolate(Vd, Us, inside = 0); } catch (...) { nref++; }
   try { R = interpolate(Vd, Us, composante = 0); } catch (...) { nref++; }
   try { R = interpolate(Vd, Us, U2Vc = bad); } catch (...) { nref++; }
   try { R = interpolate(Wd, Us); } catch (...) { nref++; }
   try { R = interpolate(Vd3, Es); } catch (...) { nref++; }
   try { R = interpolate(RTd, Us3); } catch (...) { nref++; }
-  CHECK("I7 refus", 8 - nref, 0);
+  CHECK("I7 refus", 7 - nref, 0);
   // H(div) / H(curl) : accepte sur le meme Dmesh
   {
     Mat G = interpolate(Vd3, RTd);
