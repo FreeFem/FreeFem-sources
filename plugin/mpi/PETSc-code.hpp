@@ -835,6 +835,16 @@ namespace PETSc {
     MatConvert(is, MATAIJ, MAT_INITIAL_MATRIX, &aij);
     MatDestroy(&is);
     if (mA->half && !rect) MatSetOption(aij, MAT_SYMMETRIC, PETSC_TRUE);
+    PetscInt rbs, cbs;
+    MatGetBlockSizes(B._petsc, &rbs, &cbs); // MatHeaderReplace loses the block size.
+    MatSetBlockSizes(aij, rbs, cbs);
+    MatNullSpace ns;
+    MatGetNearNullSpace(B._petsc, &ns);
+    if (ns) MatSetNearNullSpace(aij, ns);
+    MatGetNullSpace(B._petsc, &ns);
+    if (ns) MatSetNullSpace(aij, ns);
+    MatGetTransposeNullSpace(B._petsc, &ns);
+    if (ns) MatSetTransposeNullSpace(aij, ns);
     MatHeaderReplace(B._petsc, &aij);
   }
 
