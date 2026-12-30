@@ -152,7 +152,7 @@
 //   chemin general (avec echanges), verifie par un temoin.
 //   E7  w = u, u[] agrandi d'un element sur un rang ("inconsistent source").
 //   E8  interpolateD(plan, x, y), x agrandi sur un rang ("outdated plan").
-//   E9  interpolateMat(plan, num, M, col), num agrandi sur un rang.
+//   E9  dbgInterpolateMat(plan, num, M, col), num agrandi sur un rang.
 //   Exige mpisize >= 3 (cX de taille >= 2). A lancer SOUS TIMEOUT, un
 //   controle a la fois (-e 7, -e 8, -e 9) : avant la correction, chacun bloque.
 //
@@ -1354,9 +1354,9 @@ if ((cas == 0 || cas == 11) && mpisize >= 3) {
       matrix M9;
       real[int] col9;
       int ref9 = 0;
-      try { interpolateMat(PR, num, M9, col9); } catch (...) { ref9 = 1; }
+      try { dbgInterpolateMat(PR, num, M9, col9); } catch (...) { ref9 = 1; }
       real e9 = 1 - ref9;
-      CHK(cX, "R", "E9 interpolateMat, numerotation fausse sur un rang : refus", e9, 0)
+      CHK(cX, "R", "E9 dbgInterpolateMat, numerotation fausse sur un rang : refus", e9, 0)
     }
   }
   mpiBarrier(mpiCommWorld);

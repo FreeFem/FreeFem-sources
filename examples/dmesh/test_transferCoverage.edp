@@ -1,0 +1,96 @@
+// NBPROC 4
+// Interpolation entre Dmesh : precision et DDL non couverts.
+//   C1 maillages non emboites, source P2 : exact a l'arrondi pres (seuil sur les fonctions de base)
+//   C2 transferCoverage : 1 sur les DDL couverts, 0 ailleurs ; nombre global identique sur tous les rangs
+//   C3 destination incluse dans la source, et meme Dmesh : tout est couvert
+//   C4 transferUncovered = 2 : erreur collective pour v = u et transferPlan, puis retour a la normale
+load "msh3"
+
+int nFail = 0;
+func int CHECK(string name, real e, real tol) {
+  real l = e, g;
+  mpiAllReduce(l, g, mpiCommWorld, mpiMAX);
+  bool ok = g <= tol;
+  if (!ok) nFail++;
+  if (mpirank == 0) cout << "  " << name << " " << g << (ok ? "  PASS" : "  FAIL") << endl;
+  return 0;
+}
+
+func q = 1 + x + 2*y - 3*z + x*x - y*z + 2*x*y;
+
+// C1
+func mesh3 Lshape(int n) {
+  border a(t=0, 2) {x=t; y=0;}
+  border b(t=0, 1) {x=2; y=t;}
+  border c(t=2, 1) {x=t; y=1;}
+  border d(t=1, 2) {x=1; y=t;}
+  border e(t=1, 0) {x=t; y=2;}
+  border g(t=2, 0) {x=0; y=t;}
+  mesh Th = buildmesh(a(2*n) + b(n) + c(n) + d(n) + e(n) + g(2*n), fixedborder = 1);
+  return buildlayers(Th, n, zbound = [0, 1]);
+}
+{
+  mesh3 TA = Lshape(10), TB = Lshape(13);
+  Dmesh3 A = distribute(TA), B = distribute(TB);
+  fespace Ua(A, P2);
+  fespace Vb1(B, P1);
+  fespace Vb2(B, P2);
+  Ua u = q;
+  Vb1 v1 = u, r1 = q;
+  Vb2 v2 = u, r2 = q;
+  v1[] -= r1[];
+  v2[] -= r2[];
+  CHECK("C1 L non emboite, P2 -> P1", v1[].linfty, 1e-13);
+  CHECK("C1 L non emboite, P2 -> P2", v2[].linfty, 1e-13);
+}
+
+// C2 : la moitie x > 1 de la destination est hors de la source
+mesh3 T1 = cube(8, 8, 8), T2 = cube(7, 7, 7, [0.55 + x, y, z]), T3 = cube(5, 5, 5, [0.2 + 0.5*x, 0.2 + 0.5*y, 0.2 + 0.5*z]);
+Dmesh3 D1 = distribute(T1), D2 = distribute(T2), D3 = distribute(T3);
+fespace U1(D1, P1);
+fespace W1(D1, P2);
+fespace V2(D2, P1);
+fespace V3(D3, P2);
+{
+  Dtransfer3 Pl = transferPlan(U1, V2);
+  V2 c, X = x;
+  int n = transferCoverage(Pl, c[]);
+  int nz = 0, ng, bad = 0;
+  for (int i = 0; i < V2.ndof; i++) {
+    if (c[][i] == 0.) nz++;
+    if (c[][i] != (X[][i] <= 1. ? 1. : 0.)) bad++;
+  }
+  mpiAllReduce(nz, ng, mpiCommWorld, mpiSUM);
+  CHECK("C2 DDL non couverts = {x > 1}", bad, 0);
+  CHECK("C2 nombre global", abs(n - ng) + (n > 0 ? 0 : 1), 0);
+}
+
+// C3
+{
+  Dtransfer3 P3 = transferPlan(U1, V3), Ps = transferPlan(U1, W1);
+  real[int] c3, cs;
+  int n3 = transferCoverage(P3, c3), ns = transferCoverage(Ps, cs);
+  CHECK("C3 destination incluse", n3 + abs(c3.n - V3.ndof) + 1. - c3.min, 0);
+  CHECK("C3 meme Dmesh", ns + abs(cs.n - W1.ndof) + 1. - cs.min, 0);
+}
+
+// C4
+{
+  U1 u = 1 + x;
+  V3 w3;
+  int refus = 0;
+  transferUncovered = 2;
+  try { V2 v = u; } catch (...) { refus++; }
+  try { Dtransfer3 Pl = transferPlan(U1, V2); } catch (...) { refus++; }
+  w3 = u;
+  transferUncovered = 0;
+  V2 v = u;
+  transferUncovered = 1;
+  V3 r3 = 1 + x;
+  w3[] -= r3[];
+  CHECK("C4 refus collectif", 2 - refus, 0);
+  CHECK("C4 destination couverte acceptee", w3[].linfty, 1e-13);
+}
+
+if (mpirank == 0) cout << "test_transferCoverage : " << (nFail > 0 ? "FAIL" : "OK") << endl;
+assert(nFail == 0);

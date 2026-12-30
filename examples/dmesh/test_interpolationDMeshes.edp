@@ -1394,7 +1394,7 @@ mesh3 L5 = DTh5.local, L6 = DTh6.local;
 //  JALON 8 : l'operateur assemble agit-il comme le transfert ?
 // =======================================================================
 //
-//  interpolateMat rend la matrice locale de l'operateur de transfert :
+//  dbgInterpolateMat rend la matrice locale de l'operateur de transfert :
 //    lignes   = DDL destination locaux
 //    colonnes = indices globaux source, compactes en 0..m-1
 //    colNum[k] = indice global de la colonne k
@@ -1429,7 +1429,7 @@ macro CHECKASM(WyS, WlyS, WyD, WlyD, Plan, expr, tag)
 {
   int[int] numS = WyS.numbering;
   matrix loc;  real[int] colNum;
-  int pth = interpolateMat(Plan, numS, loc, colNum);
+  int pth = dbgInterpolateMat(Plan, numS, loc, colNum);
 
   WlyS uS = expr;
 
@@ -1532,7 +1532,7 @@ macro CHECKASM(WyS, WlyS, WyD, WlyD, Plan, expr, tag)
 //  colonne est VhExchange, l'espace EF du maillage recolle : meme convention
 //  d'interface avec PETSc, par une construction differente.
 //
-//  CONTRAT : le srcNumbering passe a interpolateMat doit etre celui du Mat
+//  CONTRAT : le srcNumbering passe a dbgInterpolateMat doit etre celui du Mat
 //  fourni en 3e argument de constructor. Rien ne le verifie.
 //
 //  ORDRE DES ARGUMENTS : constructor(P, MD, MS, loc, numbering = col)
@@ -1562,7 +1562,7 @@ macro MATCHECK(mcDS, mcDD, mcLS, mcLD, mckS, mckD, mcTag)
   Dtransfer3 McP = transferPlan(McS, McD);
   int[int] mcnum;   GlobalNumbering(McMS, mcnum);
   matrix mcloc;     real[int] mccol;
-  int mcpath = interpolateMat(McP, mcnum, mcloc, mccol);
+  int mcpath = dbgInterpolateMat(McP, mcnum, mcloc, mccol);
 
   /* le prefixe de mccol doit reproduire mcnum a l'identique */
   int mcpref = 1;
@@ -1665,9 +1665,9 @@ if (mpirank == 0)
   cout << "== jalons 1 a 9 : toutes les assertions passent ==" << endl;
 
 // =======================================================================
-//  JALON 10 : diagnostic de couverture (transferCoverage)
+//  JALON 10 : diagnostic de couverture (dbgTransferCoverage)
 // =======================================================================
-//  transferCoverage(P, out) renseigne out = [nEmpty, nPartial, vmin, nRows]
+//  dbgTransferCoverage(P, out) renseigne out = [nEmpty, nPartial, vmin, nRows]
 //  et renvoie le chemin. Les quatre valeurs sont LOCALES au rang -- comme
 //  dbgProbeRawTransfer, la reduction est a la charge du script.
 //
@@ -1698,7 +1698,7 @@ if (mpirank == 0)
 //  CV3. Les trois chemins. nRows doit valoir le ndof destination sur
 //      XFER_GENERAL, XFER_SINGLE_RANK et XFER_LOCAL. Ce dernier est le seul
 //      ou le plan ne stocke aucun vecteur cover (cover.resize(0)) : sans le
-//      cas particulier de transferCoverage il renverrait 0 au lieu du ndof.
+//      cas particulier de dbgTransferCoverage il renverrait 0 au lieu du ndof.
 //      La paire emboitee empruntee ici passe bien par XFER_LOCAL des que
 //      mpisize > 1 ; a np = 1 tout passe par XFER_SINGLE_RANK.
 
@@ -1708,7 +1708,7 @@ if (mpirank == 0)
   fespace WyD1(DTh4, P1);
   Dtransfer3 Py1 = transferPlan(WyS1, WyD1);
   real[int] sy1(4);
-  int py1 = transferCoverage(Py1, sy1);
+  int py1 = dbgTransferCoverage(Py1, sy1);
 
   int nEy1 = int(sy1[0]), nPy1 = int(sy1[1]);
   real vmy1 = sy1[2];
@@ -1737,7 +1737,7 @@ if (mpirank == 0)
   fespace WyD2(DTh2, P1);
   Dtransfer3 Py2 = transferPlan(WyS2, WyD2);
   real[int] sy2(4);
-  transferCoverage(Py2, sy2);
+  dbgTransferCoverage(Py2, sy2);
 
   V1 uy2 = 1.0;
   V2 gy2 = 0;
@@ -1788,11 +1788,11 @@ if (mpirank == 0)
   fespace WyD3(DYb, P1);
   Dtransfer3 Py3 = transferPlan(WyS3, WyD3);
   real[int] sy3(4);
-  int py3 = transferCoverage(Py3, sy3);
+  int py3 = dbgTransferCoverage(Py3, sy3);
 
   int okRy3 = (int(sy3[3]) == WyD3.ndof) ? 1 : 0;
   /* sur XFER_LOCAL le plan ne stocke pas de cover : le cas particulier de
-     transferCoverage doit renvoyer 0 vide, 0 partiel et un min a 1 */
+     dbgTransferCoverage doit renvoyer 0 vide, 0 partiel et un min a 1 */
   int okLy3 = 1;
   if (py3 == 2)
     okLy3 = (int(sy3[0]) == 0 && int(sy3[1]) == 0 && abs(sy3[2] - 1.0) < 1e-12) ? 1 : 0;
@@ -1893,7 +1893,7 @@ macro SLWAVE() [x, 0.3*sin(pi*x), 0]// EOM
   for (int i = 0; i < v[].n; i++) e = max(e, abs(v[][i] - r[][i]));
   real eg = 0; mpiAllReduce(e, eg, mpiCommWorld, mpiMAX);
   DtransferS Pl = transferPlan(WsA, WsB);
-  real[int] st(4); transferCoverage(Pl, st);
+  real[int] st(4); dbgTransferCoverage(Pl, st);
   int nE = int(st[0]); int gE = 0; mpiAllReduce(nE, gE, mpiCommWorld, mpiSUM);
   int nP = int(st[1]); int gP = 0; mpiAllReduce(nP, gP, mpiCommWorld, mpiSUM);
   if (mpirank == 0)
@@ -1920,7 +1920,7 @@ macro SLWAVE() [x, 0.3*sin(pi*x), 0]// EOM
   for (int i = 0; i < v[].n; i++) e = max(e, abs(v[][i] - r[][i]));
   real eg = 0; mpiAllReduce(e, eg, mpiCommWorld, mpiMAX);
   DtransferL Pl = transferPlan(WlA, WlB);
-  real[int] st(4); transferCoverage(Pl, st);
+  real[int] st(4); dbgTransferCoverage(Pl, st);
   int nE = int(st[0]); int gE = 0; mpiAllReduce(nE, gE, mpiCommWorld, mpiSUM);
   int nP = int(st[1]); int gP = 0; mpiAllReduce(nP, gP, mpiCommWorld, mpiSUM);
   if (mpirank == 0)
@@ -1956,7 +1956,7 @@ macro SLWAVE() [x, 0.3*sin(pi*x), 0]// EOM
   for (int i = 0; i < v[].n; i++) e = max(e, abs(v[][i] - r[][i]));
   real eg = 0; mpiAllReduce(e, eg, mpiCommWorld, mpiMAX);
   DtransferS Pl = transferPlan(WsA, WsB);
-  real[int] st(4); transferCoverage(Pl, st);
+  real[int] st(4); dbgTransferCoverage(Pl, st);
   int nE = int(st[0]); int gE = 0; mpiAllReduce(nE, gE, mpiCommWorld, mpiSUM);
   int nP = int(st[1]); int gP = 0; mpiAllReduce(nP, gP, mpiCommWorld, mpiSUM);
   int nD = v[].n; int gD = 0; mpiAllReduce(nD, gD, mpiCommWorld, mpiSUM);
@@ -1991,7 +1991,7 @@ macro SLWAVE() [x, 0.3*sin(pi*x), 0]// EOM
   for (int i = 0; i < v[].n; i++) e = max(e, abs(v[][i] - r[][i]));
   real eg = 0; mpiAllReduce(e, eg, mpiCommWorld, mpiMAX);
   DtransferL Pl = transferPlan(WlA, WlB);
-  real[int] st(4); transferCoverage(Pl, st);
+  real[int] st(4); dbgTransferCoverage(Pl, st);
   int nE = int(st[0]); int gE = 0; mpiAllReduce(nE, gE, mpiCommWorld, mpiSUM);
   int nP = int(st[1]); int gP = 0; mpiAllReduce(nP, gP, mpiCommWorld, mpiSUM);
   int nD = v[].n; int gD = 0; mpiAllReduce(nD, gD, mpiCommWorld, mpiSUM);

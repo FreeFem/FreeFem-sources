@@ -214,7 +214,7 @@ macro COMPARE(PA, PB, tag)
     int[int] qnum;   GlobalNumbering(QMS, qnum);
     Dtransfer3 QPl = transferPlan(WdS, WdD);
     matrix qloc;     real[int] qcol;
-    interpolateMat(QPl, qnum, qloc, qcol);
+    dbgInterpolateMat(QPl, qnum, qloc, qcol);
     Mat QPm;
     constructor(QPm, QMD, QMS, qloc, numbering = qcol);
     mpiBarrier(mpiCommWorld);

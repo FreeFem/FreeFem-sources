@@ -10,7 +10,8 @@ all-local: freefem++.pref
 # test_perfInterpolate.edp est un benchmark (comparaison avec macro_ddm) : distribue, non lance.
 
 TESTS_MPI_METIS = test_distribute_memory.edp \
-	test_plotDistributed.edp
+	test_plotDistributed.edp \
+	test_transferCoverage.edp
 
 TESTS_MPI_METIS_PARMETIS = test_distribute_scatter.edp \
 	test_partworkers.edp

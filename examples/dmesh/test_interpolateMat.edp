@@ -1,7 +1,7 @@
 // NBPROC 4
 // Mat P = interpolate(Vdh, Udh) : lignes Vdh (destination), colonnes Udh (source).
 //   I1 P * u == interpolateD (overlap 0, 1, 2 ; general, trous, meme Dmesh, vectoriel, DmeshS, DmeshL)
-//   I2 P == chemin manuel transferPlan + interpolateMat + constructor
+//   I2 P == chemin manuel transferPlan + dbgInterpolateMat + constructor
 //   I3 adjoint <P u, w> == <u, P' w>
 //   I4 U2Vc = permutation des composantes
 //   I5 MatPtAP et Nest avec P
@@ -73,7 +73,7 @@ for (int ov = 0; ov < 3; ov++) {
     GlobalNumbering(MS, num);
     matrix loc;
     real[int] col;
-    interpolateMat(Pl, num, loc, col);
+    dbgInterpolateMat(Pl, num, loc, col);
     constructor(Pm, MD, MS, loc, numbering = col);
     real[int] a = P*u2[], b = Pm*u2[], c = P'*a, d = Pm'*a;
     a -= b;

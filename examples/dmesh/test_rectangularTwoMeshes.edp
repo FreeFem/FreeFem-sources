@@ -20,7 +20,7 @@ int[int] num;
 GlobalNumbering(MB, num);
 matrix loc;
 real[int] col;
-interpolateMat(Pl, num, loc, col);
+dbgInterpolateMat(Pl, num, loc, col);
 constructor(P, MA, MB, loc, numbering = col);
 
 varf vM(u, v) = int3d(A)(u*v);
