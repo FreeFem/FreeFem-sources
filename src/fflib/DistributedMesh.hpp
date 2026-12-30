@@ -164,6 +164,9 @@ void registerTransferInterpolateOps();
 template<class Mesh, class R>
 Expression newAssignFEDistributed(Expression dst, Expression src);
 
+// composante c de dst = composante comp[c] de src[c] ; formula : la meme affectation, evaluee localement
+template<class Mesh, class R>
+Expression newAssignFEDistributed(Expression dst, const std::vector<Expression>& src, const std::vector<int>& comp, Expression formula);
 // Partition globale
 template<class Mesh>
 int computeGlobalPartition(const Mesh& Th, KN<int>& part, const std::string& method, pcommworld comm = nullptr, bool broadcast = true, int nWorkers = 0);

@@ -1294,24 +1294,25 @@ class E_FEcomp : public E_F0mps {
 };
 
 //  1 : toutes les composantes, dans l'ordre, d'une meme fonction EF (transfert)
-// -2 : uniquement des composantes d'une meme fonction EF, desordonnees ou incompletes
-// -1 : autre melange (formules, plusieurs fonctions) : affectation par formule
+//  2 : uniquement des composantes d'une ou plusieurs fonctions EF : base[c] et comp[c] pour la composante c
+// -1 : composantes et formules melangees : affectation par formule
 //  0 : aucune composante de fonction EF
 template<class K, class v_fes>
-int wholeFEArray(const E_Array& a, Expression& base) {
+int wholeFEArray(const E_Array& a, std::vector<Expression>& base, std::vector<int>& comp) {
   typedef E_FEcomp<K, v_fes> FEi;
-  int nFE = 0; bool ordered = true, sameFE = true; base = 0;
+  int nFE = 0; bool whole = true;
+  base.clear(); comp.clear();
   for (int i = 0; i < a.size(); ++i) {
     const FEi* e = (a[i].left() == atype<typename FEi::Result>())
                    ? dynamic_cast<const FEi*>(a[i].LeftValue()) : 0;
     if (!e) continue;
-    if (nFE++ == 0) base = e->a0;
-    else if (e->a0 != base) sameFE = false;
-    if (e->comp != i || e->N != a.size()) ordered = false;
+    ++nFE;
+    base.push_back(e->a0); comp.push_back(e->comp);
+    if (e->a0 != base[0] || e->comp != i || e->N != a.size()) whole = false;
   }
   if (nFE == 0) return 0;
-  if (nFE < a.size() || !sameFE) return -1;
-  return ordered ? 1 : -2;
+  if (nFE < a.size()) return -1;
+  return whole ? 1 : 2;
 }
 
 

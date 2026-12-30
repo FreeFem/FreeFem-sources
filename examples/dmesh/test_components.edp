@@ -1,0 +1,196 @@
+// NBPROC 4
+// Choix de composantes entre fespaces distribues.
+//   K1 q = p, p composante d'une fonction vectorielle : autre Dmesh, meme Dmesh, complexe
+//   K2 [v1, ...] = composantes choisies d'une ou deux fonctions, contre l'interpolation sequentielle
+//   K3 U2Vc dans interpolate et transferPlan : extraction, injection, composante nulle (-1)
+//   K4 composante nulle : comptee comme couverte ; prolongement hors de la source
+//   K5 refus : composante hors bornes, nombres differents sans U2Vc, b1 = q sur une composante de vecteur
+//   K6 [v1, ...] sur une surface et une courbe, contre l'interpolation sequentielle
+//   K7 source jamais affectee : 0 ; source redistribuee depuis : valeurs de l'ancien maillage
+// K1 a K3 : recouvrement 0 et 1 pour la source
+load "msh3"
+load "PETSc"
+
+int nFail = 0;
+func int CHECK(string name, real e, real tol) {
+  real l = e, g;
+  mpiAllReduce(l, g, mpiCommWorld, mpiMAX);
+  bool ok = g <= tol;
+  if (!ok) nFail++;
+  if (mpirank == 0) cout << "  " << name << " " << g << (ok ? "  PASS" : "  FAIL") << endl;
+  return 0;
+}
+
+func f1 = sin(3*x) + y;
+func f2 = y*z - exp(x);
+func f3 = z*z*x + 2;
+func fp = 1 + x - y + 2*z;     // P1 : transfert exact
+
+mesh3 TA = cube(5, 6, 5), TB = cube(6, 5, 7);
+Dmesh3 B = distribute(TB);
+
+for (int ov = 0; ov < 2; ov++) {
+if (mpirank == 0) cout << "recouvrement " << ov << endl;
+Dmesh3 A = distribute(TA, overlap = ov);
+fespace Wh(A, [P2, P2, P2, P1]);
+fespace Ah(A, P1);
+fespace Qh(B, P1);
+fespace Vh(B, [P2, P2, P2]);
+fespace Xh(B, [P2, P2, P2, P1]);
+fespace Wg(TA, [P2, P2, P2, P1]);
+fespace Vg(TB, [P2, P2, P2]);
+fespace Qg(TB, P1);
+Wh [u1, u2, u3, p] = [f1, f2, f3, fp];
+Wg [g1, g2, g3, gp] = [f1, f2, f3, fp];
+Vg [h1, h2, h3] = [g3, gp, g1];
+Vh [r1, r2, r3] = [h1, h2, h3];
+Qh pe = fp;
+
+// K1
+{
+  Qh q = p;
+  q[] -= pe[];
+  CHECK("K1 q = p", q[].linfty, 1e-13);
+  Ah a = p, ae = fp;
+  a[] -= ae[];
+  CHECK("K1 q = p, meme Dmesh", a[].linfty, 1e-13);
+  Wh<complex> [c1, c2, c3, cp] = [0, 0, 0, 2i*fp];
+  Qh<complex> qc = cp;
+  Qh im = imag(qc);
+  im[] -= pe[];
+  im[] -= pe[];
+  CHECK("K1 complexe", im[].linfty, 1e-13);
+}
+
+// K2
+{
+  Vh [v1, v2, v3] = [u3, p, u1];
+  v1[] -= r1[];
+  CHECK("K2 [u3, p, u1] contre sequentiel", v1[].linfty, 1e-13);
+  Ah s = 3*fp;
+  Xh [w1, w2, w3, w4] = [u3, p, u1, s];
+  Vh [t1, t2, t3] = [w1, w2, w3];
+  Qh t4 = w4;
+  t1[] -= r1[];
+  t4[] /= 3.;
+  t4[] -= pe[];
+  CHECK("K2 deux fonctions, partie vitesse", t1[].linfty, 1e-13);
+  CHECK("K2 deux fonctions, partie pression", t4[].linfty, 1e-13);
+  Vh [y1, y2, y3] = [x, y, z], [z1, z2, z3] = [z, x, y];
+  [y1, y2, y3] = [y3, y1, y2];
+  y1[] -= z1[];
+  CHECK("K2 permutation en place", y1[].linfty, 0);
+}
+
+// K3
+{
+  int[int] cp = [3], cv = [2, -1, 0], ci = [-1, -1, -1, 0];
+  Mat P = interpolate(Qh, Wh, U2Vc = cp);
+  Qh q;
+  q[] = P*u1[];
+  q[] -= pe[];
+  CHECK("K3 Mat, extraction de p", q[].linfty, 1e-13);
+  Dtransfer3 Pl = transferPlan(Wh, Qh, cp);
+  interpolateD(Pl, u1[], q[]);
+  q[] -= pe[];
+  CHECK("K3 plan, extraction de p", q[].linfty, 1e-13);
+  Mat M = interpolate(Vh, Wh, U2Vc = cv);
+  Vh [v1, v2, v3], [e1, e2, e3] = [u3, u2, u1];
+  Vh [z1, z2, z3] = [0, e2, 0];
+  v1[] = M*u1[];
+  v1[] -= e1[];
+  v1[] += z1[];
+  CHECK("K3 Mat [u3, 0, u1]", v1[].linfty, 1e-13);
+  Mat I = interpolate(Xh, Ah, U2Vc = ci);
+  Ah a = fp;
+  Xh [i1, i2, i3, i4], [j1, j2, j3, j4] = [0, 0, 0, fp];
+  i1[] = I*a[];
+  i1[] -= j1[];
+  CHECK("K3 Mat, injection de p", i1[].linfty, 1e-13);
+}
+
+// K4
+{
+  int[int] cv = [2, -1, 0];
+  real[int] c;
+  transferUncovered = 2;       // une composante nulle ne doit pas passer pour un trou
+  Dtransfer3 Pl = transferPlan(Wh, Vh, cv);
+  CHECK("K4 composante nulle couverte", transferCoverage(Pl, c), 0);
+  mesh3 TE = cube(5, 5, 5, [1.3*x - 0.15, 1.3*y - 0.15, 1.3*z - 0.15]);
+  Dmesh3 E = distribute(TE);
+  fespace Eh(E, P1);
+  func real clip(real t) { return min(1., max(0., t)); }
+  transferUncovered = 3;
+  Eh q = p, e = 1 + clip(x) - clip(y) + 2*clip(z);
+  transferUncovered = 1;
+  q[] -= e[];
+  CHECK("K4 q = p prolonge", q[].linfty, 1e-13);
+}
+
+// K5
+{
+  int ref = 0;
+  int[int] bad = [4];
+  Vh [v1, v2, v3];
+  Qh q = 1;
+  try { Mat P = interpolate(Qh, Wh, U2Vc = bad); } catch (...) { ref++; }
+  try { Dtransfer3 Pl = transferPlan(Wh, Qh, bad); } catch (...) { ref++; }
+  try { Mat P = interpolate(Xh, Vh); } catch (...) { ref++; }
+  try { Dtransfer3 Pl = transferPlan(Wh, Qh); } catch (...) { ref++; }
+  try { v1 = q; } catch (...) { ref++; }
+  CHECK("K5 refus", 5 - ref, 0);
+}
+}
+
+// K6 : les maillages ne coincident pas, d'ou le prolongement, comme en sequentiel
+transferUncovered = 3;
+{
+  meshS SA = square3(9, 8, [x, y, x*y]), SB = square3(7, 10, [x, y, x*y]);
+  DmeshS DA = distribute(SA), DB = distribute(SB);
+  fespace U(DA, [P1, P1, P1]);
+  fespace V(DB, [P1, P1]);
+  fespace Us(SA, [P1, P1, P1]);
+  fespace Vs(SB, [P1, P1]);
+  U [a, b, c] = [x*x, y, z];
+  Us [as, bs, cs] = [x*x, y, z];
+  V [d, e] = [c, a];
+  Vs [ds, es] = [cs, as];
+  V [g, h] = [ds, es];
+  g[] -= d[];
+  CHECK("K6 surface", g[].linfty, 1e-13);
+}
+{
+  meshL LA = segment(30, [x, x*x, 0]), LB = segment(22, [x, x*x, 0]);
+  DmeshL DA = distribute(LA), DB = distribute(LB);
+  fespace U(DA, [P1, P1]);
+  fespace V(DB, [P2, P2]);
+  fespace Us(LA, [P1, P1]);
+  fespace Vs(LB, [P2, P2]);
+  U [a, b] = [x*x, y];
+  Us [as, bs] = [x*x, y];
+  V [d, e] = [b, a];
+  Vs [ds, es] = [bs, as];
+  V [g, h] = [ds, es];
+  g[] -= d[];
+  CHECK("K6 courbe", g[].linfty, 1e-13);
+}
+transferUncovered = 1;
+
+// K7
+{
+  Dmesh3 DA = distribute(TA);
+  fespace U(DA, [P1, P1]);
+  fespace V(B, [P1, P1]);
+  fespace Q(B, P1);
+  U [n1, n2];
+  V [c, d] = [n2, n1];
+  CHECK("K7 source jamais affectee", c[].linfty, 0);
+  U [a, b] = [x, y];
+  DA = distribute(TA, overlap = 1);
+  Q q = b, e = y;
+  q[] -= e[];
+  CHECK("K7 source redistribuee", q[].linfty, 1e-13);
+}
+
+if (mpirank == 0) cout << "test_components : " << (nFail > 0 ? "FAIL" : "OK") << endl;
+assert(nFail == 0);

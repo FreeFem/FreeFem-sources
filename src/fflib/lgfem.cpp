@@ -8203,13 +8203,13 @@ Expression Op_CopyArrayDT(const E_Array &a, const E_Array &b) {
     C_F0 aa_ii(aa, "[", ii);    // operateur enregistre a l'etape 3a (Add<pfba*>("["...))
     rr = aa_ii.LeftValue( );
   }
-  Expression src = 0;
-  int w = wholeFEArray< K, v_fesD >(b, src);
-  if (w == 1)  return newAssignFEDistributed< Mesh, K >(rr, src);     // transfert
-  if (w == -2) CompileError("[b1,...] = [a1,...] : the right side must be all the components, in order, of one distributed FE function");
-  // w == 0 ou -1 : formules, evaluees sur le maillage local
-
-  return new E_set_fev3< K, v_fesD >(&b, rr);
+  std::vector< Expression > src;
+  std::vector< int > comp;
+  int w = wholeFEArray< K, v_fesD >(b, src, comp);
+  if (w == 1) return newAssignFEDistributed< Mesh, K >(rr, src[0]);     // transfert
+  Expression formula = new E_set_fev3< K, v_fesD >(&b, rr);             // evaluee sur le maillage local
+  if (w == 2) return newAssignFEDistributed< Mesh, K >(rr, src, comp, formula);
+  return formula;
 }
 
 

@@ -2219,11 +2219,14 @@ public:
 	ErrorCompile(" We wait  a double/complex expression or a array expression",1);
       }
 
-      Expression src = 0;
-      int w = wholeFEArray<K, v_fes>(*v, src);
-      if (w == 1) setter = newAssignFEDistributed<Mesh, K>(fer, src);
-      else if (w == -2) CompileError("Vd [b1,...] = [a1,...] : the right side must be all the components, in order, of one distributed FE function");
-      else setter = new E_set_fev3<K, v_fes>(v, fer);   // formules, evaluees sur le maillage local
+      std::vector<Expression> src;
+      std::vector<int> comp;
+      int w = wholeFEArray<K, v_fes>(*v, src, comp);
+      if (w == 1) setter = newAssignFEDistributed<Mesh, K>(fer, src[0]);
+      else {
+        setter = new E_set_fev3<K, v_fes>(v, fer);   // formules, evaluees sur le maillage local
+        if (w == 2) setter = newAssignFEDistributed<Mesh, K>(fer, src, comp, setter);
+      }
     }
     
     AnyType operator()(Stack stack)  const {

@@ -831,6 +831,7 @@ static void collectFragments(const DistributedMesh<Mesh1>& Dsrc,
         if (fragOut[i]) fragOut[i]->destroy();
 }
 
+// data[4 + c] = composante source qui alimente la composante destination c ; negatif : composante nulle
 static KN<int> dataInterpolate(int N) {
     KN<int> data(4 + N);
     data[0] = 0;
@@ -839,6 +840,16 @@ static KN<int> dataInterpolate(int N) {
     data[3] = 0;
     for (int c = 0; c < N; ++c) data[4 + c] = c; 
     return data;
+}
+
+// Choix des composantes (U2Vc) ; au-dela de U2Vc, la composante c vient de la composante c. Faux si hors bornes.
+static bool setComponents(KN<int>& data, const KN_<long>* U2Vc, int Nsrc) {
+    bool ok = true;
+    for (int c = 0; c < data.n - 4; ++c) {
+        if (U2Vc && c < U2Vc->N()) data[4 + c] = (*U2Vc)[c] < 0 ? -1 : (int)(*U2Vc)[c];
+        if (data[4 + c] >= Nsrc) ok = false;
+    }
+    return ok;
 }
 
 struct SearchMethodGuard {
@@ -1346,7 +1357,7 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
         // un point dont tous les DDL ont ete traites par un element precedent n'est pas relocalise
         std::fill(need.begin(), need.end(), 0);
         for (int i = 0; i < ipmat.ncoef; ++i)
-            if (!fait[KU(ipmat.dofe[i])]) need[ipmat.p[i]] = 1;
+            if (!fait[KU(ipmat.dofe[i])] && iU2V[ipmat.comp[i]] >= 0) need[ipmat.p[i]] = 1;
 
         for (int p = 0; p < nbp; ++p) {
             found[p] = 0;
@@ -1365,8 +1376,9 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
             if (fait[dfu]) continue;
             const int p = ipmat.p[i];
             const int jU = ipmat.comp[i];
-            const int jV = iU2V ? iU2V[jU] : jU;
-            if (jV < 0 || jV >= NVh) continue;
+            const int jV = iU2V[jU];
+            ffassert(jV < NVh);
+            if (jV < 0) { cover[dfu] = 1.0; continue; }     // composante nulle demandee : pas un trou de couverture
             const double aipj = ipmat.coef[i];
             if (!found[p]) {                         // hors de la source (inside)
                 if (miss) {
@@ -1490,11 +1502,11 @@ static void morseToTransferOp(const MatriceMorse<double>& M, TransferOp& A) {
 }
 
 template<class Mesh>
-static void checkTransferSpaces(const GFESpace<Mesh>& srcVh, const GFESpace<Mesh>& dstVh, pcommworld comm, const char* where)
+static void checkTransferSpaces(const GFESpace<Mesh>& srcVh, const GFESpace<Mesh>& dstVh, pcommworld comm, const char* where, bool sameN = true)
 {
     std::string msg;
-    if (srcVh.N != dstVh.N)
-        msg = ": the source and destination FE spaces must have the same number of components";
+    if (sameN && srcVh.N != dstVh.N)
+        msg = ": the source and destination FE spaces must have the same number of components, or give U2Vc";
     else if (srcVh.TFE.N() != 1 || dstVh.TFE.N() != 1)
         msg = ": FE spaces with several finite element types are not supported";
     if (!msg.empty()) distributedError(comm, (std::string(where) + msg).c_str());
@@ -1509,8 +1521,7 @@ static bool isVectorFE(const GFESpace<Mesh>& Vh) {
 template<class Mesh>
 static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, const GFESpace<Mesh>& srcVh, const DistributedMesh<Mesh>& Ddst, const GFESpace<Mesh>& dstVh, const KN<int>* dataIn = nullptr, const char* where = "transferPlan")
 {
-
-    checkTransferSpaces(srcVh, dstVh, Dsrc.comm, where);
+    checkTransferSpaces(srcVh, dstVh, Dsrc.comm, where, dataIn == nullptr);   // dataIn : composantes deja verifiees
     // chi et cover supposent des DDL ponctuels : faux pour H(div) / H(curl), sauf sur le meme maillage
     if (!(&Dsrc == &Ddst && &srcVh.Th == &dstVh.Th) && (isVectorFE(srcVh) || isVectorFE(dstVh)))
         distributedError(Dsrc.comm, (std::string(where) + ": H(div) / H(curl) finite elements (RT, Edge, ...) "
@@ -1791,11 +1802,9 @@ template<class Mesh, class R>
 static int interpolateDistributed(const DistributedMesh<Mesh>& Dsrc,
                                    const GFESpace<Mesh>& srcVh, const KN<R>& srcU,
                                    const DistributedMesh<Mesh>& Ddst,
-                                   const GFESpace<Mesh>& dstVh, KN<R>& dstU)
+                                    const GFESpace<Mesh>& dstVh, KN<R>& dstU, const KN<int>* data = nullptr)
 {
-    checkTransferSpaces(srcVh, dstVh, Dsrc.comm, "interpolateD");
-
-    TransferPlan<Mesh>* P = buildTransferPlan(Dsrc, srcVh, Ddst, dstVh, nullptr, "interpolateD");
+    TransferPlan<Mesh>* P = buildTransferPlan(Dsrc, srcVh, Ddst, dstVh, data, "interpolateD");
     applyTransferPlan(*P, srcU, dstU);
     const int path = P->path;
     P->destroy();
@@ -1851,14 +1860,15 @@ long transferP1(const DistributedMesh<Mesh>** const & Dsrc, KN<double>* const & 
 }
 
 template<class Mesh, class R>
-static int interpolateFE(const GFESpace<Mesh>& srcVh, const KN<R>& uSrc, const GFESpace<Mesh>& dstVh, KN<R>& uDst){
+static int interpolateFE(const GFESpace<Mesh>& srcVh, const KN<R>& uSrc, const GFESpace<Mesh>& dstVh, KN<R>& uDst,
+                         const KN<int>* data = nullptr){
     const DistributedMesh<Mesh>& Ds = dist(srcVh).DTh();
     const DistributedMesh<Mesh>& Dd = dist(dstVh).DTh();
     if (!sameComm(Ds.comm, Dd.comm))
         distributedError(Ds.comm, "transfer between distributed meshes on different communicators "
                   "(they must have the same ranks in the same order)");
     ffassert(uSrc.n == srcVh.NbOfDF && uDst.n == dstVh.NbOfDF);
-    return interpolateDistributed(Ds, srcVh, uSrc, Dd, dstVh, uDst);
+    return interpolateDistributed(Ds, srcVh, uSrc, Dd, dstVh, uDst, data);
 }
 
 template<class Mesh, class R>
@@ -1876,8 +1886,8 @@ long interpolateD(v_dfes<Mesh>** const & ppSrc, KN<R>* const & uSrc,
 }
 
 template<class Mesh>
-const TransferPlan<Mesh>* makeTransferPlan(v_dfes<Mesh>** const& ppSrc,
-                                           v_dfes<Mesh>** const& ppDst)
+const TransferPlan<Mesh>* makeTransferPlanU2V(v_dfes<Mesh>** const& ppSrc, v_dfes<Mesh>** const& ppDst,
+                                              KN<long>* const& U2Vc)
 {
     throwassert(ppSrc && *ppSrc && ppDst && *ppDst);
     v_dfes<Mesh>* pSrc = *ppSrc;
@@ -1891,8 +1901,31 @@ const TransferPlan<Mesh>* makeTransferPlan(v_dfes<Mesh>** const& ppSrc,
     if (!sameComm(Ds.comm, Dd.comm))
         distributedError(Ds.comm, "transfer between distributed meshes on different communicators "
                   "(they must have the same ranks in the same order)");
-    return buildTransferPlan(Ds, *Vs, Dd, *Vd);
+    if (!U2Vc) return buildTransferPlan(Ds, *Vs, Dd, *Vd);
+
+    KN<int> data = dataInterpolate(Vd->N);
+    if (agreeOnStatus(setComponents(data, U2Vc, Vs->N) ? 0 : 1, Ds.comm))
+        distributedError(Ds.comm, "transferPlan(Udh, Vdh, U2Vc): component out of range");
+    return buildTransferPlan(Ds, *Vs, Dd, *Vd, &data);
 }
+
+template<class Mesh>
+const TransferPlan<Mesh>* makeTransferPlan(v_dfes<Mesh>** const& ppSrc, v_dfes<Mesh>** const& ppDst) {
+    return makeTransferPlanU2V<Mesh>(ppSrc, ppDst, nullptr);
+}
+
+// comme E_F_F0F0_Add2RC, a trois arguments
+template<class R, class A0, class A1, class A2>
+class E_F_F0F0F0_Add2RC : public E_F0 {
+public:
+    typedef R (*func)(const A0&, const A1&, const A2&);
+    func f;
+    Expression a0, a1, a2;
+    E_F_F0F0F0_Add2RC(func ff, Expression x0, Expression x1, Expression x2) : f(ff), a0(x0), a1(x1), a2(x2) {}
+    AnyType operator()(Stack s) const {
+        return SetAny<R>(Add2StackOfPtr2FreeRC(s, f(GetAny<A0>((*a0)(s)), GetAny<A1>((*a1)(s)), GetAny<A2>((*a2)(s)))));
+    }
+};
 
 template<class Mesh, class R>
 long interpolateDPlan(const TransferPlan<Mesh>** const& ppP,
@@ -2022,6 +2055,21 @@ static bool sameDistributedSpace(const v_dfes<Mesh>* a, const GFESpace<Mesh>& Va
             && Va.TFE.N() == 1 && Vb.TFE.N() == 1 && Va.TFE[0] == Vb.TFE[0]);
 }
 
+// Valeurs de la fonction source et espace sur lequel elles vivent ; 0 partout si jamais affectee.
+template<class Mesh, class R>
+static const KN<R>& sourceValues(FEbase<R, v_dfes<Mesh>>* src, const GFESpace<Mesh>*& Vh, pcommworld comm) {
+    KN<R>* xs = src->x();
+    if (!xs) {
+        const GFESpace<Mesh>* V = src->newVh();
+        *src = xs = new KN<R>(V->NbOfDF);
+        *xs = R();
+    }
+    Vh = (src->Vh) ? &*src->Vh : &*src->newVh();
+    if (agreeOnStatus((xs->N() != Vh->NbOfDF) ? 1 : 0, comm))
+        distributedError(comm, "u = v: inconsistent source FE function (values do not match its own fespace)");
+    return *xs;
+}
+
 template<class Mesh, class R>
 static void assignFEDistributed(FEbase<R, v_dfes<Mesh>>* dst, FEbase<R, v_dfes<Mesh>>* src){
     if (dst == src) {
@@ -2037,17 +2085,10 @@ static void assignFEDistributed(FEbase<R, v_dfes<Mesh>>* dst, FEbase<R, v_dfes<M
 
     if (pS->N != pD->N) distributedError(comm, "u = v: incompatible number of components");
 
-    KN<R>* xs = src->x();
-    if (!xs) {
-        const GFESpace<Mesh>* V = src->newVh();
-        *src = xs = new KN<R>(V->NbOfDF);
-        *xs = R();
-    }
-    const GFESpace<Mesh>& VhS = (src->Vh) ? *src->Vh : *src->newVh();
+    const GFESpace<Mesh>* pVhS = nullptr;
+    const KN<R>* xs = &sourceValues<Mesh, R>(src, pVhS, comm);
+    const GFESpace<Mesh>& VhS = *pVhS;
     const GFESpace<Mesh>& VhD = *dst->newVh();
-    int bad = (xs->N() != VhS.NbOfDF) ? 1 : 0;
-    if (agreeOnStatus(bad, comm)) distributedError(comm, "u = v: inconsistent source FE function (values do not match its own fespace)");
-
     if (sameDistributedSpace(pS, VhS, pD, VhD)) {
         *dst = new KN<R>(*xs);
         return;
@@ -2060,15 +2101,43 @@ static void assignFEDistributed(FEbase<R, v_dfes<Mesh>>* dst, FEbase<R, v_dfes<M
     return;
 }
 
+// [b0, b1, ...] = [f0, f1, ...] : la composante c de dst vient de la composante comp[c] de f[c].
+// Un transfert par fonction source distincte, qui laisse a zero les composantes des autres.
+template<class Mesh, class R>
+static void assignComponents(FEbase<R, v_dfes<Mesh>>* dst, const std::vector<FEbase<R, v_dfes<Mesh>>*>& f, const std::vector<int>& comp) {
+    const GFESpace<Mesh>& VhD = *dst->newVh();
+    pcommworld comm = dist(VhD).DTh().comm;
+    const int N = VhD.N;
+    if ((int)f.size() != N) distributedError(comm, "u = v: incompatible number of components");
+
+    KN<R>* y = new KN<R>(VhD.NbOfDF);
+    *y = R();
+    try {
+        KN<R> part(VhD.NbOfDF);
+        for (int c = 0; c < N; ++c) {
+            if (std::find(f.begin(), f.begin() + c, f[c]) != f.begin() + c) continue;     // fonction deja transferee
+            KN<int> data = dataInterpolate(N);
+            for (int i = 0; i < N; ++i) data[4 + i] = (f[i] == f[c]) ? comp[i] : -1;
+            const GFESpace<Mesh>* VhS = nullptr;
+            const KN<R>& xs = sourceValues<Mesh, R>(f[c], VhS, comm);
+            interpolateFE(*VhS, xs, VhD, part, &data);
+            *y += part;
+        }
+    }
+    catch (...) { delete y; throw; }
+    *dst = y;
+}
+
 template<class Mesh, class R>
 static std::pair<FEbase<R, v_dfes<Mesh>>*, int>
 setFEDistributed(const std::pair<FEbase<R, v_dfes<Mesh>>*, int>& dst, const std::pair<FEbase<R, v_dfes<Mesh>>*, int>& src) {
-    if ((*src.first->pVh)->N != 1 || (*dst.first->pVh)->N != 1) {
+    if ((*dst.first->pVh)->N != 1) {
         GFESpace<Mesh>* fS = **src.first->pVh;
         ffassert(fS);
-        distributedError(dist(*fS).DTh().comm, "b1 = a1 on a vector FE function: use [b1,...]=[a1,...]");
+        distributedError(dist(*fS).DTh().comm, "b1 = a1 where b1 is a component of a vector FE function: use [b1,...]=[a1,...]");
     }
-    assignFEDistributed<Mesh, R>(dst.first, src.first);
+    if ((*src.first->pVh)->N == 1) assignFEDistributed<Mesh, R>(dst.first, src.first);
+    else assignComponents<Mesh, R>(dst.first, std::vector<FEbase<R, v_dfes<Mesh>>*>(1, src.first), std::vector<int>(1, src.second));
     return dst;
 }
 
@@ -2100,12 +2169,53 @@ Expression newAssignFEDistributed(Expression dst, Expression src) {
     return new E_assignFEDistributed<Mesh, R>(dst, src);
 }
 
+// [b1, ...] = composantes d'une ou plusieurs fonctions EF distribuees. Toutes sur le Dmesh de la
+// destination : formule, evaluee localement. Sinon : transfert.
+template<class Mesh, class R>
+class E_assignComponentsDistributed : public E_F0mps {
+    typedef FEbase<R, v_dfes<Mesh>> FE;
+    Expression dst, formula;
+    std::vector<Expression> src;
+    std::vector<int> comp;
+public:
+    E_assignComponentsDistributed(Expression d, const std::vector<Expression>& s, const std::vector<int>& c, Expression f)
+        : dst(d), formula(f), src(s), comp(c) {}
+
+    AnyType operator()(Stack s) const {
+        FE* d = *GetAny<FE**>((*dst)(s));
+        const GFESpace<Mesh>* VhD = d->newVh();
+        ffassert(VhD);
+        std::vector<FE*> f;
+        int other = 0;
+        for (size_t c = 0; c < src.size(); ++c) {
+            f.push_back(*GetAny<FE**>((*src[c])(s)));
+            const GFESpace<Mesh>* V = f[c]->Vh ? &*f[c]->Vh : &*f[c]->newVh();
+            if (&dist(*V).DTh() != &dist(*VhD).DTh()) other = 1;
+        }
+        if (agreeOnStatus(other, dist(*VhD).DTh().comm)) assignComponents<Mesh, R>(d, f, comp);
+        else (*formula)(s);
+        return Nothing;
+    }
+    operator aType() const { return atype<void>(); }
+};
+
+template<class Mesh, class R>
+Expression newAssignFEDistributed(Expression dst, const std::vector<Expression>& src, const std::vector<int>& comp, Expression formula) {
+    return new E_assignComponentsDistributed<Mesh, R>(dst, src, comp, formula);
+}
+
 template Expression newAssignFEDistributed<Mesh3, double >(Expression, Expression);
 template Expression newAssignFEDistributed<Mesh3, Complex>(Expression, Expression);
 template Expression newAssignFEDistributed<MeshS, double >(Expression, Expression);
 template Expression newAssignFEDistributed<MeshS, Complex>(Expression, Expression);
 template Expression newAssignFEDistributed<MeshL, double >(Expression, Expression);
 template Expression newAssignFEDistributed<MeshL, Complex>(Expression, Expression);
+template Expression newAssignFEDistributed<Mesh3, double >(Expression, const std::vector<Expression>&, const std::vector<int>&, Expression);
+template Expression newAssignFEDistributed<Mesh3, Complex>(Expression, const std::vector<Expression>&, const std::vector<int>&, Expression);
+template Expression newAssignFEDistributed<MeshS, double >(Expression, const std::vector<Expression>&, const std::vector<int>&, Expression);
+template Expression newAssignFEDistributed<MeshS, Complex>(Expression, const std::vector<Expression>&, const std::vector<int>&, Expression);
+template Expression newAssignFEDistributed<MeshL, double >(Expression, const std::vector<Expression>&, const std::vector<int>&, Expression);
+template Expression newAssignFEDistributed<MeshL, Complex>(Expression, const std::vector<Expression>&, const std::vector<int>&, Expression);
 
 template<class Mesh>
 basicAC_F0::name_and_type DMatrixInterpolation<Mesh>::name_param[] = {
@@ -2126,16 +2236,15 @@ KN<int> DMatrixInterpolation<Mesh>::data(Stack stack, int Ndst, int Nsrc, pcommw
     if (nargs[3]) bad = 3;
     if (nargs[4]) {
         KN_<long> U2Vc = GetAny<KN_<long> >((*nargs[4])(stack));
-        for (int i = 0; i < std::min(Ndst, (int)U2Vc.N()); ++i) d[4 + i] = (int)U2Vc[i];
-        for (int i = 0; i < Ndst; ++i)
-            if (d[4 + i] < 0 || d[4 + i] >= Nsrc) bad = 4;
+        if (!setComponents(d, &U2Vc, Nsrc)) bad = 4;
     }
+    else if (!setComponents(d, nullptr, Nsrc)) bad = 4;
 
     static const char* msg[] = { "",
         "interpolate(Vdh, Udh, t = 1) is not supported on distributed fespaces: use P'",
         "interpolate(Vdh, Udh, op = ...) is not supported on distributed fespaces",
         "interpolate(Vdh, Udh, composante = ...) is not supported on distributed fespaces: use U2Vc",
-        "interpolate(Vdh, Udh, U2Vc = ...): component out of range" };
+        "interpolate(Vdh, Udh, U2Vc = ...): component out of range (U2Vc[c] = component of Udh for the component c of Vdh, -1 for zero)" };
     bad = agreeOnStatus(bad, comm);
     if (bad) distributedError(comm, msg[bad]);
     return d;
@@ -2165,8 +2274,10 @@ static void registerTransferGlobals() {
 
 // Interface publique :
 //   v = u;                        transfert ponctuel (interpolateD(Udh, u[], Vdh, v[]) sur les tableaux)
+//   q = p;  [b1, b2] = [a2, p];   composantes d'une ou plusieurs fonctions vectorielles
 //   Dtransfer3 Pl = transferPlan(Udh, Vdh);  puis  interpolateD(Pl, u[], v[]);    transferts repetes
 //   Mat P = interpolate(Vdh, Udh);           operateur PETSc (plugin PETSc)
+//   transferPlan(Udh, Vdh, U2Vc), interpolate(Vdh, Udh, U2Vc = ...)               choix des composantes
 //   transferCoverage(Pl, c[]);               DDL couverts (1) ou hors de la source (0)
 //   transferUncovered, transferTolN, transferTolT                                 reglages
 // Les fonctions dbg* ne servent qu'aux tests.
@@ -2197,6 +2308,11 @@ void registerTransferInterpolateOps() {
         new OneOperator2_<TP, v_dfes<Mesh>**, v_dfes<Mesh>**,
                           E_F_F0F0_Add2RC<TP, v_dfes<Mesh>**, v_dfes<Mesh>**> >(
             makeTransferPlan<Mesh>));
+
+    Global.Add("transferPlan", "(",
+        new OneOperator3_<TP, v_dfes<Mesh>**, v_dfes<Mesh>**, KN<long>*,
+                          E_F_F0F0F0_Add2RC<TP, v_dfes<Mesh>**, v_dfes<Mesh>**, KN<long>*> >(
+            makeTransferPlanU2V<Mesh>));
 
     Global.Add("interpolateD", "(",
         new OneOperator3_<long, TPP, KN<double>*,  KN<double>* >(interpolateDPlan<Mesh,double>));
