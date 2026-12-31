@@ -194,6 +194,34 @@ CHECK("S5 GenEO apres distribute   ", e < 1e-6 && n < nOne, n << " iterations, e
   REFUSED("S8 fields de mauvaise taille", refused)
 }
 
+// S11 : rightprecon= et strategy=. Dirichlet non nul : avec tgv = 1e30, un
+//       preconditionnement a droite s'arreterait a 0 iteration (d'ou tgv = -1)
+{
+  macro Lap1(u, v) int3d(DTh)((1 + 100*x)*(grad(u)'*grad(v)) + 10*dx(u)*v) - int3d(DTh)(v) + on(1, u = 1)// EOM
+  bool right = false;
+  problem Plu1(w, v, solver = LU) = Lap1(w, v);
+  problem Pside(u, v, solver = GMRES, eps = 1e-8, tgv = -1, rightprecon = right, getnbiteration = n) = Lap1(u, v);
+  problem Popt(u, v, solver = GMRES, eps = 1e-8, tgv = -1, sparams = "-ksp_pc_side right", getnbiteration = n) = Lap1(u, v);
+  problem Ptgv(u, v, solver = GMRES, eps = 1e-8, rightprecon = true) = Lap1(u, v);
+  problem Pcg(u, v, solver = CG, eps = 1e-10, rightprecon = true) = Lap(u, v);
+  Plu1;
+  u = 0; Pside; int nl = n; e = relErr(u[], w[]);
+  right = true;                          // meme problem, cote change entre deux appels
+  u = 0; Pside; n1 = n; e = max(e, relErr(u[], w[]));
+  u = 0; Popt; n2 = n;
+  CHECK("S11 rightprecon             ", e < 1e-5 && n1 == n2 && n1 != nl, "gauche " << nl << ", droite " << n1 << ", -ksp_pc_side right " << n2 << ", erreur " << e)
+  u = 0; Ptgv; e = relErr(u[], w[]);
+  CHECK("S11 rightprecon, tgv = 1e30 ", e < 1e-5, "ignore, erreur " << e)
+  for (int s = 4; s <= 10; s += 6) {     // 4 : SCOTCH, 10 : PT-SCOTCH
+    problem Pstr(u, v, solver = "MUMPS", strategy = s) = Lap1(u, v);
+    u = 0; Pstr; e = relErr(u[], w[]);
+    CHECK("S11 strategy = " + s + "            ", e < 1e-10, "erreur " << e)
+  }
+  Pref;
+  u = 0; Pcg; e = relErr(u[], w[]);
+  CHECK("S11 rightprecon avec CG     ", e < 1e-6, "ignore, erreur " << e)
+}
+
 if (mpirank == 0) cout << "--- Mat" << endl;
 varf vLap(u, v) = int3d(DTh)(grad(u)'*grad(v) + u*v) + int3d(DTh)((1 + x)*v) + on(1, u = 0);
 real[int] rhs = vLap(0, Uh);

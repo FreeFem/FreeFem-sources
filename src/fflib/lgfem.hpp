@@ -426,7 +426,8 @@ template<class Mesh> const DGFESpace<Mesh>& dist(const GFESpace<Mesh>& Vh);
 template<class Mesh> GFESpace<Mesh>* newDistributedFESpace(const DistributedMesh<Mesh>& DTh, const GTypeOfFE<Mesh>& tfe, int nbequibe = 0, int* equibe = nullptr);
 
 // parametres de solve/problem ecrits par l'utilisateur (DistSolveArgs::given)
-enum { DIST_GIVEN_SOLVER = 1, DIST_GIVEN_EPS = 2, DIST_GIVEN_NBITER = 4, DIST_GIVEN_DIMKRYLOV = 8 };
+enum { DIST_GIVEN_SOLVER = 1, DIST_GIVEN_EPS = 2, DIST_GIVEN_NBITER = 4, DIST_GIVEN_DIMKRYLOV = 8,
+       DIST_GIVEN_RIGHTPRECON = 16, DIST_GIVEN_STRATEGY = 32 };
 
 // parameters distributed in solve/problem
 template<class K> class FEbaseArrayKn;

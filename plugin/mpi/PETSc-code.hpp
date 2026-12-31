@@ -6124,6 +6124,48 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
     warnOnce(comm, "solver = "+solver+" replaces "+ opt+" "+ val);
 }
 
+// rightprecon= : KSPSetPCSide seulement si le solveur accepte ce cote (sinon PETSc echoue et rend u = 0)
+static void setProblemPCSide(pcommworld comm, KSP ksp, bool right, double tgv) {
+  PetscBool both = PETSC_FALSE, flexible = PETSC_FALSE;
+  PetscObjectTypeCompareAny((PetscObject)ksp, &both, KSPGMRES, KSPLGMRES, KSPPGMRES, KSPDGMRES, KSPBCGS, "");
+  PetscObjectTypeCompare((PetscObject)ksp, KSPFGMRES, &flexible);
+  if (flexible && right) return;                     // FGMRES est toujours a droite
+  if (!both) {
+    KSPType type;
+    KSPGetType(ksp, &type);
+    warnOnce(comm, std::string("rightprecon = ") + (right ? "true" : "false") + " ignored with -ksp_type " + type);
+    return;
+  }
+  // a droite, le test d'arret porte sur |b - A u|/|b| : avec tgv = 1e30, |b| ~ 1e30 et PETSc s'arrete a 0 iteration
+  if (right && tgv > 0) {
+    warnOnce(comm, "rightprecon = true ignored with tgv > 0 (the stopping test would be wrong); add tgv = -1");
+    return;
+  }
+  // la norme du test d'arret depend du cote : la laisser choisir par PETSc, sauf -ksp_norm_type none
+  const char* prefix = nullptr;
+  char norm[32] = "";
+  KSPGetOptionsPrefix(ksp, &prefix);
+  PetscOptionsGetString(NULL, prefix, "-ksp_norm_type", norm, sizeof(norm), NULL);
+  KSPSetNormType(ksp, strcmp(norm, "none") ? KSP_NORM_DEFAULT : KSP_NORM_NONE);
+  KSPSetPCSide(ksp, right ? PC_RIGHT : PC_LEFT);
+}
+
+// strategy= : renumerotation de MUMPS, memes valeurs que le plugin MUMPS (MUMPS_mpi.cpp).
+// Renvoie sparams complete par les options -mat_mumps_icntl_* correspondantes.
+template<class R>
+std::string problemSparams(const DistSolveArgs<R>& a) {
+  std::string s = a.ds->sparams;
+  if (!a.A || !(a.given & DIST_GIVEN_STRATEGY)) return s;
+  const int k = a.ds->strategy;
+  const std::string opt = " -" + a.params->prefix + "mat_mumps_icntl_";
+  if (!(a.given & DIST_GIVEN_SOLVER) || a.ds->solver != "MUMPS")
+    warnOnce(a.comm, "strategy ignored (needs solver = \"MUMPS\")");
+  else if (k < 0 || k > 11)
+    warnOnce(a.comm, "strategy = " + std::to_string(k) + " ignored (0 to 11 expected)");
+  else if (k > 8) s += opt + "28 2" + opt + "29 " + std::to_string(k - 9);   // analyse parallele
+  else if (k != 0 && k != 2) s += opt + "28 1" + opt + "7 " + std::to_string(k - 1);
+  return s;
+}
   // solve/problem : solver=, eps=, nbiter=, dimKrylov= -> KSP. Appele par configureProblemKSP, après KSPSetFromOptions:
   // les parametres ecrits dans le problem l'emportent sur sparams et la ligne de commande.
   template<class R>
@@ -6170,6 +6212,7 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
       if (gmres) KSPGMRESSetRestart(ksp, ds.NbSpace);
       else warnOnce(a.comm, "dimKrylov ignored (not a GMRES solver)");
     }
+    if (a.given & DIST_GIVEN_RIGHTPRECON) setProblemPCSide(a.comm, ksp, ds.rightprecon, ds.tgv);
   }
 
   // fields=, names= : blocs du fieldsplit, une fois par KSP
@@ -6221,7 +6264,7 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
   // matrice locale du coeur -> Mat PETSc, puis resolution par InvPETSc (A^-1 * b)
   template<class R, typename std::enable_if< std::is_same<R, upscaled_type<PetscScalar>>::value >::type* = nullptr>
   void distributedSolve(DistSolveArgs<R>& a) {
-    ScopedSparams scope(a.ds->sparams);
+    ScopedSparams scope(problemSparams(a));
     Dmat* M = static_cast<Dmat*>(*a.handle);
     if (!M) {
       // -mat_block_size (sparams ou ligne de commande, avec le prefixe de prefix=) : fixe a la creation de la Mat

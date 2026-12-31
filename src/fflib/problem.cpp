@@ -12370,8 +12370,31 @@ TypeSolveMat::TSolveMat  TypeSolveMat::defaultvalue=TypeSolveMat::LU;
 */
 
 // indices of Problem parameters: save, cadna, bmat, LIST_NAME_PARM_MAT
-static const int PB_ARG_SOLVER = 4, PB_ARG_EPS = 5, PB_ARG_PRECON = 6, PB_ARG_DIMKRYLOV = 7, PB_ARG_NBITER = 13, PB_ARG_VEPS = 32;
+static const int PB_ARG_SOLVER = 4, PB_ARG_EPS = 5, PB_ARG_PRECON = 6, PB_ARG_DIMKRYLOV = 7, PB_ARG_NBITER = 13, PB_ARG_VEPS = 32,
+                 PB_ARG_STRATEGY = 10, PB_ARG_RIGHTPRECON = 33;
 static const int PB_ARG_PREFIX = 3 + NB_NAME_PARM_MAT + NB_NAME_PARM_HMAT, PB_ARG_FIELDS = PB_ARG_PREFIX +1, PB_ARG_NAMES = PB_ARG_PREFIX + 2, PB_ARG_NEARNULLSPACE = PB_ARG_PREFIX + 3;
+// parametres de solve/problem pris en compte sur un fespace distribue ; les autres sont signales
+static bool distProblemParamHandled(const char* name)
+{
+    static const char* ok[] = {"init", "solver", "eps", "veps", "dimKrylov", "tgv", "nbiter", "sparams", "commworld",
+                               "sym", "getnbiteration", "strategy", "rightprecon",
+                               "prefix", "fields", "names", "nearnullspace"};
+    for (const char* n : ok)
+        if (!strcmp(name, n)) return true;
+    return false;
+}
+
+static void warnIgnoredDistProblemParams(const basicAC_F0::name_and_type* param, Expression const* nargs, int n)
+{
+    string ignored;
+    for (int i = 0; i < n; ++i)
+        if (nargs[i] && !distProblemParamHandled(param[i].name))
+            ignored += string(ignored.empty() ? "" : ", ") + param[i].name;
+    if (!ignored.empty() && mpirank == 0)
+        cerr << "Warning: solve/problem on a distributed fespace: parameter(s) " << ignored
+             << " ignored; use sparams = \"...\"" << endl;
+}
+
 template<class R,class FESpace,class v_fes>    // TODO if coupling FE with problem
 AnyType Problem::eval(Stack stack,Data<FESpace> * data,CountPointer<MatriceCreuse<R> > & dataA,
                       MatriceCreuse< typename CadnaType<R>::Scalaire >   * & cadnamat ) const
@@ -12552,7 +12575,9 @@ AnyType Problem::eval(Stack stack,Data<FESpace> * data,CountPointer<MatriceCreus
     unsigned given = (nargs[PB_ARG_SOLVER]    ? DIST_GIVEN_SOLVER    : 0)
                    | (nargs[PB_ARG_EPS] || nargs[PB_ARG_VEPS]  ? DIST_GIVEN_EPS       : 0)
                    | (nargs[PB_ARG_NBITER]    ? DIST_GIVEN_NBITER    : 0)
-                   | (nargs[PB_ARG_DIMKRYLOV] ? DIST_GIVEN_DIMKRYLOV : 0);
+                   | (nargs[PB_ARG_DIMKRYLOV] ? DIST_GIVEN_DIMKRYLOV : 0)
+                   | (nargs[PB_ARG_RIGHTPRECON] ? DIST_GIVEN_RIGHTPRECON : 0)
+                   | (nargs[PB_ARG_STRATEGY]  ? DIST_GIVEN_STRATEGY  : 0);
     
     DistProblemParams params;
     if (nargs[PB_ARG_PREFIX]) params.prefix = *GetAny<string*>((*nargs[PB_ARG_PREFIX])(stack));
@@ -14098,6 +14123,7 @@ dim( isCompositeProblem(l) ? 6 :  ( isSameDimAndComplexTypeProblem(l).first ? di
     {
         if (nargs[PB_ARG_PRECON])
             CompileError("solve/problem on a distributed fespace: precon= is not supported, use sparams = \"...\" ");
+        warnIgnoredDistProblemParams(name_param, nargs, n_name_param);
     }
     else if (nargs[PB_ARG_PREFIX] || nargs[PB_ARG_FIELDS] || nargs[PB_ARG_NAMES] || nargs[PB_ARG_NEARNULLSPACE])
         CompileError("solve/problem: prefix=, fields=, names= and nearnullspace= need a distributed fespace");
