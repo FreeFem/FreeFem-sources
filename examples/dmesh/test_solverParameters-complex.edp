@@ -1,0 +1,65 @@
+// NBPROC 4
+// PARAM -ns
+
+// =====================================================================
+//  rightprecon= et strategy= pour un problem complexe (PETSc-complex)
+//  Voir test_solverParameters.edp pour le cas reel.
+//
+//  Lancer : ff-mpirun -np 4 test_solverParameters-complex.edp -ns
+// =====================================================================
+
+load "PETSc-complex"
+load "msh3"
+
+int nFail = 0;
+macro grad(u) [dx(u), dy(u), dz(u)]// EOM
+
+func real relErr(complex[int] &a, complex[int] &b) {
+  complex[int] d = a - b;
+  real e = d.linfty, m = b.linfty, eg, mg;
+  mpiAllReduce(e, eg, mpiCommWorld, mpiMAX);
+  mpiAllReduce(m, mg, mpiCommWorld, mpiMAX);
+  return eg/mg;
+}
+
+func int CHECK(string name, bool ok, string info) {
+  int l = ok ? 0 : 1, g = 0;
+  mpiAllReduce(l, g, mpiCommWorld, mpiMAX);
+  if (g > 0) nFail++;
+  if (mpirank == 0) cout << "  " << name << " : " << info << (g > 0 ? "   FAIL" : "   PASS") << endl;
+  return 0;
+}
+
+Dmesh3 Th = distribute(cube(8, 8, 8), overlap = 1, partmethod = "metis");
+fespace Vh(Th, P1);
+Vh<complex> u, v, w;
+int n;
+real e;
+
+macro Pb(u, v) int3d(Th)((1 + 100*x)*(grad(u)'*grad(v)) + (10. + 5i)*dx(u)*v) - int3d(Th)(v) + on(1, u = 1. + 1i)// EOM
+solve Ref(w, v, solver = LU) = Pb(w, v);
+
+int[int] its(2);
+for (int s = 0; s < 2; s++) {
+  bool right = (s == 1);
+  u = 0;
+  solve A(u, v, solver = GMRES, eps = 1e-8, tgv = -1, rightprecon = right, getnbiteration = n) = Pb(u, v);
+  its[s] = n;
+  e = relErr(u[], w[]);
+  u = 0;
+  solve B(u, v, solver = GMRES, eps = 1e-8, tgv = -1, getnbiteration = n, sparams = string("-ksp_pc_side ") + (right ? "right" : "left")) = Pb(u, v);
+  CHECK(string("C1 gmres ") + (right ? "droite" : "gauche"), e < 1e-5 && its[s] == n && n > 0,
+        its[s] + " it. (option PETSc : " + n + "), erreur " + e);
+}
+if (mpisize > 1) CHECK("C1 les deux cotes different", its[0] != its[1], its[0] + " et " + its[1] + " it.");
+
+real em = 0;
+for (int s = 0; s <= 11; s++) {
+  u = 0;
+  solve C(u, v, solver = "MUMPS", strategy = s) = Pb(u, v);
+  em = max(em, relErr(u[], w[]));
+}
+CHECK("C2 strategy = 0 a 11", em < 1e-10, "erreur max " + em);
+
+if (mpirank == 0) cout << "test_solverParameters-complex : " << (nFail > 0 ? "KO" : "OK") << endl;
+assert(nFail == 0);

@@ -1,0 +1,276 @@
+// NBPROC 4
+// PARAM -ns
+// =====================================================================
+//  Espaces periodiques sur un maillage distribue : distribute(Th, periodic = [...])
+//  Chaque resolution est comparee a l'espace periodique sequentiel.
+//
+//   T1  mesh3, 3 directions : P1, P2, P3, overlap 0, 1, 2
+//   T2  RT0, Edge0, [P2, P2, P2, P1]
+//   T3  mode scatter
+//   T4  espace periodique dans une seule direction, espace non periodique, loc2glob
+//   T5  meshS (tore) et meshL (cercle)
+//   T6  maillage non structure ; une seule maille de large
+//   T7  transfert entre deux Dmesh, interpolate, valeurs egales sur les faces opposees
+//   T8  problem, reaffectation du Dmesh
+//   T9  refus collectifs de distribute : labels absents, faces qui ne se correspondent pas
+//
+//  MUMPS sous-estime souvent sa memoire sur les matrices periodiques 3D (INFOG(1) = -9),
+//  d'ou -mat_mumps_icntl_14.
+// =====================================================================
+
+load "PETSc"
+load "msh3"
+load "Element_P3"
+
+int ntot = 0, npass = 0;
+
+// (chkG <= TOL) est faux si chkG est nan
+macro CHK(TG, LBL, E, TOL) {
+  real chkL = E, chkG = 0;
+  mpiAllReduce(chkL, chkG, mpiCommWorld, mpiMAX);
+  bool chkOk = (chkG <= TOL);
+  ntot++; if (chkOk) npass++;
+  if (mpirank == 0)
+    cout << "  [" << TG << "] " << LBL << " : ecart = " << chkG << "   => " << (chkOk ? "PASS" : "FAIL") << endl;
+}// EOM
+
+// l'instruction INS est refusee sur tous les rangs
+macro REFUSED(TG, LBL, INS) {
+  int rok = 0;
+  try { INS; } catch (...) { rok = 1; }
+  real re = 1 - rok;
+  CHK(TG, LBL, re, 0)
+}// EOM
+
+string lu = "-pc_type lu -ksp_type preonly -pc_factor_mat_solver_type mumps -mat_mumps_icntl_14 100";
+macro grad(u)[dx(u), dy(u), dz(u)]// EOM
+func f = sin(2*pi*(x+0.13))*cos(2*pi*y) + x*(1-x)*(x-0.3);
+
+// -Laplacien u + u = f, contre le sequentiel
+macro SCALAR(TG, LBL, TH, DTH, INTN, FE, PER) {
+  fespace Vg(TH, FE, PER);
+  fespace Vd(DTH, FE, PER);
+  int nd = Vd.ndofglobal;
+  real en = abs(nd - Vg.ndof);
+  CHK(TG, LBL + " ndofglobal", en, 0)
+  varf ag(u, v) = INTN(TH)(grad(u)'*grad(v) + u*v) + INTN(TH)(f*v);
+  Vg ug;
+  { matrix A = ag(Vg, Vg); real[int] b = ag(0, Vg); set(A, solver = sparsesolver); ug[] = A^-1*b; }
+  varf ad(u, v) = INTN(DTH)(grad(u)'*grad(v) + u*v) + INTN(DTH)(f*v);
+  Mat A = ad(Vd, Vd);
+  real[int] b = ad(0, Vd);
+  set(A, sparams = lu);
+  Vd u;
+  u[] = A^-1*b;
+  real es = INTN(DTH)((u - ug)^2), ns = INTN(DTH)(ug^2);
+  es = sqrt(es/ns);
+  CHK(TG, LBL + " solution  ", es, 1e-9)
+}// EOM
+
+macro P3D()periodic = [[1, y, z], [2, y, z], [3, x, z], [4, x, z], [5, x, y], [6, x, y]]// EOM
+macro P1D()periodic = [[1, y, z], [2, y, z]]// EOM
+macro PZ()periodic = [[5, x, y], [6, x, y]]// EOM
+macro PTS()periodic = [[1, x], [3, x], [2, y], [4, y]]// EOM
+macro PTL()periodic = [[1], [2]]// EOM
+
+int[int] rup = [0, 5], rdown = [0, 6], rmid = [4, 1, 2, 2, 1, 3, 3, 4];
+macro CUBE(NX, NY, NZ)buildlayers(square(NX, NY, region = 0), NZ, zbound = [0, 1], labelmid = rmid, reffaceup = rup, reffacelow = rdown)// EOM
+
+mesh3 Th = CUBE(8, 8, 8);
+
+// ---------------------------------------------------------------------
+if (mpirank == 0) cout << "===== T1 : mesh3, 3 directions" << endl;
+for (int ov = 0; ov < 3; ++ov) {
+  if (mpirank == 0) cout << "  overlap = " << ov << endl;
+  Dmesh3 DTh = distribute(Th, overlap = ov, P3D);
+  SCALAR("T1", "P1", Th, DTh, int3d, P1, P3D)
+  SCALAR("T1", "P2", Th, DTh, int3d, P2, P3D)
+}
+{
+  mesh3 Tc = CUBE(5, 5, 5);
+  Dmesh3 DTh = distribute(Tc, overlap = 1, P3D);
+  SCALAR("T1", "P3", Tc, DTh, int3d, P33d, P3D)
+}
+
+// ---------------------------------------------------------------------
+if (mpirank == 0) cout << "===== T2 : elements vectoriels et composites" << endl;
+macro VECTOR(TG, LBL, DTH, FE, FORM) {
+  fespace Vg(Th, FE, P3D);
+  fespace Vd(DTH, FE, P3D);
+  int nd = Vd.ndofglobal;
+  real en = abs(nd - Vg.ndof);
+  CHK(TG, LBL + " ndofglobal", en, 0)
+  varf ag([u, uy, uz], [v, vy, vz]) = int3d(Th)(FORM + [u, uy, uz]'*[v, vy, vz]) + int3d(Th)(f*v + f^2*vz);
+  Vg [gx, gy, gz];
+  { matrix A = ag(Vg, Vg); real[int] b = ag(0, Vg); set(A, solver = sparsesolver); gx[] = A^-1*b; }
+  varf ad([u, uy, uz], [v, vy, vz]) = int3d(DTH)(FORM + [u, uy, uz]'*[v, vy, vz]) + int3d(DTH)(f*v + f^2*vz);
+  Mat A = ad(Vd, Vd);
+  real[int] b = ad(0, Vd);
+  set(A, sparams = lu);
+  Vd [wx, wy, wz];
+  wx[] = A^-1*b;
+  real es = int3d(DTH)((wx-gx)^2 + (wy-gy)^2 + (wz-gz)^2), ns = int3d(DTH)(gx^2 + gy^2 + gz^2);
+  es = sqrt(es/ns);
+  CHK(TG, LBL + " solution  ", es, 1e-9)
+}// EOM
+for (int ov = 0; ov < 2; ++ov) {
+  if (mpirank == 0) cout << "  overlap = " << ov << endl;
+  Dmesh3 DTh = distribute(Th, overlap = ov, P3D);
+  VECTOR("T2", "RT0  ", DTh, RT03d, ((dx(u)+dy(uy)+dz(uz))*(dx(v)+dy(vy)+dz(vz))))
+  VECTOR("T2", "Edge0", DTh, Edge03d, ([dy(uz)-dz(uy), dz(u)-dx(uz), dx(uy)-dy(u)]'*[dy(vz)-dz(vy), dz(v)-dx(vz), dx(vy)-dy(v)]))
+  fespace Wg(Th, [P2, P2, P2, P1], P3D);
+  fespace Wd(DTh, [P2, P2, P2, P1], P3D);
+  int nd = Wd.ndofglobal;
+  real en = abs(nd - Wg.ndof);
+  CHK("T2", "[P2,P2,P2,P1] ndofglobal", en, 0)
+}
+
+// ---------------------------------------------------------------------
+if (mpirank == 0) cout << "===== T3 : mode scatter" << endl;
+if (mpisize > 1)
+  for (int ov = 0; ov < 2; ++ov) {
+    mesh3 T0;
+    if (mpirank == 0) T0 = Th;
+    Dmesh3 DTh = distribute(T0, overlap = ov, P3D);
+    SCALAR("T3", "P1", Th, DTh, int3d, P1, P3D)
+    SCALAR("T3", "P2", Th, DTh, int3d, P2, P3D)
+  }
+
+// ---------------------------------------------------------------------
+if (mpirank == 0) cout << "===== T4 : sous-ensemble des couples, loc2glob" << endl;
+{
+  Dmesh3 DTh = distribute(Th, overlap = 1, keepGlobal = true, P3D);
+  SCALAR("T4", "P2 en x seulement", Th, DTh, int3d, P2, P1D)
+
+  // chaque ddl global vaut son numero : apres interpolation, d[] doit redonner loc2glob
+  macro L2G(LBL, PER) {
+    fespace Vg(Th, P2, PER);
+    fespace Vd(DTh, P2, PER);
+    Vg g;
+    for (int i = 0; i < Vg.ndof; ++i) g[][i] = i;
+    Vd d = g;
+    int[int] l2g = Vd.loc2glob;
+    real el = 0;
+    for (int i = 0; i < Vd.ndof; ++i) el = max(el, abs(d[][i] - l2g[i]));
+    CHK("T4", LBL, el, 1e-6)
+  }// EOM
+  L2G("loc2glob 3 directions", P3D)
+  L2G("loc2glob x seulement ", P1D)
+
+  fespace Ng(Th, P2);
+  fespace Nd(DTh, P2);
+  int nd = Nd.ndofglobal;
+  real en = abs(nd - Ng.ndof);
+  CHK("T4", "espace non periodique, ndofglobal", en, 0)
+}
+
+// ---------------------------------------------------------------------
+if (mpirank == 0) cout << "===== T5 : meshS et meshL" << endl;
+{
+  meshS TS = square3(16, 16);
+  meshL TL = segment(60);
+  for (int ov = 0; ov < 3; ++ov) {
+    if (mpirank == 0) cout << "  overlap = " << ov << endl;
+    DmeshS DS = distribute(TS, overlap = ov, PTS);
+    SCALAR("T5", "meshS P1", TS, DS, int2d, P1S, PTS)
+    SCALAR("T5", "meshS P2", TS, DS, int2d, P2S, PTS)
+    DmeshL DL = distribute(TL, overlap = ov, PTL);
+    SCALAR("T5", "meshL P1", TL, DL, int1d, P1L, PTL)
+    SCALAR("T5", "meshL P2", TL, DL, int1d, P2L, PTL)
+  }
+}
+
+// ---------------------------------------------------------------------
+if (mpirank == 0) cout << "===== T6 : non structure, une maille de large" << endl;
+{
+  border b1(t = 0, 1) { x = t; y = 0; label = 1; }
+  border b2(t = 0, 1) { x = 1; y = t; label = 2; }
+  border b3(t = 1, 0) { x = t; y = 1; label = 3; }
+  border b4(t = 1, 0) { x = 0; y = t; label = 4; }
+  border c(t = 0, 2*pi) { x = 0.5+0.2*cos(t); y = 0.5+0.2*sin(t); label = 7; }
+  int[int] rm = [1, 3, 2, 2, 3, 4, 4, 1, 7, 7];
+  mesh T2 = buildmesh(b1(8) + b2(8) + b3(8) + b4(8) + c(-12), fixedborder = true);
+  int reg = T2(0.02, 0.02).region;
+  int[int] ru = [reg, 5], rd = [reg, 6];
+  mesh3 Tu = buildlayers(T2, 6, zbound = [0, 1], labelmid = rm, reffaceup = ru, reffacelow = rd);
+  for (int ov = 0; ov < 3; ++ov) {
+    Dmesh3 DTu = distribute(Tu, overlap = ov, PZ);
+    SCALAR("T6", "non structure, periodique en z, P2", Tu, DTu, int3d, P2, PZ)
+  }
+  mesh3 Tf = CUBE(24, 3, 1);
+  for (int ov = 0; ov < 2; ++ov) {
+    Dmesh3 DTf = distribute(Tf, overlap = ov, P3D);
+    SCALAR("T6", "1 maille en z P1", Tf, DTf, int3d, P1, P3D)
+    SCALAR("T6", "1 maille en z P2", Tf, DTf, int3d, P2, P3D)
+  }
+}
+
+// ---------------------------------------------------------------------
+if (mpirank == 0) cout << "===== T7 : transfert, interpolate, u(x,y,z)" << endl;
+{
+  mesh3 T2 = CUBE(10, 10, 10);
+  Dmesh3 D1 = distribute(Th, overlap = 1, P3D), D2 = distribute(T2, overlap = 1, P3D);
+  func g = sin(2*pi*x)*cos(2*pi*y) + sin(2*pi*z);
+  fespace G1(Th, P2, P3D);
+  fespace V1(D1, P2, P3D);
+  fespace V2(D2, P2, P3D);
+  fespace G2(T2, P2, P3D);
+  G1 g1 = g;
+  G2 g2 = g1;
+  V1 u1 = g;
+  V2 u2 = u1;
+  real et = int3d(D2)((u2 - g2)^2);
+  et = sqrt(et);
+  CHK("T7", "u2 = u1            ", et, 1e-12)
+  Mat P = interpolate(V2, V1);
+  V2 w;
+  w[] = P*u1[];
+  real ei = int3d(D2)((w - g2)^2);
+  ei = sqrt(ei);
+  CHK("T7", "interpolate(V2, V1)", ei, 1e-12)
+  real a0 = u1(0, 0.3, 0.4), a1 = u1(1, 0.3, 0.4), c0 = u1(0.2, 0.7, 0), c1 = u1(0.2, 0.7, 1);
+  real ep = abs(a0 - a1) + abs(c0 - c1);
+  CHK("T7", "faces opposees     ", ep, 1e-12)
+}
+
+// ---------------------------------------------------------------------
+if (mpirank == 0) cout << "===== T8 : problem, reaffectation" << endl;
+{
+  mesh3 T2 = CUBE(6, 7, 5);
+  Dmesh3 DTh = distribute(T2, overlap = 1, P3D);
+  fespace Vd(DTh, P2, P3D);
+  Vd u, v;
+  problem Pb(u, v, sparams = lu) = int3d(DTh)(grad(u)'*grad(v) + u*v) - int3d(DTh)(f*v);
+  macro REF(LBL, TH) {
+    fespace Vg(TH, P2, P3D);
+    Vg ug, vg;
+    solve Pg(ug, vg, solver = sparsesolver) = int3d(TH)(grad(ug)'*grad(vg) + ug*vg) - int3d(TH)(f*vg);
+    Pb;
+    real er = int3d(DTh)((u - ug)^2), nr = int3d(DTh)(ug^2);
+    er = sqrt(er/nr);
+    CHK("T8", LBL, er, 1e-9)
+  }// EOM
+  REF("problem             ", T2)
+  DTh = distribute(Th, overlap = 1, P3D);
+  REF("apres reaffectation ", Th)
+}
+
+// ---------------------------------------------------------------------
+if (mpirank == 0) cout << "===== T9 : refus" << endl;
+{
+  REFUSED("T9", "labels absents du maillage                 ", Dmesh3 D3 = distribute(Th, periodic = [[91, y, z], [92, y, z]]))
+  // y -> y^2 sur une seule des deux faces : les sommets ne se correspondent plus
+  REFUSED("T9", "faces qui ne se correspondent pas          ", Dmesh3 D4 = distribute(Th, periodic = [[1, y, z], [2, y^2, z]]))
+  mesh3 T0;
+  if (mpirank == 0) T0 = Th;
+  REFUSED("T9", "faces qui ne se correspondent pas (scatter)", Dmesh3 D5 = distribute(T0, periodic = [[1, y, z], [2, y^2, z]]))
+}
+
+// tous les rangs doivent arriver ici
+int arrived = 1, arrivedG = 0;
+mpiAllReduce(arrived, arrivedG, mpiCommWorld, mpiSUM);
+real eArr = mpisize - arrivedG;
+CHK("W", "tous les rangs au bout", eArr, 0)
+
+if (mpirank == 0) cout << "===== " << npass << " / " << ntot << " PASS" << endl;
+assert(npass == ntot);

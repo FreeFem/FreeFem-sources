@@ -1,0 +1,172 @@
+// NBPROC 4
+// PARAM -ns
+
+// =====================================================================
+//  Parametres de solve/problem sur un fespace distribue
+//
+//  Chaque parametre est compare a l'option PETSc equivalente (memes
+//  iterations) et a une resolution directe (meme solution).
+//
+//   P1  rightprecon=, des deux cotes, pour chaque solveur qui l'accepte
+//   P2  rightprecon= sans effet possible (cg, fgmres, tfqmr, LU, tgv > 0) :
+//       ignore avec un avertissement, la solution reste juste
+//   P3  rightprecon= variable d'un appel a l'autre, avec -ksp_norm_type
+//   P4  strategy= : solution inchangee pour 0 a 11, avec prefix=
+//   P5  parametres sans equivalent PETSc : avertissement, resultat inchange
+//   P6  fespace sequentiel : rightprecon= et strategy= comme avant
+//
+//  Les avertissements "ignored" affiches par P2, P4 et P5 sont attendus.
+//
+//  Lancer : ff-mpirun -np 4 test_solverParameters.edp -ns
+// =====================================================================
+
+load "PETSc"
+load "msh3"
+
+int nFail = 0;
+macro grad(u) [dx(u), dy(u), dz(u)]// EOM
+
+// max global de |a - b| / max global de |b| (collectif)
+func real relErr(real[int] &a, real[int] &b) {
+  real[int] d = a - b;
+  real e = d.linfty, m = b.linfty, eg, mg;
+  mpiAllReduce(e, eg, mpiCommWorld, mpiMAX);
+  mpiAllReduce(m, mg, mpiCommWorld, mpiMAX);
+  return eg/mg;
+}
+
+func int CHECK(string name, bool ok, string info) {
+  int l = ok ? 0 : 1, g = 0;
+  mpiAllReduce(l, g, mpiCommWorld, mpiMAX);
+  if (g > 0) nFail++;
+  if (mpirank == 0) cout << "  " << name << " : " << info << (g > 0 ? "   FAIL" : "   PASS") << endl;
+  return 0;
+}
+
+mesh3 Th0 = cube(8, 8, 8);
+Dmesh3 Th = distribute(Th0, overlap = 1, partmethod = "metis");
+fespace Vh(Th, P1);
+Vh u, v, w;
+int n;
+real e;
+
+// Dirichlet non nul et probleme non symetrique : les deux cotes different
+macro Pb(u, v) int3d(Th)((1 + 100*x)*(grad(u)'*grad(v)) + 10*dx(u)*v) - int3d(Th)(v) + on(1, u = 1)// EOM
+solve Ref(w, v, solver = LU) = Pb(w, v);
+
+// P1
+{
+  string[int] types = ["gmres", "lgmres", "pgmres", "dgmres", "bcgs"];
+  for (int t = 0; t < types.n; t++) {
+    int[int] its(2);
+    for (int s = 0; s < 2; s++) {
+      bool right = (s == 1);
+      string ksp = "-ksp_type " + types[t];
+      u = 0;
+      solve A(u, v, eps = 1e-8, tgv = -1, rightprecon = right, getnbiteration = n, sparams = ksp) = Pb(u, v);
+      its[s] = n;
+      e = relErr(u[], w[]);
+      u = 0;
+      solve B(u, v, eps = 1e-8, tgv = -1, getnbiteration = n, sparams = ksp + " -ksp_pc_side " + (right ? "right" : "left")) = Pb(u, v);
+      CHECK("P1 " + types[t] + (right ? " droite" : " gauche"), e < 1e-5 && its[s] == n && n > 0,
+            its[s] + " it. (option PETSc : " + n + "), erreur " + e);
+    }
+    // sans effet du parametre, les deux cotes seraient identiques (np = 1 : ILU global, peu d'iterations)
+    if (types[t] == "gmres" && mpisize > 1)
+      CHECK("P1 gmres : les deux cotes different", its[0] != its[1], its[0] + " et " + its[1] + " it.");
+  }
+}
+
+// P2
+{
+  string[int] opt = ["-ksp_type fgmres", "-ksp_type tfqmr", "-ksp_type preonly -pc_type lu -pc_factor_mat_solver_type mumps"];
+  for (int t = 0; t < opt.n; t++) {
+    bool right = (t > 0);
+    u = 0;
+    solve A(u, v, eps = 1e-8, tgv = -1, rightprecon = right, sparams = opt[t]) = Pb(u, v);
+    e = relErr(u[], w[]);
+    CHECK("P2 " + opt[t], e < 1e-5, "erreur " + e);
+  }
+  // tgv = 1e30 par defaut : a droite, le test d'arret serait satisfait a 0 iteration
+  u = 0;
+  solve C(u, v, solver = GMRES, eps = 1e-8, rightprecon = true, getnbiteration = n) = Pb(u, v);
+  e = relErr(u[], w[]);
+  CHECK("P2 tgv = 1e30", e < 1e-5 && n > 0, n + " it., erreur " + e);
+  // probleme symetrique pour CG
+  Vh us, ws;
+  macro Ps(u, v) int3d(Th)(grad(u)'*grad(v)) - int3d(Th)(v) + on(1, u = 1)// EOM
+  solve S0(ws, v, solver = LU) = Ps(ws, v);
+  us = 0;
+  solve S1(us, v, solver = CG, eps = 1e-10, rightprecon = true) = Ps(us, v);
+  e = relErr(us[], ws[]);
+  CHECK("P2 solver = CG", e < 1e-6, "erreur " + e);
+}
+
+// P3
+{
+  bool right = false;
+  problem A(u, v, solver = GMRES, eps = 1e-8, tgv = -1, rightprecon = right, getnbiteration = n) = Pb(u, v);
+  problem B(u, v, solver = GMRES, eps = 1e-8, tgv = -1, rightprecon = right, getnbiteration = n,
+            sparams = "-ksp_norm_type unpreconditioned") = Pb(u, v);
+  int[int] ia(4), ib(4);
+  real ea = 0, eb = 0;
+  for (int k = 0; k < 4; k++) {
+    right = (k % 2 == 1);
+    u = 0; A; ia[k] = n; ea = max(ea, relErr(u[], w[]));
+    u = 0; B; ib[k] = n; eb = max(eb, relErr(u[], w[]));
+  }
+  CHECK("P3 cote variable", ea < 1e-5 && ia[0] == ia[2] && ia[1] == ia[3] && (mpisize == 1 || ia[0] != ia[1]),
+        "gauche " + ia[0] + " " + ia[2] + ", droite " + ia[1] + " " + ia[3] + ", erreur " + ea);
+  CHECK("P3 avec -ksp_norm_type", eb < 1e-5 && ib[0] == ia[0] && ib[1] == ia[1] && ib[2] == ia[2] && ib[3] == ia[3],
+        "gauche " + ib[0] + " " + ib[2] + ", droite " + ib[1] + " " + ib[3] + ", erreur " + eb);
+}
+
+// P4
+{
+  real em = 0;
+  for (int s = 0; s <= 11; s++) {
+    u = 0;
+    solve A(u, v, solver = "MUMPS", strategy = s) = Pb(u, v);
+    em = max(em, relErr(u[], w[]));
+  }
+  CHECK("P4 strategy = 0 a 11", em < 1e-10, "erreur max " + em);
+  u = 0;
+  solve B(u, v, solver = "MUMPS", strategy = 4, prefix = "pb_") = Pb(u, v);
+  e = relErr(u[], w[]);
+  CHECK("P4 strategy + prefix", e < 1e-10, "erreur " + e);
+  u = 0;
+  solve C(u, v, solver = LU, strategy = 4) = Pb(u, v);
+  e = relErr(u[], w[]);
+  CHECK("P4 strategy sans MUMPS explicite", e < 1e-10, "erreur " + e);
+}
+
+// P5
+{
+  u = 0;
+  solve A(u, v, solver = GMRES, eps = 1e-8, getnbiteration = n) = Pb(u, v);
+  int n0 = n;
+  real[int] u0 = u[];
+  u = 0;
+  solve B(u, v, solver = GMRES, eps = 1e-8, getnbiteration = n, tolpivot = 0.1, factorize = 1) = Pb(u, v);
+  e = relErr(u[], u0);
+  CHECK("P5 tolpivot, factorize", n == n0 && e == 0, n + " it. (sans : " + n0 + "), ecart " + e);
+}
+
+// P6
+{
+  fespace Wh(Th0, P1);
+  Wh a, b, c;
+  macro Pq(u, v) int3d(Th0)((1 + 100*x)*(grad(u)'*grad(v)) + 10*dx(u)*v) - int3d(Th0)(v) + on(1, u = 1)// EOM
+  solve D(c, b, solver = UMFPACK) = Pq(c, b);
+  a = 0;
+  solve E(a, b, solver = GMRES, eps = 1e-10, rightprecon = true) = Pq(a, b);
+  e = relErr(a[], c[]);
+  CHECK("P6 sequentiel, rightprecon", e < 1e-5, "erreur " + e);
+  a = 0;
+  solve F(a, b, solver = UMFPACK, strategy = 1) = Pq(a, b);
+  e = relErr(a[], c[]);
+  CHECK("P6 sequentiel, strategy", e < 1e-10, "erreur " + e);
+}
+
+if (mpirank == 0) cout << "test_solverParameters : " << (nFail > 0 ? "KO" : "OK") << endl;
+assert(nFail == 0);
