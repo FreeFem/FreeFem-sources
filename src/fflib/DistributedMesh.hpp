@@ -45,6 +45,20 @@ public:
   mutable KN<int> plotOwnedElements;        // elements locaux possedes, dans l'ordre du morceau
   mutable std::vector<char> plotOwnedMesh;  // maillage brut du morceau : nv nt nbe | xyz | vlab | tv | tlab | bv | blab
 
+  // Periodicite : distribute(Th, periodic=...). Tout est vide si le Dmesh n'est pas periodique.
+  // Une paire de faces = 2 entiers (be1*8+perm1, be2*8+perm2), format de BuildDFNumbering.
+  KN<int> perLabels;         // 2 labels par couple
+  KN<int> coverVertexClass;  // classe periodique de chaque sommet de CoverMesh
+  KN<int> coverPairs;        // paires de faces de CoverMesh
+  KN<int> globalPairs;       // paires de faces de TrueGlobalMesh
+  bool periodic() const { return perLabels.n > 0; }
+  // couple de labels de la paire (pairs[i], pairs[i+1]) de Th, -1 si aucun
+  int pairCouple(const Mesh& Th, const KN<int>& pairs, int i) const {
+    const int l1 = Th.be(pairs[i]/8).lab, l2 = Th.be(pairs[i+1]/8).lab;
+    for (int c = 0; c < perLabels.n/2; ++c)
+      if (perLabels[2*c] == l1 && perLabels[2*c+1] == l2) return c;
+    return -1;
+  }
 
   void adoptComm(pcommworld c) {
     ffassert(!comm);
@@ -140,7 +154,7 @@ private:
 
 // Helpers géométriques (liens géométrie (msh3.cpp) - FESpace (lgmat.cpp))
 template<class Mesh>
-KN<int> keptElements(const Mesh& Th, const KN<int>& coverPartition, long sizeoverlaps, int rank);
+KN<int> keptElements(const Mesh& Th, const KN<int>& coverPartition, long sizeoverlaps, int rank, const KN<int>& vertexClass = KN<int>());
 
 // Sous maillage d'intersections
 template<class Mesh>
@@ -182,7 +196,7 @@ template<class Mesh, class R>
 Expression newAssignFEDistributed(Expression dst, const std::vector<Expression>& src, const std::vector<int>& comp, Expression formula);
 // Partition globale
 template<class Mesh>
-int computeGlobalPartition(const Mesh& Th, KN<int>& part, const std::string& method, pcommworld comm = nullptr, bool broadcast = true, int nWorkers = 0);
+int computeGlobalPartition(const Mesh& Th, KN<int>& part, const std::string& method, pcommworld comm = nullptr, bool broadcast = true, int nWorkers = 0, const KN<int>* vertexClass = nullptr);
 
 int detectDistributionMode(int localNt, pcommworld comm);
 
@@ -204,7 +218,9 @@ enum DistributeStatus {
   DIST_ARG_OVERLAP = 11, // overlap differs between ranks
   DIST_ARG_KEEPGLOBAL = 12, // keepGlobal differs between ranks
   DIST_ARG_SCATTER = 13, // scatter does not agree with detected mode
-  DIST_ARG_PARTWORKERS = 14 // partworkers differs between ranks
+    DIST_ARG_PARTWORKERS = 14, // partworkers differs between ranks
+  DIST_ARG_PERIODIC = 15, // periodic labels differ between ranks
+  DIST_PERIODIC_FACES = 16 // periodic faces not found or not matching
 };
 const char* distributeStatusMessage(int status);
 // 0 if method known and available in build

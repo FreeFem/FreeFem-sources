@@ -387,21 +387,52 @@ bool  v_fesL::buildperiodic(Stack stack, KN<int> & ndfe) {
     
 }
 
+// utilisee aussi par distribute() (msh3.cpp)
+template bool BuildPeriodic3<Mesh3>(int, Expression*, const Mesh3&, Stack, KN<int>&);
+template bool BuildPeriodic3<MeshS>(int, Expression*, const MeshS&, Stack, KN<int>&);
+template bool BuildPeriodic3<MeshL>(int, Expression*, const MeshL&, Stack, KN<int>&);
+
+// fespace distribue : les paires de faces viennent du Dmesh, periodic= ne sert qu'a choisir les couples de labels.
+// ndfe est dans la numerotation de CoverMesh.
+template<class Mesh>
+static bool periodicPairsOfDmesh(const DistributedMesh<Mesh>& D, int n, Expression* periodic, Stack stack, KN<int>& ndfe) {
+    if (!D.periodic())
+        distributedError(D.comm, "fespace: periodic= on a distributed mesh requires the same periodic= in distribute(Th, periodic=...)");
+    const int step = Mesh::BorderElement::RdHat::d + 1;      // label + abscisses
+    KN<int> want(D.perLabels.n/2, 0);
+    for (int ip = 0; ip < n; ++ip) {
+        const int l1 = GetAny<long>((*periodic[2*step*ip])(stack)), l2 = GetAny<long>((*periodic[2*step*ip+step])(stack));
+        bool found = false;
+        for (int c = 0; c < want.n; ++c) {
+            const int a = D.perLabels[2*c], b = D.perLabels[2*c+1];
+            if ((a == l1 && b == l2) || (a == l2 && b == l1)) { want[c] = 1; found = true; }
+        }
+        if (!found) distributedError(D.comm, "fespace: periodic labels not declared in distribute(Th, periodic=...)");
+    }
+    ndfe.resize(D.coverPairs.n);
+    int m = 0;
+    for (int i = 0; i < D.coverPairs.n; i += 2) {
+        const int c = D.pairCouple(*D.CoverMesh, D.coverPairs, i);
+        if (c >= 0 && want[c]) { ndfe[m++] = D.coverPairs[i]; ndfe[m++] = D.coverPairs[i+1]; }
+    }
+    ndfe.resize(m);
+    return m > 0;
+}
+
 template<>
 bool v_dfes<MeshS>::buildperiodic(Stack stack, KN<int>& ndfe) {
-    return BuildPeriodic2(nbcperiodic, periodic, *(*ppDTh)->LocalMesh, stack, ndfe);
+    return periodicPairsOfDmesh(**ppDTh, nbcperiodic, periodic, stack, ndfe);
 }
 
 template<>
 bool v_dfes<Mesh3>::buildperiodic(Stack stack, KN<int> &ndfe) {
-  return BuildPeriodic3(nbcperiodic, periodic, *(*ppDTh)->LocalMesh, stack, ndfe);
+    return periodicPairsOfDmesh(**ppDTh, nbcperiodic, periodic, stack, ndfe);
 }
 
 template<> 
 bool v_dfes<MeshL>::buildperiodic(Stack stack, KN<int>& ndfe) {
-    return BuildPeriodic1(nbcperiodic, periodic, *(*ppDTh)->LocalMesh, stack, ndfe);
+    return periodicPairsOfDmesh(**ppDTh, nbcperiodic, periodic, stack, ndfe);
 }
-
 
 template<class Mesh> 
 class GlgVertex {

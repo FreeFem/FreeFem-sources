@@ -1340,9 +1340,16 @@ template<class Mesh>
 KN<double> interpolatePoU(const DistributedMesh<Mesh>& DTh, const GFESpace<Mesh>& Uh_target){
     // If target is P1, no need of interpolation
     if (Uh_target.TFE[0] == &DataFE<Mesh>::P1){
-        return DTh.partitionOfUnity;
-    }
-    // RT, Edge... : chi n'est pas un champ de vecteurs, l'interpoler donnerait son flux ou sa circulation. Le poids
+        const Mesh& Th = *DTh.LocalMesh;
+        if (!DTh.periodic()) return DTh.partitionOfUnity;
+        // periodique : les DDL ne sont pas numerotes comme les sommets ; chi est constant sur une classe
+        KN<double> D(Uh_target.NbOfDF, 0.0);
+        for (int k = 0; k < Th.nt; ++k){
+            GFElement<Mesh> K(&Uh_target, k);
+            for (int i = 0; i < Mesh::Element::nv; ++i) D[K(i)] = DTh.partitionOfUnity[Th(k,i)];
+        }
+        return D;
+    }    // RT, Edge... : chi n'est pas un champ de vecteurs, l'interpoler donnerait son flux ou sa circulation. Le poids
     // d'un DDL est la moyenne de chi sur les sommets de l'arete, de la face ou de l'element qui le porte.
     if (isVectorFE(Uh_target)){
         typedef typename Mesh::Element Element;
@@ -1376,6 +1383,12 @@ KN<double> interpolatePoU(const DistributedMesh<Mesh>& DTh, const GFESpace<Mesh>
     MatriceMorse<R>* M = buildInterpolationMatrixT<FESpaceSD,FESpaceSD>(Uh_target, Vh_P1 , data);
     KN<double> result(Uh_target.NbOfDF, 0.0);
     M->addMatMul(const_cast<double*>((const double*)DTh.partitionOfUnity),(double*)result);
+    if (DTh.periodic()){
+        // une seule maille de large : un DDL peut figurer deux fois dans un element, et sa ligne est alors sommee deux fois
+        KN<double> one(DTh.LocalMesh->nv, 1.0), sum(Uh_target.NbOfDF, 0.0);
+        M->addMatMul((double*)one, (double*)sum);
+        for (int d = 0; d < result.n; ++d) if (std::abs(sum[d]) > 1e-10) result[d] /= sum[d];
+    }
     delete M;
     return result;
 }

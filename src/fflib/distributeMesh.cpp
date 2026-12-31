@@ -103,7 +103,7 @@ void releaseComm(pcommworld) {}
 #endif
 
 template<class Mesh>
-int computeGlobalPartition(const Mesh &Th, KN<int> &part, const std::string &method, pcommworld comm, bool broadcast, int nWorkers){
+int computeGlobalPartition(const Mesh &Th, KN<int> &part, const std::string &method, pcommworld comm, bool broadcast, int nWorkers, const KN<int>* vertexClass){
     const int nbt = Th.nt, nbv = Th.nv;
     const int nve = Mesh::Element::nv;
     const int csize = commSize(comm), crank = commRank(comm);
@@ -134,7 +134,7 @@ int computeGlobalPartition(const Mesh &Th, KN<int> &part, const std::string &met
         for (idx_t k = 0, i = 0; k < nt; ++k) {
           eptr[k] = i;
           for (idx_t j = 0; j < nve; j++)
-            elmnts[i++] = Th(k, j);
+            elmnts[i++] = (vertexClass && vertexClass->n) ? (*vertexClass)[Th(k, j)] : Th(k, j);  // periodique : graphe du maillage recolle
           eptr[k + 1] = i;
         }
         idx_t nparts = csize, edgecut, ncommon = 1;
@@ -182,6 +182,8 @@ const char* distributeStatusMessage(int status) {
     case DIST_ARG_KEEPGLOBAL : return "distribute: keepGlobal differs between ranks";
     case DIST_ARG_SCATTER : return "distribute: scatter argument does not agree with detected mode";
     case DIST_ARG_PARTWORKERS : return "distribute: partworkers argument differs between ranks";
+    case DIST_ARG_PERIODIC : return "distribute: periodic labels differ between ranks";
+    case DIST_PERIODIC_FACES : return "distribute: periodic= : no boundary face with these labels, or the faces of a couple do not match";
   }
   return "distribute: unknown status";
 }
@@ -705,10 +707,9 @@ template Complex distributedReduce<Complex>(pcommworld, Complex);
 #endif
 
 // Instanciations explicites (miroir de registerDistributedMeshOps<MeshS/Mesh3/MeshL>)
-template int computeGlobalPartition<MeshS>(const MeshS&, KN<int>&, const std::string&, pcommworld, bool, int);
-template int computeGlobalPartition<Mesh3>(const Mesh3&, KN<int>&, const std::string&, pcommworld, bool, int);
-template int computeGlobalPartition<MeshL>(const MeshL&, KN<int>&, const std::string&, pcommworld, bool, int);
-
+template int computeGlobalPartition<MeshS>(const MeshS&, KN<int>&, const std::string&, pcommworld, bool, int, const KN<int>*);
+template int computeGlobalPartition<Mesh3>(const Mesh3&, KN<int>&, const std::string&, pcommworld, bool, int, const KN<int>*);
+template int computeGlobalPartition<MeshL>(const MeshL&, KN<int>&, const std::string&, pcommworld, bool, int, const KN<int>*);
 template void sendMesh<MeshS>(const MeshS&, int, pcommworld);
 template MeshS* recvMesh<MeshS>(int, pcommworld);
 template void sendMesh<Mesh3>(const Mesh3&, int, pcommworld);

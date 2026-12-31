@@ -1,7 +1,43 @@
 #include "ff++.hpp"
+#include <memory>
 
 // Utility functions for building distributed dof data
 namespace {
+template<class Mesh>
+DataFENodeDF numberingOf(const Mesh& Th, const GTypeOfFE<Mesh>& tfe, int nbequibe, int* equibe) {
+    return Th.BuildDFNumbering(tfe.ndfonVertex, tfe.ndfonEdge, tfe.ndfonFace, tfe.ndfonVolume, nbequibe, equibe);
+}
+
+// Numerotation des DDL locaux. Periodique : les paires de faces utiles sont completes sur CoverMesh, pas toujours
+// sur LocalMesh. On numerote donc le cover, puis on ramene cette numerotation sur les elements locaux.
+template<class Mesh>
+DataFENodeDF localNumbering(const DistributedMesh<Mesh>& D, const GTypeOfFE<Mesh>& tfe, int nbequibe, int* equibe) {
+    if (nbequibe == 0) return numberingOf(*D.LocalMesh, tfe, 0, (int*)nullptr);
+    const DataFENodeDF C = numberingOf(*D.CoverMesh, tfe, nbequibe, equibe);
+    const int nn = C.MaxNbNodePerElement, nt = D.LocalMesh->nt;
+    const int* firstDf = C.FirstDfOfNodeData;      // null si tous les noeuds ont le meme nombre de DDL
+    KN<int> c2l(C.NbOfNodes, -1);                  // noeud du cover -> noeud local
+    int* nodes = new int[nn*nt];
+    std::vector<int> first(1, 0);
+    int nb = 0;
+    for (int k = 0; k < nt; ++k)
+        for (int i = 0; i < nn; ++i) {
+            const int c = C.NodesOfElement[nn*D.localToCoverElement[k] + i];
+            if (c2l[c] < 0) {
+                c2l[c] = nb++;
+                first.push_back(first.back() + (firstDf ? firstDf[c+1] - firstDf[c] : C.MaxNbDFPerNode));
+            }
+            nodes[nn*k + i] = c2l[c];
+        }
+    int* localFirst = nullptr;
+    if (firstDf) {
+        localFirst = new int[nb+1];
+        std::copy(first.begin(), first.end(), localFirst);
+    }
+    int ndfon[4] = {C.ndfon[0], C.ndfon[1], C.ndfon[2], C.ndfon[3]};
+    return DataFENodeDF(ndfon, nt, nb, first[nb], nodes, localFirst, nn, C.MaxNbDFPerElement);
+}
+
 template<class Mesh>
 KN<long> buildInterfaceDofList(const DistributedMesh<Mesh>& D, int j, const GFESpace<Mesh>&Vhi){
     KN<int> n2oS;
@@ -70,6 +106,58 @@ KN<KN<long>> buildDofIntersection(const DistributedMesh<Mesh>& D, const GFESpace
     }
     return dofI;
 }
+// Dmesh periodique : deux rangs peuvent partager un DDL par des faces opposees du domaine. Les listes suivent l'ordre
+// de premier passage sur les elements communs du cover, identique sur les deux rangs.
+template<class Mesh>
+KN<KN<long>> buildDofIntersectionPeriodic(const DistributedMesh<Mesh>& D, const GFESpace<Mesh>& Vhi, const KN<int>& equibe){
+    const int nN = D.neighborRanks.n, me = D.rank;
+    KN<KN<long>> dofI(1 + nN);
+    dofI[0].resize(nN);
+    for (int j = 0; j < nN; ++j) dofI[0][j] = D.neighborRanks[j];
+
+    std::unique_ptr<GFESpace<Mesh>> Vc;            // overlap 0 : espace sur le cover
+    std::vector<long> cover2local;
+    if (D.overlap == 0) {
+        Vc.reset(new GFESpace<Mesh>(*D.CoverMesh, *Vhi.TFE[0], equibe.n/2, (int*)equibe));
+        cover2local.assign(Vc->NbOfDF, -1);
+        for (int k = 0; k < Vhi.NbOfElements; ++k) {
+            GFElement<Mesh> K(&Vhi, k), KC(Vc.get(), D.localToCoverElement[k]);
+            for (int df = 0; df < K.NbDoF(); ++df) cover2local[KC(df)] = K(df);
+        }
+    }
+
+    for (int j = 0; j < nN; ++j) {
+        const int nb = D.neighborRanks[j];
+        std::vector<long> L;
+        if (D.overlap > 0) {                       // DDL des elements locaux que le voisin garde aussi
+            const KN<int> kept = keptElements(*D.CoverMesh, D.coverPartition, (long)D.overlap, nb, D.coverVertexClass);
+            std::vector<char> seen(Vhi.NbOfDF, 0);
+            for (int k = 0; k < Vhi.NbOfElements; ++k) {
+                if (!kept[D.localToCoverElement[k]]) continue;
+                GFElement<Mesh> K(&Vhi, k);
+                for (int df = 0; df < K.NbDoF(); ++df)
+                    if (!seen[K(df)]) { seen[K(df)] = 1; L.push_back(K(df)); }
+            }
+        }
+        else {                                     // DDL touches par un element de chacun des deux rangs
+            std::vector<char> by(Vc->NbOfDF, 0);
+            for (int pass = 0; pass < 2; ++pass)
+                for (int k = 0; k < Vc->NbOfElements; ++k) {
+                    const int p = D.coverPartition[k];
+                    if (p != me && p != nb) continue;
+                    GFElement<Mesh> K(Vc.get(), k);
+                    for (int df = 0; df < K.NbDoF(); ++df) {
+                        const int d = K(df);
+                        if (pass == 0) by[d] |= (p == me) ? 1 : 2;
+                        else if (by[d] == 3) { by[d] = 0; ffassert(cover2local[d] >= 0); L.push_back(cover2local[d]); }
+                    }
+                }
+        }
+        dofI[1+j].resize((long)L.size());
+        for (long p = 0; p < (long)L.size(); ++p) dofI[1+j][p] = L[p];
+    }
+    return dofI;
+}
 
 static KN<KN<long>> purgeEmptyIntersections(const KN<KN<long>>& raw) {
     const int nN = raw.n - 1;
@@ -89,9 +177,15 @@ static KN<KN<long>> purgeEmptyIntersections(const KN<KN<long>>& raw) {
 }
 
 template<class Mesh>
-KN<long> buildLoc2globDof(const DistributedMesh<Mesh>& D, const GFESpace<Mesh>& Vhi){
+KN<long> buildLoc2globDof(const DistributedMesh<Mesh>& D, const GFESpace<Mesh>& Vhi, const KN<int>& couples){
     ffassert(D.TrueGlobalMesh && D.localToGlobalElement.n == D.LocalMesh->nt);
-    GFESpace<Mesh> Vhglob(*D.TrueGlobalMesh, *Vhi.TFE[0]);
+    KN<int> eq(D.globalPairs.n);
+    int m = 0;
+    for (int i = 0; i < D.globalPairs.n; i += 2) {
+        const int c = D.pairCouple(*D.TrueGlobalMesh, D.globalPairs, i);
+        if (c >= 0 && couples[c]) { eq[m++] = D.globalPairs[i]; eq[m++] = D.globalPairs[i+1]; }
+    }
+    GFESpace<Mesh> Vhglob(*D.TrueGlobalMesh, *Vhi.TFE[0], m/2, (int*)eq);
     return restrictDOF(Vhi, Vhglob, D.localToGlobalElement);
 }
 }
@@ -102,7 +196,7 @@ void DGFESpace<Mesh>::buildDistributedDofData(){
     const DistributedMesh<Mesh>& D = DTh();
     const bool collective = (checkDfespace != 0) && (D.size > 1);
 
-    KN<KN<long>> raw = buildDofIntersection(D, *this);
+    KN<KN<long>> raw = D.periodic() ? buildDofIntersectionPeriodic(D, *this, equibeCover) : buildDofIntersection(D, *this);
 
     if (D.overlap == 0){
         Ddof.resize(this->NbOfDF);
@@ -145,7 +239,7 @@ void DGFESpace<Mesh>::ensureLoc2glob() const {
     if (!D.TrueGlobalMesh){
         distributedError(D.comm, "Udh.loc2glob : unavailable: no global mesh in scatter mode or distribute(..., keepGlobal=false)");
     }
-    loc2globDof = buildLoc2globDof(D, *this);
+    loc2globDof = buildLoc2globDof(D, *this, couples);
     loc2globBuilt = true;
 }
 
@@ -169,7 +263,15 @@ const SharedDofSync& DGFESpace<Mesh>::sharedDofs() const {
 // constructor & destructor
 template<class Mesh>
 DGFESpace<Mesh>::DGFESpace(const DistributedMesh<Mesh>& D, const GTypeOfFE<Mesh>& tfe, int nbequibe, int* equibe)
-    : GFESpace<Mesh>(*D.LocalMesh, tfe, nbequibe, equibe), dmesh(D) {
+    : GFESpace<Mesh>(*D.LocalMesh, tfe, localNumbering(D, tfe, nbequibe, equibe)), dmesh(D) {
+    if (D.periodic()) {
+        equibeCover.resize(2*nbequibe);
+        for (int i = 0; i < 2*nbequibe; ++i) equibeCover[i] = equibe[i];
+        KN<int> mine(D.perLabels.n/2, 0);          // un rang loin du bord n'a aucune paire : accord collectif
+        for (int i = 0; i < equibeCover.n; i += 2) mine[D.pairCouple(*D.CoverMesh, equibeCover, i)] = 1;
+        couples.resize(mine.n);
+        for (int c = 0; c < mine.n; ++c) couples[c] = agreeOnStatus(mine[c], D.comm);
+    }
     buildDistributedDofData();
 }
 

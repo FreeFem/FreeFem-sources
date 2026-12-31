@@ -240,62 +240,29 @@ if (mpirank == 0) {
 /* ================================================================
    Partie 3 : cas periodique
    ================================================================
-   Question : distribute()/DistributedMesh gere-t-il correctement
-   periodic=[...] ?
-   Reponse empirique : NON pour np > 1.
-
-   Constat : distribute()/DistributedMesh (DistributedMesh.hpp,
-   distributeMesh.cpp) n'a AUCUNE notion de periodicite au moment du
-   partitionnement (aucune occurrence de "period" dans ces fichiers).
-   Un partitionneur generaliste (metis/scotch) place presque toujours
-   les faces periodiques appariees (typiquement aux deux extremites
-   opposees du domaine) sur des rangs MPI differents. Or v_dfes::
-   buildperiodic() -> BuildPeriodic3() (lgmesh3.cpp) travaille
-   uniquement sur le maillage LOCAL (ThLocal), sans connaissance
-   globale : des qu'un rang ne voit qu'un seul cote d'une paire
-   periodique, l'appariement echoue avec
-   "Periodic 3d: the both number of face is not the same".
-
-   Ce n'est pas lie a la composition de l'espace FE (le meme echec se
-   produit avec un P2 scalaire pur) : c'est une limitation du
-   partitionnement, en amont de tout ce qui a ete corrige pour le
-   support vectoriel.
-
-   Pour comparaison : l'ancien framework ffddm (macro_ddm.idp,
-   buildOverlapEdgePeriodic, ~ligne 1220) sait deja gerer ce cas -- il
-   detecte les elements proches des bords periodiques, les regroupe
-   TOUS sur un meme rang dedie avant de partitionner le reste du
-   maillage sur les rangs restants, ce qui garantit que chaque paire
-   periodique est toujours vue integralement par un seul rang.
-   distribute()/DistributedMesh n'a pas d'equivalent : ce serait le
-   point de depart pour ajouter ce support.
-
-   Ce test ne s'execute donc que pour np = 1 (cas trivial ou
-   ThLocal == Th, sans partitionnement) : il sert de non-regression
-   pour la partie qui fonctionne deja. Pour np > 1, on se contente de
-   documenter l'echec attendu sans interrompre le reste de la suite. */
+   Les couples de labels sont donnes a distribute(), qui recolle le
+   maillage avant de construire recouvrement et partition de l'unite,
+   puis a fespace, qui choisit les couples qu'il utilise.
+   Resolutions periodiques : voir test_periodic.edp. */
 
 int nnP = 6;
 mesh Th2P = square(nnP, nnP, region = 0);
 int[int] rupP = [0, 5], rdownP = [0, 6], rmidP = [4,1,2,2, 1,3, 3,4];
 mesh3 ThP = buildlayers(Th2P, nnP, zbound = [0, 1], labelmid = rmidP, reffaceup = rupP, reffacelow = rdownP);
+macro PERP() periodic = [[1,y,z],[2,y,z],[3,x,z],[4,x,z],[5,x,y],[6,x,y]]// EOM
 
-if (mpisize == 1) {
-    Dmesh3 DThP = distribute(ThP, overlap = 1, keepGlobal = true);
+{
+    Dmesh3 DThP = distribute(ThP, overlap = 1, keepGlobal = true, PERP);
 
-    fespace UdhP(DThP, Pk1, periodic = [[1,y,z],[2,y,z],[3,x,z],[4,x,z],[5,x,y],[6,x,y]]);
-    fespace UhGlobP(ThP, Pk1, periodic = [[1,y,z],[2,y,z],[3,x,z],[4,x,z],[5,x,y],[6,x,y]]);
+    fespace UdhP(DThP, Pk1, PERP);
+    fespace UhGlobP(ThP, Pk1, PERP);
 
-    cout << "---- test periodique (np=1, Pk1=[P2,P2,P1]) ----" << endl;
-    cout << "  ndof distribue = " << UdhP.ndof << ", ndof global = " << UhGlobP.ndof << endl;
-    bool passP = (UdhP.ndof == UhGlobP.ndof);
-    cout << "  => " << (passP ? "PASS" : "FAIL") << " (coherence ndof periodique, np=1)" << endl;
-}
-else {
+    int ndofP = UdhP.ndofglobal;                     // collectif
+    bool passP = (ndofP == UhGlobP.ndof);
     if (mpirank == 0) {
-        cout << "---- test periodique : ignore pour np=" << mpisize << " (limitation connue) ----" << endl;
-        cout << "  distribute()/DistributedMesh ne gere pas la periodicite au partitionnement;" << endl;
-        cout << "  un partitionneur generaliste separe les faces periodiques appariees entre" << endl;
-        cout << "  rangs differents, ce qui fait echouer BuildPeriodic3 (voir commentaire ci-dessus)." << endl;
+        cout << "---- test periodique (Pk1=[P2,P2,P1]) ----" << endl;
+        cout << "  ndof distribue = " << ndofP << ", ndof global = " << UhGlobP.ndof << endl;
+        cout << "  => " << (passP ? "PASS" : "FAIL") << " (coherence ndof periodique)" << endl;
     }
+    assert(passP);
 }

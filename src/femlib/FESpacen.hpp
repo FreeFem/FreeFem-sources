@@ -575,7 +575,13 @@ public:
 	if(verbosity) cout << "  -- FESpace: Nb of Nodes " << NbOfNodes 
 			   << " Nb of DoF " << NbOfDF <<endl;
     }
-    
+
+  // espace dont la numerotation des ddl est fournie (fespace distribue periodique)
+  GFESpace(const Mesh & TTh,const GTypeOfFE<Mesh> & tfe,const DataFENodeDF & num)
+    : GFESpacePtrTFE<MMesh>(nullptr), DataFENodeDF(num), Th(TTh), TFE(1,0,&tfe), cmesh(TTh), N(TFE[0]->N),
+      Nproduit(FirstDfOfNodeData ? 1 :MaxNbDFPerNode ), nb_sub_fem(TFE[0]->nb_sub_fem),
+      dim_which_sub_fem(TFE[0]->dim_which_sub_fem), maxNbPtforInterpolation(TFE[0]->NbPtforInterpolation),
+      maxNbcoefforInterpolation(TFE[0]->NbcoefforInterpolation) {}
   GFESpace(const GFESpace & Vh,int kk,int nbequibe=0,int *equibe=nullptr);
   GFESpace(const GFESpace ** Vh,int kk,int nbequibe=0,int *equibe=nullptr);
     

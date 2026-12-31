@@ -9822,7 +9822,9 @@ template <class Mesh>
 class DistributeMesh_Op : public E_F0mps {
 public:
 	Expression eTh;
-	static const int n_name_param = 15;
+	static const int n_name_param = 16;
+	int nbcperiodic = 0;
+	Expression *periodic = nullptr;
 	static basicAC_F0::name_and_type name_param[];
 	Expression nargs[n_name_param], xx, yy, zz;
 
@@ -9842,6 +9844,7 @@ public:
 	: eTh(tth),xx(xxx), yy(yyy), zz(zzz)  {
 
 		args.SetNameParam(n_name_param, name_param, nargs);
+		GetPeriodic(Mesh::RdHat::d, nargs[15], nbcperiodic, periodic);
 		const E_Array *a1 = 0;
 		if (nargs[0])
 			a1 = dynamic_cast< const E_Array * >(nargs[0]);
@@ -9872,8 +9875,107 @@ basicAC_F0::name_and_type DistributeMesh_Op<Mesh>::name_param[] = {
 {"comm", &typeid(pcommworld)},
 {"scatter", &typeid(bool)},
 {"keepGlobal", &typeid(bool)},
-{"partworkers", &typeid(long)}
+{"partworkers", &typeid(long)},
+{"periodic", &typeid(E_Array)}       // 15
 };
+
+template<class Mesh>
+bool BuildPeriodic3(int, Expression*, const Mesh&, Stack, KN<int>&);   // lgmesh3.cpp
+
+// Topologie periodique d'un maillage
+struct PeriodicTopo {
+  KN<int> cls;     // cls[v] = plus petit sommet identifie a v
+  KN<int> pairs;   // paires de faces (be1*8+perm1, be2*8+perm2)
+};
+
+// Classes de sommets engendrees par les paires de faces (coins : plusieurs couples a la fois)
+template<class Mesh>
+static void classesFromPairs(const Mesh& Th, PeriodicTopo& P) {
+  typedef typename Mesh::BorderElement B;
+  P.cls.resize(Th.nv);
+  for (int v = 0; v < Th.nv; ++v) P.cls[v] = v;
+  auto root = [&](int v) { while (P.cls[v] != v) v = P.cls[v] = P.cls[P.cls[v]]; return v; };
+  for (int i = 0; i < P.pairs.n; i += 2) {
+    int p1[B::nv], p2[B::nv];
+    SetNumPerm<B::nv>(P.pairs[i]%8, p1);
+    SetNumPerm<B::nv>(P.pairs[i+1]%8, p2);
+    const B &b1(Th.be(P.pairs[i]/8)), &b2(Th.be(P.pairs[i+1]/8));
+    for (int a = 0; a < B::nv; ++a) {
+      const int r = root(Th(b1[p1[a]])), s = root(Th(b2[p2[a]]));
+      if (r != s) P.cls[std::max(r,s)] = std::min(r,s);
+    }
+  }
+  for (int v = 0; v < Th.nv; ++v) P.cls[v] = root(v);
+}
+
+// Restriction de P (sur Th) au sous-maillage sub, n2o : elements sub -> Th. Une paire dont une seule face est
+// dans sub est omise ; les classes de sommets, elles, restent completes.
+template<class Mesh>
+static void restrictPeriodicTopo(const Mesh& Th, const PeriodicTopo& P, const Mesh& sub, const KN<int>& n2o, PeriodicTopo& Q) {
+  typedef typename Mesh::BorderElement B;
+  const int nve = Mesh::Element::nv;
+  KN<int> s2v(sub.nv, -1), first(Th.nv, -1);         // sommet sub -> Th ; classe de Th -> premier sommet de sub
+  for (int k = 0; k < sub.nt; ++k)
+    for (int i = 0; i < nve; ++i) s2v[sub(k,i)] = Th(n2o[k], i);
+  Q.cls.resize(sub.nv);
+  for (int v = 0; v < sub.nv; ++v) {
+    ffassert(s2v[v] >= 0);
+    int& f = first[P.cls[s2v[v]]];
+    if (f < 0) f = v;
+    Q.cls[v] = f;
+  }
+
+  std::map<std::pair<int,int>, int> beOf;            // (element de Th, face) -> be de sub
+  for (int b = 0; b < sub.nbe; ++b) {
+    int f;
+    const int k = sub.BoundaryElement(b, f);
+    beOf[std::make_pair(n2o[k], f)] = b;
+  }
+  std::vector<int> out;
+  for (int i = 0; i < P.pairs.n; i += 2) {
+    const int e1 = P.pairs[i]/8, e2 = P.pairs[i+1]/8;
+    int f1, f2;
+    const int k1 = Th.BoundaryElement(e1, f1), k2 = Th.BoundaryElement(e2, f2);
+    const auto i1 = beOf.find(std::make_pair(k1, f1)), i2 = beOf.find(std::make_pair(k2, f2));
+    if (i1 == beOf.end() || i2 == beOf.end()) continue;
+    // permutations recalculees : l'ordre des sommets des faces de sub peut differer de celui de Th
+    int p1[B::nv], p2[B::nv], a1[B::nv], a2[B::nv];
+    SetNumPerm<B::nv>(P.pairs[i]%8, p1);
+    SetNumPerm<B::nv>(P.pairs[i+1]%8, p2);
+    const B &b1(sub.be(i1->second)), &b2(sub.be(i2->second));
+    for (int a = 0; a < B::nv; ++a) {
+      a1[a] = s2v[sub(b1[a])];
+      const int w = s2v[sub(b2[a])];
+      a2[a] = -1;
+      for (int c = 0; c < B::nv; ++c)
+        if (Th(Th.be(e2)[p2[c]]) == w) a2[a] = Th(Th.be(e1)[p1[c]]);
+      ffassert(a2[a] >= 0);
+    }
+    out.push_back(i1->second*8 + NumPerm1<B::nv>(a1));
+    out.push_back(i2->second*8 + NumPerm1<B::nv>(a2));
+  }
+  Q.pairs.resize((int)out.size());
+  for (int i = 0; i < (int)out.size(); ++i) Q.pairs[i] = out[i];
+}
+
+// AddLayers sur le maillage recolle : un sommet actif active toute sa classe. cls vide : AddLayers habituel.
+template<class Mesh>
+static void addLayersPeriodic(const Mesh& Th, const KN<int>& cls, KN<double>& supp, long nlayer, KN<double>& phi) {
+  if (!cls.n) { AddLayers(&Th, &supp, nlayer, &phi); return; }
+  const int nve = Mesh::Element::nv;
+  KN<double> u(Th.nv), s(supp);
+  phi = 0.;
+  for (int step = 0; step < nlayer; ++step) {
+    u = 0.;
+    for (int k = 0; k < Th.nt; ++k)
+      if (s[k] > 0) for (int i = 0; i < nve; ++i) u[cls[Th(k,i)]] = 1.0;
+    for (int v = 0; v < Th.nv; ++v) phi[v] += u[cls[v]];
+    s = 0.;
+    for (int k = 0; k < Th.nt; ++k)
+      for (int i = 0; i < nve; ++i) if (u[cls[Th(k,i)]] > 0) s[k] = 1.0;
+  }
+  if (nlayer > 1) phi *= 1./nlayer;
+}
 
 inline long overlapLayers(long s) {
   return (s == 0 ? 1L : 0L) + 2L*s;
@@ -9889,11 +9991,11 @@ inline bool keepElt(const KN<double>& suppSmooth, const Mesh& Th, int k, long s,
 }
 
 template<class Mesh>
-KN<int> keptElements(const Mesh& Th, const KN<int>& coverPartition, long sizeoverlaps, int rank){
+KN<int> keptElements(const Mesh& Th, const KN<int>& coverPartition, long sizeoverlaps, int rank, const KN<int>& vertexClass){
   const int nbt = Th.nt, nbv = Th.nv;
   KN<double> supp(nbt, 0.0), suppSmooth(nbv, 0.0);
   for (int k = 0; k<nbt; ++k) supp[k] = (coverPartition[k] == rank) ? 1.0 : 0.0;
-  AddLayers(&Th, &supp, overlapLayers(sizeoverlaps), &suppSmooth);
+  addLayersPeriodic(Th, vertexClass, supp, overlapLayers(sizeoverlaps), suppSmooth);
   KN<int> keep(nbt, 0);
   for (int k = 0; k<nbt; ++k) {
     keep[k] = keepElt(suppSmooth, Th, k, sizeoverlaps, coverPartition, rank);
@@ -9919,12 +10021,12 @@ KN<int> n2oFromSplit(const Mesh& parent, const Mesh& sub, const KN<int>& splitMa
 
 // Helper for the cover mask: used in scatterGlobalMesh and DistributeMesh_Op
 template<class Mesh>
-static int overlapCoverMask(const Mesh& Th, const KN<int>& part, int rank, long sizeoverlaps, KN<int>& mask){
+static int overlapCoverMask(const Mesh& Th, const KN<int>& part, int rank, long sizeoverlaps, KN<int>& mask, const KN<int>& vertexClass){
   const int nbt = Th.nt, nbv = Th.nv;
   const int nve = Mesh::Element::nv;
   KN<double> supp(nbt, 0.0), phi(nbv, 0.0);
   for (int k = 0; k < nbt; ++k) supp[k] = (part[k] == rank) ? 1.0 : 0.0;
-  AddLayers(&Th, &supp, overlapLayers(sizeoverlaps), &phi);
+  addLayersPeriodic(Th, vertexClass, supp, overlapLayers(sizeoverlaps), phi);
 
   mask.resize(nbt);
   int nKept = 0;
@@ -9947,12 +10049,12 @@ static Mesh* buildOverlapCover(const Mesh& src, const KN<int>& mask, double prec
 }
 
 template<class Mesh>
-static void scatterGlobalMesh(const Mesh& Th, const KN<int>& globalPartition, long sizeoverlaps, double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate, pcommworld comm){
+static void scatterGlobalMesh(const Mesh& Th, const KN<int>& globalPartition, long sizeoverlaps, double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate, pcommworld comm, const PeriodicTopo& topo, bool per){
   int nbt = Th.nt;
   const int csize = commSize(comm);
   for (int i = 1; i < csize; i++){
     KN<int> mask;
-    overlapCoverMask(Th, globalPartition, i, sizeoverlaps, mask);
+    overlapCoverMask(Th, globalPartition, i, sizeoverlaps, mask, topo.cls);
     KN<int> n2o;
     Mesh* Sub = buildOverlapCover(Th, mask, precis_mesh, orientation, cleanmesh, removeduplicate, n2o);
 
@@ -9970,6 +10072,15 @@ static void scatterGlobalMesh(const Mesh& Th, const KN<int>& globalPartition, lo
 
     sendMesh(*Sub, i, comm);
     sendPartition(parti, i, comm);
+    if (per) {
+      PeriodicTopo Q;
+      restrictPeriodicTopo(Th, topo, *Sub, n2o, Q);
+      KN<int> n(1);
+      n[0] = Q.pairs.n;
+      sendPartition(Q.cls, i, comm);
+      sendPartition(n, i, comm);
+      if (n[0] > 0) sendPartition(Q.pairs, i, comm);
+    }
     Sub->destroy();
   }
 }
@@ -10145,6 +10256,26 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
   KN<int> globalPartition;
   int bad = 0;
 
+  // Periodicite : paires de faces et classes de sommets du maillage de travail
+  const bool per = nbcperiodic > 0;
+  KN<int> perLabels(2*nbcperiodic);
+  PeriodicTopo workTopo, coverTopo;
+  if (per) {
+    const int step = Mesh::BorderElement::RdHat::d + 1;      // label + abscisses
+    int st = DIST_OK;
+    for (int i = 0; i < perLabels.n; ++i) {
+      const int l = perLabels[i] = GetAny<long>((*periodic[step*i])(stack));
+      if (agreeOnStatus(l, comm) != -agreeOnStatus(-l, comm)) st = DIST_ARG_PERIODIC;
+    }
+    if (!st && (mode == DM_REPLICATED || crank == 0)) {
+      // en mode scatter seul le rang 0 a le maillage : son erreur doit devenir collective
+      try { if (!BuildPeriodic3(nbcperiodic, periodic, *(const Mesh*)pTh, stack, workTopo.pairs)) st = DIST_PERIODIC_FACES; }
+      catch (...) { st = DIST_PERIODIC_FACES; }
+      if (!st) classesFromPairs(*pTh, workTopo);
+    }
+    st = agreeOnStatus(st, comm);
+    if (st) distributedError(comm, distributeStatusMessage(st));
+  }
   if (mode == DM_REPLICATED || crank == 0){
     ffassert(pTh);
     pWork = pTh;
@@ -10162,7 +10293,7 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
       }
     }
     else {
-      status = computeGlobalPartition(*pTh, globalPartition, method, comm, mode == DM_REPLICATED, nWorkers);
+      status = computeGlobalPartition(*pTh, globalPartition, method, comm, mode == DM_REPLICATED, nWorkers, &workTopo.cls);
     }
     if (!status) status = checkPartitionUsable(globalPartition, pTh->nt, csize);
   }
@@ -10176,14 +10307,18 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
 
   if (mode == DM_SCATTER){
     if (crank == 0){
-      scatterGlobalMesh(*pTh, globalPartition, sizeoverlaps, precis_mesh, orientation, cleanmesh, removeduplicate, comm);
+      scatterGlobalMesh(*pTh, globalPartition, sizeoverlaps, precis_mesh, orientation, cleanmesh, removeduplicate, comm, workTopo, per);
     }
     else {
       Mesh* recvd = recvMesh<Mesh>(0, comm);
       Add2StackOfPtr2FreeRC(stack, recvd);
       globalPartition = recvPartition(recvd->nt, 0, comm);
-      pWork = recvd;
-    }
+      if (per) {
+        workTopo.cls = recvPartition(recvd->nv, 0, comm);
+        const KN<int> n = recvPartition(1, 0, comm);
+        if (n[0] > 0) workTopo.pairs = recvPartition(n[0], 0, comm);
+      }
+      pWork = recvd;    }
   }
 
   const Mesh* pCover = nullptr;
@@ -10191,7 +10326,7 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
   {
     const Mesh& Tw = *pWork;
     KN<int> mask;
-    const int nKept = overlapCoverMask(Tw, globalPartition, crank, sizeoverlaps, mask);
+    const int nKept = overlapCoverMask(Tw, globalPartition, crank, sizeoverlaps, mask, workTopo.cls);
 
     const bool workIsScriptMesh = (pWork == pTh);
     if (nKept == 0 || (nKept == Tw.nt && !workIsScriptMesh)) {
@@ -10202,7 +10337,7 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
     else {
       pCover = buildOverlapCover(Tw, mask, precis_mesh, orientation, cleanmesh, removeduplicate, n2oCover);
     }
-
+    if (per) restrictPeriodicTopo(Tw, workTopo, *pCover, n2oCover, coverTopo);
     coverPartition.resize(pCover->nt);
     for (int kc = 0; kc < pCover->nt; ++kc){
       coverPartition[kc] = globalPartition[n2oCover[kc]];
@@ -10218,7 +10353,7 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
     supp[k] = (coverPartition[k] == crank) ? 1.0 : 0.0;
   }
   KN<double> suppSmooth(nbv, 0.0);
-  AddLayers(&Th, &supp, overlapLayers(sizeoverlaps), &suppSmooth);
+  addLayersPeriodic(Th, coverTopo.cls, supp, overlapLayers(sizeoverlaps), suppSmooth);
 
 
   KN<int> neighborRanks;
@@ -10324,16 +10459,16 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
   if (sizeoverlaps == 0) {
     KN<int> mult(nbv, 0), touched(nbv, 0);
 
+    auto cl = [&](int v) { return per ? coverTopo.cls[v] : v; };
     auto accumulate = [&](int r){
       touched = 0;
       for (int k = 0; k < nbt; ++k){
         if (coverPartition[k] == r){
-          for (int i = 0; i < nve; ++i) touched[Th(k,i)] = 1;
+          for (int i = 0; i < nve; ++i) touched[cl(Th(k,i))] = 1;
         }
       }
-      for (int v = 0; v < nbv; ++v) if (touched[v]) mult[v]++;
+      for (int v = 0; v < nbv; ++v) if (touched[cl(v)]) mult[v]++;
     };
-
     accumulate(crank);
     for (int j = 0; j < neighborRanks.n; ++j) accumulate(neighborRanks[j]);
 
@@ -10355,7 +10490,7 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
       }
 
       KN<double> phi_j(nbv, 0.0);
-      AddLayers(&Th, &supp_j, sizeoverlaps, &phi_j);
+      addLayersPeriodic(Th, coverTopo.cls, supp_j, sizeoverlaps, phi_j);
 
       for (int v = 0; v < nbv; ++v) sumPou[v] += phi_j[v];
     }
@@ -10390,6 +10525,13 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
   DTh->partitionOfUnity = pouLocal;
   DTh->adoptComm(owned.release());
   DTh->coverPartition = coverPartition;
+
+  if (per) {
+    DTh->perLabels = perLabels;
+    DTh->coverVertexClass = coverTopo.cls;
+    DTh->coverPairs = coverTopo.pairs;
+    if (trueGlobal) DTh->globalPairs = workTopo.pairs;
+  }
 
   Add2StackOfPtr2FreeRC(stack, DTh);
   return DTh;
