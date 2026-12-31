@@ -19,10 +19,14 @@ public:
     const DistributedMesh<Mesh>& DTh() const { return *dmesh; }
     void ensureLoc2glob() const;
     void ensureNumbering() const;
+    const SharedDofSync& sharedDofs() const;    // construit au premier appel, collectif
     // Copy forbidden
     DGFESpace(const DGFESpace&) = delete;
     void operator=(const DGFESpace&) = delete;
 
 private:
     void buildDistributedDofData();
+    mutable SharedDofSync sync;
+    mutable bool syncBuilt = false;
+
 };

@@ -530,7 +530,8 @@ enum DistributedEvalStatus {
   DEVAL_OK = 0,
   DEVAL_OUTSIDE = 1,  // point hors du maillage local de la fonction
   DEVAL_NOPOINT = 2,  // point arbitraire : dx(u)(x,y,z), cout << u, real a = u
-  DEVAL_LOOP = 3      // u(x,y,z), collectif, dans une integrale, un varf ou une formule
+  DEVAL_LOOP = 3,     // u(x,y,z), collectif, dans une integrale, un varf ou une formule
+  DEVAL_FAILED = 4    // u = formule : erreur sur un autre rang
 };
 const char* distributedEvalMessage(int status);
 

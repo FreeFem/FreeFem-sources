@@ -91,6 +91,13 @@ struct TransferOp {
     std::vector<double> val;
 };
 
+// Valeur unique des DDL partages : chaque DDL fantome est recu une fois, de son proprietaire.
+struct SharedDofSync {
+    std::vector<int> nbr;                  // voisins
+    std::vector<std::vector<int>> send;    // send[j] : DDL possedes que le voisin j partage
+    std::vector<std::vector<int>> recv;    // recv[j] : DDL locaux possedes par le voisin j
+};
+
 template<class Mesh>
 struct TransferPlan : public RefCounter {
     const DistributedMesh<Mesh>* Dsrc  = nullptr;  
@@ -111,7 +118,7 @@ struct TransferPlan : public RefCounter {
 
     KN<double> chi;
     KN<double> cover;
-
+    SharedDofSync sync;           // DDL partages de l'espace destination
     TransferPlan() {};
     ~TransferPlan() {
         if (Dsrc) Dsrc->destroy();
@@ -218,6 +225,12 @@ KN<int> recvPartition(int n, int src, pcommworld comm);
 KN<long> distributedDofNumbering(pcommworld comm, const KN<KN<long>>& dofI, const KN<double>& Ddof, int nLocDof, long& globalNdof);
 
 double checkPartitionOfUnity(pcommworld comm, const KN<KN<long>>& dofI, const KN<double>& Ddof, int nLocDof);
+
+// Listes d'echange proprietaire -> fantomes. Collectif.
+void buildSharedDofSync(pcommworld comm, const KN<KN<long>>& dofI, const KN<double>& Ddof, SharedDofSync& S);
+// u[d] = valeur du proprietaire, pour tout DDL partage d. Collectif.
+template<class R>
+void syncSharedDof(pcommworld comm, const SharedDofSync& S, KN<R>& u);
 
 int checkIntersectionSymmetry(pcommworld comm, const KN<KN<long>>& dofI);
 

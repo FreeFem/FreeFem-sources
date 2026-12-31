@@ -157,6 +157,15 @@ void DGFESpace<Mesh>::ensureNumbering() const {
     numberingBuilt = true;
 }
 
+template<class Mesh>
+const SharedDofSync& DGFESpace<Mesh>::sharedDofs() const {
+    if (!syncBuilt) {
+        buildSharedDofSync(DTh().comm, dofIntersectionDof, Ddof, sync);
+        syncBuilt = true;
+    }
+    return sync;
+}
+
 // constructor & destructor
 template<class Mesh>
 DGFESpace<Mesh>::DGFESpace(const DistributedMesh<Mesh>& D, const GTypeOfFE<Mesh>& tfe, int nbequibe, int* equibe)

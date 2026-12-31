@@ -1726,6 +1726,29 @@ AnyType CheckMoveMesh::operator()(Stack stack) const
 }
 */
 
+// u = formule. Sur un fespace distribue, deux rangs peuvent calculer des valeurs differentes pour un DDL
+// partage (formule discontinue entre elements) : on garde celle du proprietaire. L'affectation est donc
+// collective, et une erreur sur un seul rang doit devenir une erreur sur tous.
+template<class v_fes>
+struct FormulaAssign {                                   // fespace sequentiel : rien a faire
+  template<class FES> explicit FormulaAssign(const FES&) {}
+  template<class R> void finish(KN<R>&) {}
+  void failed() {}
+};
+template<class Mesh>
+struct FormulaAssign<v_dfes<Mesh> > {
+  const DGFESpace<Mesh>& V;
+  DistributedEvalScope scope;                            // refus d'evaluation differes jusqu'a finish()
+  bool agreed;
+  explicit FormulaAssign(const GFESpace<Mesh>& Vh) : V(dist(Vh)), scope(true), agreed(false) {}
+  template<class R> void finish(KN<R>& y) {
+    agreed = true;
+    scope.check(V.DTh().comm);
+    syncSharedDof(V.DTh().comm, V.sharedDofs(), y);
+  }
+  void failed() { if (!agreed) agreeOnStatus(DEVAL_FAILED, V.DTh().comm); }   // repond au check() des autres rangs
+};
+
 #if defined(__clang__) && defined(__has_warning)
 #if __has_warning("-Wundefined-var-template")
 #pragma clang diagnostic push
@@ -1768,6 +1791,7 @@ AnyType set_fe3 (Stack s,Expression ppfe, Expression e)
 
   KN<R> * y=new  KN<R>(Vh.NbOfDF);
   KN<R> & yy(*y);
+  FormulaAssign<v_fes> assign(Vh);
   // interpoler
   try {
   int npPh = Vh.maxNbPtforInterpolation;
@@ -1817,7 +1841,8 @@ AnyType set_fe3 (Stack s,Expression ppfe, Expression e)
 	  sptr->clean(); // modif FH mars 2006  clean Ptr	
 	}
     }
-  } catch ( ... ) { delete y; *mps = mp; throw ;}
+  assign.finish(yy);
+  } catch ( ... ) { assign.failed(); delete y; *mps = mp; throw ;}
   *mps=mp;
   if(change) fe = y;// change the array pointeur
   else {
@@ -1933,6 +1958,7 @@ AnyType E_set_fev3<K,v_fes>::operator()(Stack s)  const
 
   KN<K> * y=new  KN<K>(Vh.NbOfDF);
   KN<K> & yy(*y);
+  FormulaAssign<v_fes> assign(Vh);
   try {
   int npPh = Vh.maxNbPtforInterpolation;
   KNM<K>   Vp(npPh,dim);
@@ -1999,8 +2025,10 @@ AnyType E_set_fev3<K,v_fes>::operator()(Stack s)  const
 	   sptr->clean(); // modif FH mars 2006  clean Ptr          
 	 } 
     }
+  assign.finish(yy);
   } catch (...)
   {
+    assign.failed();
     delete y;
     if (copt) delete [] copt;
     *mps = mp;

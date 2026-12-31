@@ -1898,7 +1898,9 @@ static int interpolateFE(const GFESpace<Mesh>& srcVh, const KN<R>& uSrc, const G
         distributedError(Ds.comm, "transfer between distributed meshes on different communicators "
                   "(they must have the same ranks in the same order)");
     ffassert(uSrc.n == srcVh.NbOfDF && uDst.n == dstVh.NbOfDF);
-    return interpolateDistributed(Ds, srcVh, uSrc, Dd, dstVh, uDst, data);
+    const int path = interpolateDistributed(Ds, srcVh, uSrc, Dd, dstVh, uDst, data);
+    syncSharedDof(Dd.comm, dist(dstVh).sharedDofs(), uDst);
+    return path;
 }
 
 template<class Mesh, class R>
@@ -1931,12 +1933,12 @@ const TransferPlan<Mesh>* makeTransferPlanU2V(v_dfes<Mesh>** const& ppSrc, v_dfe
     if (!sameComm(Ds.comm, Dd.comm))
         distributedError(Ds.comm, "transfer between distributed meshes on different communicators "
                   "(they must have the same ranks in the same order)");
-    if (!U2Vc) return buildTransferPlan(Ds, *Vs, Dd, *Vd);
-
     KN<int> data = dataInterpolate(Vd->N);
-    if (agreeOnStatus(setComponents(data, U2Vc, Vs->N) ? 0 : 1, Ds.comm))
+    if (U2Vc && agreeOnStatus(setComponents(data, U2Vc, Vs->N) ? 0 : 1, Ds.comm))
         distributedError(Ds.comm, "transferPlan(Udh, Vdh, U2Vc): component out of range");
-    return buildTransferPlan(Ds, *Vs, Dd, *Vd, &data);
+    TransferPlan<Mesh>* P = buildTransferPlan(Ds, *Vs, Dd, *Vd, U2Vc ? &data : nullptr);
+    P->sync = dist(*Vd).sharedDofs();
+    return P;
 }
 
 template<class Mesh>
@@ -1969,6 +1971,7 @@ long interpolateDPlan(const TransferPlan<Mesh>** const& ppP,
                   "the FE spaces have changed size since transferPlan()");
     }
     applyTransferPlan(P, *uSrc, *uDst);
+    syncSharedDof(P.comm, P.sync, *uDst);
     return (long)P.path;
 }
 

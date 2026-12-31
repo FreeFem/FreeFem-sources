@@ -24,6 +24,8 @@ static const int TAG_POU_CHECK = 1003;
 static const int TAG_SYM_CHECK = 1004; 
 static const int TAG_DOF_POU = 1001;
 static const int TAG_DOF_NUM = 1002;
+static const int TAG_DOF_OWNER = 1005;
+static const int TAG_DOF_SYNC = 1006;
 
 #ifdef PARALLELE
 static inline MPI_Comm ffComm(pcommworld c) { return c ? *(MPI_Comm*)c : MPI_COMM_WORLD; }
@@ -431,6 +433,8 @@ const char* distributedEvalMessage(int status){
       return "a distributed FE expression has no value at an arbitrary point (dx(u)(x,y,z), cout << u, real a = u); only u(x,y,z) is allowed";
     case DEVAL_LOOP:
       return "u(x,y,z) on a distributed FE function is collective: not allowed inside an integral, a varf or a formula; store it first, e.g. real a = u(x0,y0,z0);";
+    case DEVAL_FAILED:
+      return "u = formula on a distributed fespace: the evaluation failed on another rank";    
     default:
       return "distributed FE function: evaluation refused";
   }
@@ -489,12 +493,96 @@ double checkPartitionOfUnity(pcommworld, const KN<KN<long> >&, const KN<double>&
 int checkIntersectionSymmetry(pcommworld, const KN<KN<long>>&) { return -1; }
 
 int checkPartitionConsistency(pcommworld, const KN<int> &) { return 0; }
+void buildSharedDofSync(pcommworld, const KN<KN<long>>&, const KN<double>&, SharedDofSync&) {}
+template<class R> void syncSharedDof(pcommworld, const SharedDofSync&, KN<R>&) {}
+template void syncSharedDof<double>(pcommworld, const SharedDofSync&, KN<double>&);
+template void syncSharedDof<Complex>(pcommworld, const SharedDofSync&, KN<Complex>&);
 
 template<class R> R distributedReduce(pcommworld, R local) { return local; }
 template double distributedReduce<double>(pcommworld, double);
 template Complex distributedReduce<Complex>(pcommworld, Complex);
 
 #else
+// owned[d] = 1 si ce rang possede le DDL d : plus grand D, puis plus grand rang (regle de HPDDM, donc de PETSc)
+static std::vector<char> ownedDofs(MPI_Comm cw, const KN<int>& nbr, const KN<KN<long>>& dofI, const KN<double>& Ddof)
+{
+  int rank;
+  MPI_Comm_rank(cw, &rank);
+  std::vector<std::vector<double>> rcvD;
+  exchangeOnIntersections<double>(cw, nbr, dofI, Ddof, MPI_DOUBLE, TAG_DOF_POU, rcvD);
+
+  const double EPS = 1.0e-12; // HPDDM_EPS
+  std::vector<char> owned(Ddof.n, 1);
+  for (int j = 0; j < nbr.n; ++j){
+    const KN<long>& L = dofI[1+j];
+    for (long p = 0; p < L.n; ++p){
+      const long d = L[p];
+      const double v = Ddof[d] - rcvD[j][p];
+      const bool win = (v > EPS) || (fabs(v) < EPS && rank > nbr[j]);
+      if (!win) owned[d] = 0;
+    }
+  }
+  return owned;
+}
+
+void buildSharedDofSync(pcommworld comm, const KN<KN<long>>& dofI, const KN<double>& Ddof, SharedDofSync& S)
+{
+  S = SharedDofSync();
+  if (commSize(comm) <= 1) return;
+
+  MPI_Comm cw = ffComm(comm);
+  const int nN = dofI.n - 1;
+  KN<int> nbr(nN);
+  for (int j = 0; j < nN; ++j) nbr[j] = (int)dofI[0][j];
+
+  const std::vector<char> owned = ownedDofs(cw, nbr, dofI, Ddof);
+  std::vector<std::vector<char>> his;      // his[j][p] = 1 si le voisin j possede le DDL dofI[1+j][p]
+  exchangeOnIntersections<char>(cw, nbr, dofI, owned, MPI_CHAR, TAG_DOF_OWNER, his);
+
+  for (int j = 0; j < nN; ++j){
+    const KN<long>& L = dofI[1+j];
+    std::vector<int> snd, rcv;
+    for (long p = 0; p < L.n; ++p){
+      if (owned[L[p]]) snd.push_back((int)L[p]);
+      else if (his[j][p]) rcv.push_back((int)L[p]);
+    }
+    if (snd.empty() && rcv.empty()) continue;
+    S.nbr.push_back(nbr[j]);
+    S.send.push_back(snd);
+    S.recv.push_back(rcv);
+  }
+}
+
+template<class R>
+void syncSharedDof(pcommworld comm, const SharedDofSync& S, KN<R>& u)
+{
+  const int nN = (int)S.nbr.size();
+  if (nN == 0) return;
+
+  MPI_Comm cw = ffComm(comm);
+  std::vector<std::vector<R>> snd(nN), rcv(nN);
+  std::vector<MPI_Request> rq;
+  rq.reserve(2*nN);
+  for (int j = 0; j < nN; ++j){
+    if (S.recv[j].empty()) continue;
+    rcv[j].resize(S.recv[j].size());
+    rq.push_back(MPI_REQUEST_NULL);
+    MPI_Irecv(rcv[j].data(), (int)(rcv[j].size()*sizeof(R)), MPI_BYTE, S.nbr[j], TAG_DOF_SYNC, cw, &rq.back());
+  }
+  for (int j = 0; j < nN; ++j){
+    if (S.send[j].empty()) continue;
+    snd[j].resize(S.send[j].size());
+    for (size_t p = 0; p < snd[j].size(); ++p) snd[j][p] = u[S.send[j][p]];
+    rq.push_back(MPI_REQUEST_NULL);
+    MPI_Isend(snd[j].data(), (int)(snd[j].size()*sizeof(R)), MPI_BYTE, S.nbr[j], TAG_DOF_SYNC, cw, &rq.back());
+  }
+  MPI_Waitall((int)rq.size(), rq.data(), MPI_STATUSES_IGNORE);
+  for (int j = 0; j < nN; ++j)
+    for (size_t p = 0; p < rcv[j].size(); ++p) u[S.recv[j][p]] = rcv[j][p];
+}
+template void syncSharedDof<double>(pcommworld, const SharedDofSync&, KN<double>&);
+template void syncSharedDof<Complex>(pcommworld, const SharedDofSync&, KN<Complex>&);
+
 KN<long> distributedDofNumbering(pcommworld comm, const KN<KN<long>>& dofI, const KN<double>& Ddof, int nLocDof, long& globalNdof)
 {
   if (commSize(comm) <= 1) return trivialNumbering(nLocDof, globalNdof);
@@ -508,21 +596,7 @@ KN<long> distributedDofNumbering(pcommworld comm, const KN<KN<long>>& dofI, cons
   MPI_Comm_rank(cw, &rank);
   MPI_Comm_size(cw, &size);
 
-  std::vector<std::vector<double>> rcvD;
-  exchangeOnIntersections<double>(cw, nbr, dofI, Ddof, MPI_DOUBLE, TAG_DOF_POU, rcvD);
-
-  const double EPS = 1.0e-12; // HPDDM_EPS
-  std::vector<char> owned(nLocDof, 1);
-
-  for (int j = 0; j < nN; ++j){
-    const KN<long>& L = dofI[1+j];
-    for (long p = 0; p <L.n; ++p){
-      const long d = L[p];
-      const double v = Ddof[d] - rcvD[j][p];
-      const bool win = (v > EPS) || (fabs(v) < EPS && rank > nbr[j]);
-      if (!win) owned[d] = 0;
-    }
-  }
+  const std::vector<char> owned = ownedDofs(cw, nbr, dofI, Ddof);
 
   long nOwned = 0;
   for (int d = 0; d < nLocDof; ++d) if (owned[d]) ++nOwned;
