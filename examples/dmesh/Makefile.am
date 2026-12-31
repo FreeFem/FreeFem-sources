@@ -22,7 +22,7 @@ TESTS_PETSC_METIS = test_assignDistributed.edp \
 	test_rectangular.edp \
 	test_rectangularTwoMeshes.edp \
 	test_vectorFE.edp \
-	text_components.edp \
+	test_components.edp \
 	test_vectorTransfer.edp
 
 TESTS_PETSC_METIS_SLEPC = test_svdRectangular.edp

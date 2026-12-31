@@ -180,6 +180,7 @@ int computeGlobalPartition(const Mesh& Th, KN<int>& part, const std::string& met
 int detectDistributionMode(int localNt, pcommworld comm);
 
 int agreeOnStatus(int local, pcommworld comm);
+void allgatherDoubles(const KN<double>& mine, KN<double>& all, pcommworld comm); // all[r*n+i] = mine[i] du rang r
 // Collective error codes
 enum DistributeStatus {
   DIST_OK = 0,

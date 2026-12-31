@@ -345,6 +345,11 @@ int bcastInt(int v, int root, pcommworld comm){
   return v;
 }
 
+void allgatherDoubles(const KN<double>& mine, KN<double>& all, pcommworld comm){
+  all.resize(mine.n * commSize(comm));
+  MPI_Allgather((double*)mine, mine.n, MPI_DOUBLE, (double*)all, mine.n, MPI_DOUBLE, ffComm(comm));
+}
+
 void gatherPlotBuffers(const std::vector<char>& mine, int root, pcommworld comm,
                        std::vector<std::vector<char>>& all){
   MPI_Comm cw = ffComm(comm);
@@ -405,6 +410,7 @@ KN<int> recvPartition(int, int, pcommworld){
   return KN<int>(0);
 }
 int bcastInt(int v, int, pcommworld) { return v; }
+void allgatherDoubles(const KN<double>& mine, KN<double>& all, pcommworld) { all.resize(mine.n); all = mine; }
 void gatherPlotBuffers(const std::vector<char>& mine, int, pcommworld, std::vector<std::vector<char>>& all){
   all.assign(1, mine);
 }
@@ -422,7 +428,9 @@ const char* distributedEvalMessage(int status){
     case DEVAL_OUTSIDE:
       return "a distributed FE function is evaluated outside its local mesh (other mesh or other Dmesh): transfer it first, e.g. Vdh w = u;";
     case DEVAL_NOPOINT:
-      return "a distributed FE function cannot be evaluated at an arbitrary point (u(x,y,z), cout << u, real a = u)";
+      return "a distributed FE expression has no value at an arbitrary point (dx(u)(x,y,z), cout << u, real a = u); only u(x,y,z) is allowed";
+    case DEVAL_LOOP:
+      return "u(x,y,z) on a distributed FE function is collective: not allowed inside an integral, a varf or a formula; store it first, e.g. real a = u(x0,y0,z0);";
     default:
       return "distributed FE function: evaluation refused";
   }

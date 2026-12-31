@@ -166,6 +166,12 @@ static KN<double> rowSums(const MatriceMorse<double>* M, int nrow) {
     return r;
 }
 
+static double segmentDist2(const R3& A, const R3& B, const R3& x) {
+    const R3 AB(A, B), AP(A, x);
+    const double ab2 = (AB, AB), t = ab2 > 0 ? std::min(1.0, std::max(0.0, (AP, AB)/ab2)) : 0.0;
+    return R3(A + t*AB, x).norme2();
+}
+
 // Localisation in simplex of dimension dHat
 template<int dHat> struct LocateByDim;
 
@@ -202,6 +208,8 @@ template<> struct LocateByDim<2> {
         l[2] = det(AB, AP, N) / N2;
         l[0] = 1.0 - l[1] - l[2];
         for (int i = 0; i < 3; ++i) if (l[i] < -epsT) return false;
+        if (l[0] < 0 || l[1] < 0 || l[2] < 0)       // a cote du triangle : le point le plus proche est sur un bord
+            dist2 = std::min(segmentDist2(A, B, x), std::min(segmentDist2(B, C, x), segmentDist2(C, A, x)));
         xhat = R2(l[1], l[2]);
         return true;
     }
@@ -220,6 +228,7 @@ template<> struct LocateByDim<1> {          // EdgeL dans R^3
         const R3 Pj = A + l1*AB;
         dist2 = R3(Pj, x).norme2();                   // distance a la DROITE
         if (dist2 > epsN*epsN) return false;
+        if (l1 < 0.0 || l1 > 1.0) dist2 = segmentDist2(A, B, x);
         xhat = R1(l1);
         return true;
     }
@@ -477,36 +486,32 @@ static void exchangeOccupancy(pcommworld comm, const DistributedMesh<Mesh2>& Dds
 #endif
 }
 
-// Sous-maillage des elements marques, dans l'ordre du parent. Cas general : truncmesh.
+// Sous-maillage des elements marques, dans l'ordre du parent, par copie directe. truncmesh refait un arbre de
+// recherche, un nettoyage et les bords pour recoller des sommets que le parent partage deja. Pas d'elements
+// de bord : ni les DDL ni la localisation ne s'en servent.
 template<class Mesh>
-static Mesh* extractElements(const Mesh& Th, KN<int>& mask, int) {
-  return truncmesh(Th, 1, (int*)mask, false, 9999, 1e-7, 1L, true, false);
-}
-
-// Volume : copie directe. truncmesh refait un arbre de recherche et un nettoyage pour
-// recoller des sommets que le parent partage deja. Pas de triangles de bord : ni les DDL
-// ni la localisation ne s'en servent.
-static Mesh3* extractElements(const Mesh3& Th, KN<int>& mask, int nkept) {
+static Mesh* extractElements(const Mesh& Th, const KN<int>& mask, int nkept) {
+  const int nve = Mesh::Element::nv;
   KN<int> num(Th.nv, -1);
   for (int k = 0; k < Th.nt; ++k)
-    if (mask[k]) for (int i = 0; i < 4; ++i) num[Th(k, i)] = 0;
+    if (mask[k]) for (int i = 0; i < nve; ++i) num[Th(k, i)] = 0;
   int nv = 0;
-  for (int i = 0; i < Th.nv; ++i) if (num[i] == 0) num[i] = nv++;
+  for (int i = 0; i < Th.nv; ++i) if (num[i] == 0) num[i] = nv++;       // ordre conserve : orientations aussi
 
-  Vertex3* v = new Vertex3[nv];
-  Tet*     t = new Tet[nkept];
+  Mesh* frag = new Mesh();
+  frag->set(nv, nkept, 0);
   for (int i = 0; i < Th.nv; ++i)
-    if (num[i] >= 0) { Vertex3& w = v[num[i]]; w.x = Th(i).x; w.y = Th(i).y; w.z = Th(i).z; w.lab = Th(i).lab; }
+    if (num[i] >= 0) { typename Mesh::Vertex& w = frag->vertices[num[i]]; (typename Mesh::Rd&)w = Th(i); w.lab = Th(i).lab; }
   int kt = 0;
   for (int k = 0; k < Th.nt; ++k) {
     if (!mask[k]) continue;
-    int iv[4];
-    for (int i = 0; i < 4; ++i) iv[i] = num[Th(k, i)];
-    t[kt++].set(v, iv, Th[k].lab);
+    int iv[nve];
+    for (int i = 0; i < nve; ++i) iv[i] = num[Th(k, i)];
+    frag->elements[kt++].set(frag->vertices, iv, Th[k].lab);
   }
   ffassert(kt == nkept);
-  Mesh3* frag = new Mesh3(nv, nkept, 0, v, t, new Triangle3[0]);
-  frag->BuildAdj();          // le constructeur ne le fait pas sans triangles de bord
+  frag->BuildBound();
+  frag->BuildAdj();
   return frag;
 }
 
@@ -659,7 +664,7 @@ static void exchangeFragments(pcommworld comm,
 
     // --- boucle d'arrivee : on interpole pendant que le reste arrive --------
     try {
-        size_t done = 0;
+       size_t done = 0;
         while (done < rqR.size()) {
             int t = MPI_UNDEFINED;
             MPI_Waitany((int)rqR.size(), rqR.data(), &t, MPI_STATUS_IGNORE);
@@ -766,7 +771,23 @@ static void exchangeDofOnly(pcommworld, const KN<int>&, const KN<int>& recvFromR
 }
 #endif
 
-struct OccOptions { double epsT = 0.0, epsN = 0.0; };   // tolerances FINALES du plan
+struct OccOptions { double epsT = 0.0, epsN = 0.0; };   // marges du filtre : au moins les tolerances finales du plan
+
+// Marges du filtre d'occupation. Volume : les tolerances, deja finales. Surface, courbe : elles ne sont mesurees
+// qu'une fois les fragments recus ; on prend l'arete la plus longue des deux maillages, bien plus grande que
+// l'ecart entre deux maillages d'une meme surface (h^2/R). Collectif.
+template<class Mesh>
+static OccOptions occupancyMargins(const DistributedMesh<Mesh>& Dsrc, const DistributedMesh<Mesh>& Ddst, double tolN, double tolT) {
+    OccOptions oo; oo.epsT = tolT; oo.epsN = tolN;
+    if ((int)Mesh::Element::RdHat::d == (int)Mesh::Rd::d) return oo;
+    double h = std::max(localMaxEdgeLength(*Dsrc.LocalMesh), localMaxEdgeLength(*Ddst.LocalMesh));
+#ifdef PARALLELE
+    const double loc = h;
+    MPI_Allreduce(&loc, &h, 1, MPI_DOUBLE, MPI_MAX, ffComm(Dsrc.comm));
+#endif
+    oo.epsN = std::max(tolN, h);
+    return oo;
+}
 
 template<class Mesh1, class Mesh2, class OnFragment>
 static void collectFragments(const DistributedMesh<Mesh1>& Dsrc,
@@ -1642,16 +1663,23 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
     std::vector<Mesh*>        keepFrags;
     std::vector<KN<double> >  keepDof;
 
-    const bool useOcc = ((int)Mesh::Element::RdHat::d == (int)Mesh::Rd::d);
-    OccOptions oo; oo.epsT = tolT; oo.epsN = tolN;     // tolerances deja finales en volume
-    collectFragments(Dsrc, srcVh, Ddst, P->sendToRanks, P->recvFromRanks,
-                     [](int, const Mesh&, const KN<double>&) {},
-                     nullptr, nullptr, &P->inj, &keepFrags, &keepDof, useOcc ? &oo : nullptr);
+    const OccOptions oo = occupancyMargins(Dsrc, Ddst, tolN, tolT);
+    auto collect = [&](const OccOptions* occ) {
+        collectFragments(Dsrc, srcVh, Ddst, P->sendToRanks, P->recvFromRanks,
+                         [](int, const Mesh&, const KN<double>&) {},
+                         nullptr, nullptr, &P->inj, &keepFrags, &keepDof, occ);
+    };
+    collect(&oo);
 
-    if (autoTol) detectTolerances(dstVh, keepFrags, Dsrc.comm, tolN, tolT);
-    // La marge du filtre d'occupation suppose des tolerances fixees AVANT la selection.
-    // Vrai en volume (LocateByDim<3> rend dist2 = 0, detectTolerances ne change rien).
-    ffassert(!useOcc || (tolT == oo.epsT && tolN == oo.epsN));
+    if (autoTol) {
+        detectTolerances(dstVh, keepFrags, Dsrc.comm, tolN, tolT);
+        // locate() accepte un point jusqu'a tolN + (dHat+1)*tolT*h de l'element. Au-dela de la marge (surface
+        // courbe tres grossiere), le filtre a pu ecarter un element utile : on recommence sans lui.
+        if (codim && tolN + (Mesh::Element::RdHat::d + 1) * tolT * oo.epsN > oo.epsN) {
+            for (Mesh* f : keepFrags) if (f) f->destroy();
+            collect(nullptr);
+        }
+    }
     try {
         buildFragmentOperators(dstVh, srcVh, keepFrags, keepDof, data,
                                P->op, P->ndFrag, P->colOffset, P->cover,
@@ -1827,11 +1855,10 @@ long transferFragmentCounts(const DistributedMesh<Mesh>** const & Dsrc,
     GFESpace<Mesh> srcVh(*A.LocalMesh, DataFE<Mesh>::P1);
 
     KN<int> snd, rcv;
-    const bool volume = ((int)Mesh::Element::RdHat::d == (int)Mesh::Rd::d);
-    OccOptions oo; oo.epsT = std::max(0.0, transferTolT); oo.epsN = std::max(0.0, transferTolN);
+    const OccOptions oo = occupancyMargins(A, B, std::max(0.0, transferTolN), std::max(0.0, transferTolT));
     collectFragments(A, srcVh, B, snd, rcv, [&](int j, const Mesh& frag, const KN<double>&) { (*nRecus)[j] = frag.nt; },
                      nEnvoyes, nRecus, nullptr, static_cast<std::vector<Mesh*>*>(nullptr), nullptr,
-                     volume ? &oo : nullptr);
+                     &oo);
     return 0L;
 }
 

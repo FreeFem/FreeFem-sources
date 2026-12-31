@@ -529,7 +529,8 @@ template<class Mesh> struct IsDistributedFE< v_dfes<Mesh> > { static const bool 
 enum DistributedEvalStatus {
   DEVAL_OK = 0,
   DEVAL_OUTSIDE = 1,  // point hors du maillage local de la fonction
-  DEVAL_NOPOINT = 2   // point arbitraire : u(x,y,z), cout << u, real a = u
+  DEVAL_NOPOINT = 2,  // point arbitraire : dx(u)(x,y,z), cout << u, real a = u
+  DEVAL_LOOP = 3      // u(x,y,z), collectif, dans une integrale, un varf ou une formule
 };
 const char* distributedEvalMessage(int status);
 

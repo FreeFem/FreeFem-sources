@@ -1,0 +1,95 @@
+// NBPROC 4
+// PARAMS -ns
+// u(x,y,z) et DTh(x,y,z) en distribue : collectifs, meme reponse sur tous les rangs. Oracle : le sequentiel.
+load "PETSc"
+load "msh3"
+load "Element_P3"
+include "getARGV.idp"
+verbosity = 0;
+int nFail = 0;
+int nc = getARGV("-nc", 6);
+func f = sin(3*x+y)*exp(0.3*z) + x*y;
+
+// Points : interieurs, sommets, faces, plan median, dehors
+int np = 60;
+real[int] X(np), Y(np), Z(np);
+for (int i = 0; i < np; ++i) {
+  X[i] = (i*0.6180339887) % 1.; Y[i] = (i*0.4142135623) % 1.; Z[i] = (i*0.7320508075) % 1.;
+  if (i % 4 == 1) { X[i] = rint(X[i]*nc)/nc; Y[i] = rint(Y[i]*nc)/nc; Z[i] = rint(Z[i]*nc)/nc; }
+  if (i % 4 == 2) X[i] = 0.5;
+  if (i % 4 == 3) { if (i % 3 == 0) X[i] = 1.3; else if (i % 3 == 1) Y[i] = -0.2; else { X[i] = 1.2; Z[i] = 1.4; } }
+}
+
+macro REPORT(ok, name, val) {
+  int okl = (ok), okg; mpiAllReduce(okl, okg, mpiCommWorld, mpiMIN);
+  if (!okg) nFail++;
+  if (mpirank == 0) cout << "  " << name << " " << val << (okg ? "  PASS" : "  FAIL") << endl;
+} //
+
+// ecart max au sequentiel, et entre rangs
+macro COMPARE(us, ud, name, tol) {
+  real err = 0;
+  for (int i = 0; i < np; ++i) {
+    real a = us(X[i],Y[i],Z[i]), b = ud(X[i],Y[i],Z[i]), bmin, bmax;
+    mpiAllReduce(b, bmin, mpiCommWorld, mpiMIN); mpiAllReduce(b, bmax, mpiCommWorld, mpiMAX);
+    err = max(err, max(abs(a-b), 1e6*(bmax-bmin)));
+  }
+  REPORT(err < tol, name, err)
+} //
+
+mesh3 Th = cube(nc, nc, nc);
+Th = change(Th, fregion = (x > 0.5) + 2*(y > 0.5));
+for (int ov = 0; ov < 3; ++ov) {
+  Dmesh3 DTh = distribute(Th, overlap = ov, keepGlobal = true);
+  if (mpirank == 0) cout << "overlap " << ov << endl;
+  { fespace Uh(Th, P1); fespace Vh(DTh, P1); Uh u = f; Vh v = f; COMPARE(u, v, "P1", 1e-10) }
+  { fespace Uh(Th, P2); fespace Vh(DTh, P2); Uh u = f; Vh v = f; COMPARE(u, v, "P2", 1e-10) }
+  { fespace Uh(Th, P3); fespace Vh(DTh, P3); Uh u = f; Vh v = f; COMPARE(u, v, "P3", 1e-10) }
+  { fespace Uh(Th, [P2,P2,P1]); fespace Vh(DTh, [P2,P2,P1]); Uh [a,b,c] = [f, x*f, y-z]; Vh [d,e,g] = [f, x*f, y-z];
+    COMPARE(a, d, "[P2,P2,P1] composante 1", 1e-10) COMPARE(b, e, "[P2,P2,P1] composante 2", 1e-10) COMPARE(c, g, "[P2,P2,P1] composante 3", 1e-10) }
+  { // region et numero d'element : points strictement interieurs aux elements
+    int bad = 0;
+    for (int i = 0; i < np; i += 4) {
+      if (DTh(X[i]+1e-3,Y[i]/2+2e-3,Z[i]/2+3.1e-3).region != Th(X[i]+1e-3,Y[i]/2+2e-3,Z[i]/2+3.1e-3).region) bad++;
+      if (DTh(X[i]+1e-3,Y[i]/2+2e-3,Z[i]/2+3.1e-3).nuTriangle != Th(X[i]+1e-3,Y[i]/2+2e-3,Z[i]/2+3.1e-3).nuTriangle) bad++;
+    }
+    REPORT(bad == 0, "region, nuTriangle", bad)
+    bool in = DTh(0.5,0.5,0.5).outside, out = DTh(1.5,0.5,0.5).outside;
+    REPORT(!in && out, "outside", in)
+  }
+  { fespace Uh(Th, P0); fespace Vh(DTh, P0); Uh u = x + 10*y; Vh v = x + 10*y; real e = 0;
+    for (int i = 0; i < np; i += 4) e = max(e, abs(u(X[i]+1e-3,Y[i]/2+2e-3,Z[i]/2+3.1e-3) - v(X[i]+1e-3,Y[i]/2+2e-3,Z[i]/2+3.1e-3)));
+    e = max(e, abs(v(1.5,0.5,0.5)));     // dehors : 0 pour un element discontinu
+    REPORT(e < 1e-12, "P0", e) }
+}
+Dmesh3 DTh = distribute(Th);
+{ fespace Uh(Th, P1); fespace Vh(DTh, P1); Uh<complex> u = f + 1i*x*z; Vh<complex> v = f + 1i*x*z; real e = 0;
+  for (int i = 0; i < np; ++i) { complex a = u(X[i],Y[i],Z[i]), b = v(X[i],Y[i],Z[i]); e = max(e, abs(a-b)); }
+  REPORT(e < 1e-10, "complexe", e)
+  Vh[int] w(3); w[2] = f; Uh r = f; COMPARE(r, w[2], "tableau w[2](x,y,z)", 1e-10) }
+{ // apres les operations courantes, u(x,y,z) reste utilisable
+  fespace Vh(DTh, P1); fespace Ph(DTh, P0); Vh v = x+2*y+3*z, w; Ph p;
+  real e = 0, I; macro T() e = max(e, abs(v(0.3,0.4,0.6)-2.9)) //
+  I = int3d(DTh)(v*v); T; I = int2d(DTh, 1)(v); T; w = 2*v + x; T; p = dx(v); T; I = int3d(Th)(x); T;
+  varf vA(a, b) = int3d(DTh)(dx(a)*dx(b)+a*b) + int3d(DTh)(v*b) + on(1, a = v); Mat A = vA(Vh, Vh); T; w[] = vA(0, Vh); T;
+  w = v; T; I = v[].max; T;
+  REPORT(e < 1e-12, "apres int3d, formule, varf, on, transfert", e) }
+{ // surfaces et courbes
+  func cyl = [cos(2*x), sin(2*x), y]; func hel = [cos(4*x), sin(4*x), 0.5*x];
+  meshS TS = square3(20, 12, cyl); DmeshS DS = distribute(TS); fespace Us(TS, P2); fespace Vs(DS, P2); Us u = f; Vs v = f;
+  real e = 0; for (int i = 0; i < np; ++i) { real a = 2*X[i], b = Y[i]; e = max(e, abs(u(cos(a),sin(a),b) - v(cos(a),sin(a),b))); }
+  REPORT(e < 1e-6, "MeshS", e)
+  meshL TL = segment(50, hel); DmeshL DL = distribute(TL); fespace Ul(TL, P2); fespace Vl(DL, P2); Ul ul = f; Vl vl = f;
+  e = 0; for (int i = 0; i < np; ++i) { real a = 4*(X[i] % 1.); e = max(e, abs(ul(cos(a),sin(a),a/8) - vl(cos(a),sin(a),a/8))); }
+  REPORT(e < 1e-6, "MeshL", e) }
+{ // refus : memes sur tous les rangs
+  fespace Vh(DTh, P1); Vh v = x, w; int n = 0; real I;
+  try { I = int3d(DTh)(v(0.5,0.5,0.5)); } catch(...) { n++; }
+  try { w = v(0.5,0.5,0.5); } catch(...) { n++; }
+  if (mpisize > 1) { try { I = v(0.1*mpirank,0.5,0.5); } catch(...) { n++; } } else n++;
+  try { I = dx(v)(0.5,0.5,0.5); } catch(...) { n++; }
+  try { I = DTh(0.5,0.5,0.5).nuTriangle; } catch(...) { n++; }
+  I = v(0.25,0.5,0.5);
+  REPORT(n == 5 && abs(I-0.25) < 1e-12, "refus puis evaluation", n) }
+if (mpirank == 0) cout << "test_pointEval : " << (nFail > 0 ? "FAIL" : "OK") << endl;
+assert(nFail == 0);

@@ -1,0 +1,37 @@
+// NBPROC 4
+// PARAMS -ns
+// Transfert distribue sur surfaces et courbes : memes erreurs que l'interpolation sequentielle, quel que soit np.
+load "msh3"
+verbosity = 0;
+int nFail = 0;
+func f = sin(3*x+y)*exp(0.3*z) + x*y;
+func tore = [(1+0.3*cos(2*pi*y))*cos(2*pi*x), (1+0.3*cos(2*pi*y))*sin(2*pi*x), 0.3*sin(2*pi*y)];
+func sphere = [cos(2*pi*x)*sin(0.2+2.7*y), sin(2*pi*x)*sin(0.2+2.7*y), cos(0.2+2.7*y)];
+func helice = [cos(20*x), sin(20*x), 0.3*x];
+
+macro CHECK(A, B, DA, DB, PS, PD, name) {
+  real es, ed, l;
+  { fespace U(A, PS); fespace V(B, PD); U u = f; V v = u, e = f; e[] -= v[]; es = e[].linfty; }
+  { fespace U(DA, PS); fespace V(DB, PD); U u = f; V v = u, e = f; e[] -= v[]; l = e[].linfty; mpiAllReduce(l, ed, mpiCommWorld, mpiMAX); }
+  bool ok = abs(es-ed) < 1e-9;
+  if (!ok) nFail++;
+  if (mpirank == 0) cout << "  " << name << " seq " << es << " dist " << ed << (ok ? "  PASS" : "  FAIL") << endl;
+} //
+
+{ meshS A = square3(40, 17, tore), B = square3(33, 20, tore);
+  DmeshS DA = distribute(A), DB = distribute(B);
+  CHECK(A, B, DA, DB, P1, P1, "tore P1->P1")
+  CHECK(A, B, DA, DB, P2, P1, "tore P2->P1")
+  CHECK(A, B, DA, DB, P1, P2, "tore P1->P2") }
+{ meshS A = square3(32, 24, sphere), B = square3(27, 31, sphere);
+  DmeshS DA = distribute(A), DB = distribute(B);
+  CHECK(A, B, DA, DB, P1, P1, "sphere P1->P1")
+  CHECK(A, B, DA, DB, P2, P1, "sphere P2->P1")
+  CHECK(A, B, DA, DB, P1, P2, "sphere P1->P2") }
+{ meshL A = segment(200, helice), B = segment(171, helice);
+  DmeshL DA = distribute(A), DB = distribute(B);
+  CHECK(A, B, DA, DB, P1, P1, "helice P1->P1")
+  CHECK(A, B, DA, DB, P1, P2, "helice P1->P2") }
+
+if (mpirank == 0) cout << "test_transferSurface : " << (nFail > 0 ? "FAIL" : "OK") << endl;
+assert(nFail == 0);

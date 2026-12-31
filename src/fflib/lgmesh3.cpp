@@ -2779,6 +2779,120 @@ static void addDistributedFEEval() {
   Global.Add("dyz", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dyz>));
 }
 
+// Point cherche sur un Dmesh : meme reponse sur tous les rangs
+struct DistributedPoint { long region, element; bool outside; };
+
+// Chaque rang cherche P dans son maillage local et propose une reponse ; tous retiennent la meme : l'element le
+// plus proche de P, puis celui qui contient P, puis un element possede, puis le plus petit rang. Collectif.
+// propose(K, PHat, outside, v) remplit les valeurs v du rang ; en sortie v contient celles du rang retenu.
+template<class Mesh, class Propose>
+static void collectivePoint(const DistributedMesh<Mesh>& D, const R3& P, KN<double>& v, Propose propose) {
+  const Mesh& Th = *D.LocalMesh;
+  typename Mesh::RdHat PHat;
+  bool outside = false;
+  const typename Mesh::Element* K = Th.Find(P, PHat, outside);
+  ffassert(K);
+  const int k = Th(K), nHead = 7, n = nHead + v.n;
+  const bool owned = !D.CoverMesh || D.coverPartition.n != D.CoverMesh->nt || D.coverPartition[D.localToCoverElement[k]] == D.rank;
+  propose(*K, PHat, outside, v);
+
+  KN<double> mine(n), all;
+  mine[0] = R3(P, (*K)(PHat)).norme();
+  mine[1] = outside; mine[2] = !owned;
+  mine[3] = std::pow(K->mesure(), 1.0/Mesh::RdHat::d);
+  mine[4] = P.x; mine[5] = P.y; mine[6] = P.z;
+  for (int i = 0; i < v.n; ++i) mine[nHead + i] = v[i];
+  allgatherDoubles(mine, all, D.comm);
+
+  const int np = all.n / n;
+  double dmin = all[0], h = all[3];
+  for (int r = 0; r < np; ++r) {
+    for (int i = 4; i < 7; ++i)
+      if (!(all[r*n + i] == all[i]))           // tous les rangs voient le meme tableau : erreur collective
+        ExecError("u(x,y,z) or DTh(x,y,z) on a distributed mesh is collective: the point must be the same on all ranks");
+    if (all[r*n] < dmin) { dmin = all[r*n]; h = all[r*n + 3]; }
+  }
+  int best = -1;
+  for (int r = 0; r < np; ++r) {
+    if (all[r*n] > dmin + 1e-10*h) continue;
+    if (best < 0 || all[r*n + 1] < all[best*n + 1] || (all[r*n + 1] == all[best*n + 1] && all[r*n + 2] < all[best*n + 2])) best = r;
+  }
+  for (int i = 0; i < v.n; ++i) v[i] = all[best*n + nHead + i];
+}
+
+static double fromReIm(const double* v, double) { return v[0]; }
+static Complex fromReIm(const double* v, Complex) { return Complex(v[0], v[1]); }
+
+// u(x,y,z), u fonction EF distribuee
+template<class K, class Mesh>
+class Op4_pdf2K : public quad_function<pair<FEbase<K, v_dfes<Mesh> >*, int>, R, R, R, K> {
+ public:
+  class Op : public E_F0mps {
+   public:
+    Expression a, b, c, d;
+    Op(Expression aa, Expression bb, Expression cc, Expression dd) : a(aa), b(bb), c(cc), d(dd) {}
+    AnyType operator()(Stack s) const {
+      const R3 P(GetAny<R>((*b)(s)), GetAny<R>((*c)(s)), GetAny<R>((*d)(s)));
+      if (MeshPointStack(s)->T || distributedEvalDeferred()) {   // dans une boucle sur les elements : pas de MPI
+        distributedEvalFailure(DEVAL_LOOP, P.x, P.y, P.z);
+        return SetAny<K>(K());
+      }
+      pair<FEbase<K, v_dfes<Mesh> >*, int> p = GetAny<pair<FEbase<K, v_dfes<Mesh> >*, int> >((*a)(s));
+      if (!p.first->x()) return SetAny<K>(K());                  // fonction non initialisee : 0, comme en sequentiel
+      const GFESpace<Mesh>& Vh = *p.first->Vh;
+      const KN_<K> U(*p.first->x());
+      KN<double> v(2);
+      collectivePoint(dist(Vh).DTh(), P, v, [&](const typename Mesh::Element& E, const typename Mesh::RdHat& PHat, bool outside, KN<double>& w) {
+        const typename GFESpace<Mesh>::FElement KK(Vh[Vh.Th(E)]);
+        const K val = (outside && KK.tfe->discontinue) ? K() : KK(PHat, U, p.second, 0);
+        w[0] = std::real(val); w[1] = std::imag(val);
+      });
+      return SetAny<K>(fromReIm(v, K()));
+    }
+  };
+};
+
+// DTh(x,y,z)
+template<class Mesh>
+class Op4_Dmesh2P : public quad_function<const DistributedMesh<Mesh>**, R, R, R, DistributedPoint*> {
+ public:
+  class Op : public E_F0mps {
+   public:
+    Expression a, b, c, d;
+    Op(Expression aa, Expression bb, Expression cc, Expression dd) : a(aa), b(bb), c(cc), d(dd) {}
+    AnyType operator()(Stack s) const {
+      const R3 P(GetAny<R>((*b)(s)), GetAny<R>((*c)(s)), GetAny<R>((*d)(s)));
+      if (MeshPointStack(s)->T || distributedEvalDeferred())
+        ExecError("DTh(x,y,z) is collective: not allowed inside an integral, a varf or a formula; store it first, e.g. int r = DTh(x0,y0,z0).region;");
+      const DistributedMesh<Mesh>** pD = GetAny<const DistributedMesh<Mesh>**>((*a)(s));
+      if (!pD || !*pD) ExecError("DTh(x,y,z): distributed mesh not initialized");
+      const DistributedMesh<Mesh>& D = **pD;
+      KN<double> v(3);
+      collectivePoint(D, P, v, [&](const typename Mesh::Element& E, const typename Mesh::RdHat&, bool outside, KN<double>& w) {
+        const int k = (*D.LocalMesh)(E);
+        w[0] = E.lab; w[1] = k < D.localToGlobalElement.n ? D.localToGlobalElement[k] : -1; w[2] = outside;
+      });
+      DistributedPoint* r = new DistributedPoint;
+      r->region = (long)v[0]; r->element = (long)v[1]; r->outside = v[2] != 0.0;
+      return Add2StackOfPtr2Free(s, r);
+    }
+  };
+};
+
+static long dpt_region(DistributedPoint* p) { return p->region; }
+static bool dpt_outside(DistributedPoint* p) { return p->outside; }
+static long dpt_nuTriangle(DistributedPoint* p) {
+  if (p->element < 0) ExecError("DTh(x,y,z).nuTriangle: global element numbers need distribute(..., keepGlobal=true)");
+  return p->element;
+}
+
+template<class Mesh>
+static void addDistributedPointOps() {
+  Add<pair<FEbase<double, v_dfes<Mesh> >*, int> >("(", "", new OneQuadOperator<Op4_pdf2K<double, Mesh>, typename Op4_pdf2K<double, Mesh>::Op>);
+  Add<pair<FEbase<Complex, v_dfes<Mesh> >*, int> >("(", "", new OneQuadOperator<Op4_pdf2K<Complex, Mesh>, typename Op4_pdf2K<Complex, Mesh>::Op>);
+  Add<const DistributedMesh<Mesh>**>("(", "", new OneQuadOperator<Op4_Dmesh2P<Mesh>, typename Op4_Dmesh2P<Mesh>::Op>);
+}
+
 template<class K,class v_fes>
 class Op4_pf32K : public quad_function<pair<FEbase<K,v_fes> *,int>,R,R,R,K> { public:
     
@@ -3660,6 +3774,14 @@ TheOperators->Add("=",
 addDistributedFespaceOps<MeshS>();
 addDistributedFespaceOps<Mesh3>();
 addDistributedFespaceOps<MeshL>();
+// u(x,y,z) et DTh(x,y,z), collectifs
+Dcl_Type<DistributedPoint*>();
+addDistributedPointOps<Mesh3>();
+addDistributedPointOps<MeshS>();
+addDistributedPointOps<MeshL>();
+Add<DistributedPoint*>("region", ".", new OneOperator1<long, DistributedPoint*>(dpt_region));
+Add<DistributedPoint*>("nuTriangle", ".", new OneOperator1<long, DistributedPoint*>(dpt_nuTriangle));
+Add<DistributedPoint*>("outside", ".", new OneOperator1<bool, DistributedPoint*>(dpt_outside));
 // tableaux de fonctions EF distribuees
 addDistributedFEArrayOps<double,  Mesh3>();
 addDistributedFEArrayOps<Complex, Mesh3>();
