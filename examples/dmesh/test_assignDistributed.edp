@@ -69,21 +69,20 @@
 //  1e-14 : meme calcul DDL par DDL que l'oracle, sans aucune sommation.
 //
 //  HORS SUITE, verifies a la main (une erreur interrompt l'execution) :
-//    * fespace vectoriel : b1 = a1  -> ExecError "only scalar ..." ;
+//    * ecrire dans UNE composante d'une fonction vectorielle : b1 = a1, meme Dmesh ou non
+//        -> ExecError "use [b1,...]=[a1,...]" ;
+//        l'inverse, q = a1 avec q scalaire, est permis (voir test_components.edp) ;
 //    * reel <- complexe  : ur = uc  -> erreur de compilation "operator =" ;
 //    * formule contenant une fonction distribuee d'un AUTRE Dmesh :
 //      Vdh u2 = 2*u;  -> ExecError "evaluated outside its local mesh".
 //      Sur le meme Dmesh, c'est permis (voir test_evalDistributed.edp).
 //      Ecrire Vdh u2 = u; u2[] *= 2;
-//    * composantes desordonnees : [c2,c1] = [x,y]  -> erreur de compilation ;
+//    * composantes desordonnees A GAUCHE : [c2,c1] = [x,y]  -> erreur de compilation ;
+//        a droite, [c1,c2] = [a2,a1] est permis (voir test_components.edp) ;
 //    * tailles differentes : [c1,c2] = [x]         -> erreur de compilation ;
-//    * transfert, droite desordonnee : [c1,c2] = [a2,a1]
-//        -> erreur de compilation "the right side must be all the components" ;
 //    * transfert, composante et formule melangees : [c1,c2] = [a1, x]
 //        -> affectation par formule : ExecError "evaluated outside its local mesh"
 //           quand a vit sur un autre Dmesh ;
-//    * composante seule d'une fonction vectorielle : c1 = a1
-//        -> ExecError "b1 = a1 on a vector FE function" ;
 //    * nombres de composantes differents : [e1,e2] = [a1,a2], e a 3 comp.
 //        -> ExecError "incompatible number of components".
 //
@@ -132,8 +131,8 @@ mesh3 L1 = DTh1.local, L2 = DTh2.local;
 fespace Udh(DTh1, P2);  fespace Ul(L1, P2);
 fespace Vdh(DTh2, P1);  fespace Vl(L2, P1);
 
-// Remplissage d'une fonction distribuee : pas encore de u = expression en
-// distribue, on passe par le fespace local (meme numerotation de DDL).
+// Remplissage par le fespace local (meme numerotation de DDL), independant de
+// u = expression, teste plus bas (FORMULES).
 Ul ul = FIELD;
 Udh u;
 u[] = ul[];

@@ -46,8 +46,8 @@
 //  Chaque refus doit etre leve sur TOUS les rangs.
 //
 //  HORS SUITE :
-//    * [c1,c2,c3] = [a2,a1,a3] : composantes desordonnees d'une meme fonction
-//        -> erreur de compilation "the right side must be all the components" ;
+//    * [c1,c2,c3] = [a2,a1,a3] : permis, c'est un choix de composantes
+//        (voir test_components.edp) ;
 //    * convect([..], -dt, u), u sur un autre maillage -> ExecError "outside its
 //        local mesh". PAS dans la suite : une exception attrapee (try/catch)
 //        pendant convect laisse le MeshPoint de la pile pointer sur une variable

@@ -23,7 +23,9 @@ TESTS_PETSC_METIS = test_assignDistributed.edp \
 	test_rectangularTwoMeshes.edp \
 	test_vectorFE.edp \
 	test_components.edp \
-	test_vectorTransfer.edp
+	test_vectorTransfer.edp \
+	test_transferSurface.edp \
+	test_pointEval.edp
 
 TESTS_PETSC_METIS_SLEPC = test_svdRectangular.edp
 
