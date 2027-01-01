@@ -107,6 +107,20 @@ m4_define([AC_FF_PETSC_WHERELIB_BASIC],# PETSC_WITH_EXTERNAL_LIB,PETSC_CC_INCLUD
 	  ]
 )dnl end m4_defineAC_FF_PETSC_WHERELIB_BASIC
 
+# MinGW can link against an import library (.dll.a) or directly against a DLL
+m4_define([AC_FF_HAS_SHARED_LIB],
+    [test -f "$1.$ff_suffix_dylib_a" || test -f "$1.$ff_suffix_dylib"])
+
+m4_define([AC_FF_SLEPC_ARPACK], [
+    if test -z "$ff_arpack_ok" && test -z "$with_arpack" && test "$enable_download_arpack" != yes; then
+        if AC_FF_HAS_SHARED_LIB([$1/libarpack]) || test -f "$1/libarpack.a"; then
+            ff_arpack_ok=yes
+            ff_arpack_libs="-Wl,-rpath,$1 -L$1 -larpack"
+            AC_FF_ADDWHERELIB(arpack,$ff_arpack_libs,)
+        fi
+    fi
+])
+
 # ALH - this is required by FFCS that needs to deactivate some tools that do not work on all platforms. Some FF users
 # may also find interesting to specify a local version of a tool instead of downloading it.
 
@@ -1059,15 +1073,11 @@ esac
             if test -n "$ff_BLASLAPACK_LIB"; then
                 ff_where_lib_blaslapack="`echo $ff_BLASLAPACK_LIB | sed -e 's/@<:@^ @:>@*scalapack@<:@^ @:>@*//g' | sed -e 's/@<:@^ @:>@*blacs@<:@^ @:>@*//g'`"
             fi
-                        if test -f $d/libslepc.$ff_suffix_dylib -o -f $d/libslepc.a ; then
+                        if AC_FF_HAS_SHARED_LIB([$d/libslepc]) || test -f "$d/libslepc.a"; then
 			   ff_slepc_ok=yes
                            ff_SLEPC_LIB="-Wl,-rpath,$d -L$d -lslepc"
 			   AC_FF_ADDWHERELIB(slepc,$ff_SLEPC_LIB,$ff_where_inc_petsc)
-                        if test -f $d/libarpack.$ff_suffix_dylib -o -f $d/libarpack.a ; then
-                            ff_arpack_ok=yes
-                            ff_arpack_libs="-Wl,-rpath,$d -L$d -larpack"
-                            AC_FF_ADDWHERELIB(arpack,$ff_arpack_libs,)
-                        fi
+                           AC_FF_SLEPC_ARPACK([$d])
 		        fi
             if test "$ff_slepc_ok" != yes ;   then
                 AC_ARG_WITH(slepc_include,AS_HELP_STRING([--with-slepc-include=],[Include directives for slepc instead of automatic download]))
@@ -1169,17 +1179,11 @@ esac
                 ff_where_lib_blaslapack="`echo $ff_BLASLAPACK_LIB | sed -e 's/@<:@^ @:>@*scalapack@<:@^ @:>@*//g' | sed -e 's/@<:@^ @:>@*blacs@<:@^ @:>@*//g'`"
             fi
             fi
-            if test -f $d/libslepc.$ff_suffix_dylib -o -f $d/libslepc.a ; then
+            if AC_FF_HAS_SHARED_LIB([$d/libslepc]) || test -f "$d/libslepc.a"; then
 				   ff_slepccomplex_ok=yes
                    ff_SLEPCCOMPLEX_LIB="-Wl,-rpath,$d -L$d -lslepc"
 			       AC_FF_ADDWHERELIB(slepccomplex,$ff_SLEPCCOMPLEX_LIB,$ff_where_inc_petsccomplex)
-                   if test -z "$ff_arpack_ok"; then
-                       if test -f $d/libarpack.$ff_suffix_dylib -o -f $d/libarpack.a ; then
-                           ff_arpack_ok=yes
-                           ff_arpack_libs="-Wl,-rpath,$d -L$d -larpack"
-                           AC_FF_ADDWHERELIB(arpack,$ff_arpack_libs,)
-                       fi
-                   fi
+                   AC_FF_SLEPC_ARPACK([$d])
 			fi
             if test "$ff_slepccomplex_ok" != yes ;   then
                 AC_ARG_WITH(slepccomplex_include,AS_HELP_STRING([--with-slepccomplex-include=],[Include directives for slepccomplex instead of automatic download]))
@@ -1423,13 +1427,13 @@ then
 		
 		if test -d "$mkl_piomp5" ; then mkl_l="$mkl_l -Wl,-rpath,$mkl_piomp5 -L$mkl_piomp5" ; fi
 #		echo " ################### $mkl_l $ff_blas_inc " 
-	    if test  -f "$ff_mkl_libpath/libmkl_rt.$ff_suffix_dylib" ; then
+	    if AC_FF_HAS_SHARED_LIB([$ff_mkl_libpath/libmkl_rt]); then
 		 mkl_blas=rt
 		 mkl_lapack=rt
 		 ff_mkl_mlt="$mkl_l -lmkl_rt -lmkl_intel_thread -lmkl_core  $ff_iomp5 $ff_pthread"
 		 ff_mkl_blas="$mkl_l -lmkl_rt -lmkl_sequential -lmkl_core $ff_pthread"
 		 ff_mkl_lapack="$ff_mkl_blas"
-	    elif test -f "$ff_mkl_libpath/libmkl_lapack.$ff_suffix_dylib" ; then
+	    elif AC_FF_HAS_SHARED_LIB([$ff_mkl_libpath/libmkl_lapack]); then
 		 ff_mkl_mlt="$mkl_l -lmkl_${ff_mkl_cc}${ff_mkl_lp} -lmkl_lapack -lmkl_intel${ff_mkl_lp} -lmkl_intel_thread  -lmkl_core -lguide  -lm -lpthread"
 		 ff_mkl_blas="$mkl_l -lmkl_${ff_mkl_cc}${ff_mkl_lp} -lmkl_lapack -lmkl_intel${ff_mkl_lp} -lmkl_sequential -lmkl_core -lguide -lm -lpthread"
 		 ff_mkl_lapack="$mkl_l -lmkl_lapack"
@@ -1689,9 +1693,9 @@ fi
 AC_ARG_ENABLE(download-arpack,AS_HELP_STRING([--enable-download_arpack],[force the use  download of arpack]))
 #echo "****** enable_download_arpack=$enable_download_arpack"
 
+ff_save_libs="$LIBS"
 if test -z "$ff_arpack_ok"; then
 ff_arpack_ok=no
-ff_save_libs="$LIBS"
 ff_arpack_libs=
 if test "$ff_blas_ok" = yes ;
 then
